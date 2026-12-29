@@ -45,7 +45,7 @@ fn interno(bytes: &[u8]) -> Result<(Salida, Recuento), String> {
         return Ok(uno(m, "", "modulo"));
     }
     // Componente: cada módulo interior por separado.
-    let mut s = Salida { lenguaje: "C", archivos: vec![], notas: m.notas };
+    let mut s = Salida { lenguaje: "C", archivos: vec![], notas: m.notas, ..Default::default() };
     s.notas.push("componente de WebAssembly: se decompilan sus módulos, no sus interfaces".into());
     let mut r = Recuento::default();
     for (i, (a, b)) in m.interiores.iter().enumerate() {
@@ -102,7 +102,7 @@ fn uno(mut m: modulo::Modulo, carpeta: &str, por_defecto: &str) -> (Salida, Recu
     }
     let a = |ruta: &str, texto| Archivo { ruta: format!("{carpeta}{ruta}"), texto };
     let archivos = vec![a(&format!("{nombre}.c"), p.codigo), a("datos.h", p.datos), a("wasm.h", p.apoyo)];
-    (Salida { lenguaje: "C", archivos, notas }, r)
+    (Salida { lenguaje: "C", archivos, notas, ..Default::default() }, r)
 }
 
 fn sin_traducir(m: &modulo::Modulo, f: &modulo::Funcion, e: &str) -> String {

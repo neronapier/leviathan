@@ -54,7 +54,7 @@ fn interno(bytes: &[u8]) -> Result<(Salida, Recuento), String> {
     let ruta = format!("{}.py", if base.is_empty() { "modulo" } else { base });
     let (cuerpo, notas, rec, fal) = Impresor::nuevo(&m, &cuerpos).modulo();
     let texto = format!("# Recuperado del bytecode de CPython 3.{}\n{cuerpo}", m.ver);
-    Ok((Salida { lenguaje: "Python", archivos: vec![Archivo { ruta, texto }], notas }, Recuento { recuperados: rec, fallidos: fal }))
+    Ok((Salida { lenguaje: "Python", archivos: vec![Archivo { ruta, texto }], notas, ..Default::default() }, Recuento { recuperados: rec, fallidos: fal }))
 }
 
 fn analiza_codigo(m: &Modulo, k: usize) -> Cuerpo {

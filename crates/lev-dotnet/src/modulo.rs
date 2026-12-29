@@ -1498,7 +1498,7 @@ pub fn iguales(a: &Firma, b: &Firma) -> bool {
 }
 
 /// Mismos parámetros y aridad, con `b` declarada en un tipo de argumentos `args`.
-fn misma_forma(a: &Firma, b: &Firma, args: &[Tipo]) -> bool {
+pub fn misma_forma(a: &Firma, b: &Firma, args: &[Tipo]) -> bool {
     let propios: Vec<Tipo> = (0..a.n_gen.min(1000)).map(Tipo::MVar).collect();
     a.params.len() == b.params.len() && a.n_gen == b.n_gen && a.con_this() == b.con_this() && a.params.iter().zip(&b.params).all(|(x, y)| igual_tipo(x, &y.sustituir(args, &propios)))
 }

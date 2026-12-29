@@ -40,7 +40,10 @@ fn muestra(al_reves: bool) -> Grafo {
     for d in dirs { c.nodo(Clase::Funcion, d, &format!("fun_{}", &d[2..])); }
     let (a, b) = (c.hay("f@1000").unwrap(), c.hay("f@20").unwrap());
     c.une(a, Llama, b, Segura, Fuente::Codigo);
-    unir(vec![("app.jar".into(), j), ("libleer.so".into(), c)], |_, _| vec![Enlace { de: (0, "f@Hija.leer()I".into()), a: (1, "f@1000".into()), certeza: Segura, fuente: Fuente::Nombre }])
+    c.exporta.push(("Java_Hija_leer".into(), a));
+    let leer = j.hay("f@Hija.leer()I").unwrap();
+    j.fronteras.push(Frontera { nodo: leer, nombres: vec!["Java_Hija_leer".into(), "Java_Hija_leer__".into()], java: Some(("leer".into(), "()I".into())), ..Default::default() });
+    unir(vec![("app.jar".into(), j), ("libleer.so".into(), c)])
 }
 
 #[test]
@@ -118,4 +121,25 @@ fn guardado_y_leido() {
     assert!(!l.indexar());
     let p = g.parte([g.por_id("f@20").unwrap()]);
     assert_eq!(p.nodos.len(), 2);
+}
+#[test]
+fn fronteras() {
+    let une = |biblioteca: &str, programas: &[(&str, &str)]| {
+        let mut o = Obra::default();
+        let n = o.de_fuera("abrir");
+        o.fronteras.push(Frontera { nodo: n, biblioteca: biblioteca.into(), nombres: vec!["abrir".into()], java: None });
+        let mut v = vec![("principal".to_string(), o)];
+        for (p, s) in programas {
+            let mut o = Obra::default();
+            let f = o.nodo(Clase::Funcion, "f@10", s);
+            o.exporta.push((s.to_string(), f));
+            v.push((p.to_string(), o));
+        }
+        let g = unir(v);
+        g.aristas.iter().filter(|a| a.que == Enlaza).map(|a| (g.id(a.a), a.certeza)).collect::<Vec<_>>()
+    };
+    assert_eq!(une("libred.so.1", &[("lib/libred.so", "abrir"), ("otra.so", "abrir")]), [("lib/libred.so#f@10".to_string(), Segura)]);
+    assert_eq!(une("", &[("a.so", "abrir"), ("b.so", "cerrar")]), [("a.so#f@10".to_string(), Deducida)]);
+    // Dos la dan: no se elige.
+    assert!(une("", &[("a.so", "abrir"), ("b.so", "abrir")]).is_empty() && une("red", &[("libotra.so", "abrir")]).is_empty());
 }

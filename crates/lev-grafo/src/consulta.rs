@@ -164,7 +164,8 @@ impl Grafo {
     }
     /// Busca por id, por dirección (`0x401000`) o por nombre: entero si lo hay, y si no, por el final (`Clase.metodo`) o un trozo.
     pub fn buscar(&self, t: &str) -> Vec<u32> {
-        let t = t.trim();
+        // Una cadena puede empezar o acabar en blanco.
+        let (entero, t) = (t, t.trim());
         if t.is_empty() { return vec![] }
         if t.contains('@') && let Some(n) = self.por_id(t) { return vec![n] }
         if let Some(h) = t.strip_prefix("0x") {
@@ -172,7 +173,7 @@ impl Grafo {
             if !v.is_empty() { return v }
         }
         let todos = |f: &dyn Fn(&str) -> bool| self.nodos.iter().enumerate().filter(|(_, n)| f(&n.nombre)).map(|x| x.0 as u32).collect::<Vec<_>>();
-        let v = todos(&|n| n == t);
+        let v = todos(&|n| n == t || n == entero);
         if !v.is_empty() { return v }
         let v = todos(&|n| n.strip_suffix(t).is_some_and(|r| r.ends_with(['.', ':', '/'])));
         if !v.is_empty() { return v }

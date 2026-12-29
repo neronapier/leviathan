@@ -28,6 +28,7 @@
 #![forbid(unsafe_code)]
 mod consulta;
 mod exportar;
+pub mod lugares;
 
 pub use consulta::{Paso, Uso, Vecindad};
 pub use exportar::{exportar, Formato};
@@ -231,12 +232,29 @@ pub fn huella(t: &str) -> String {
     format!("{:016x}", t.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)))
 }
 
+/// Algo que un programa declara y otro define.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Frontera {
+    pub nodo: u32,
+    /// Biblioteca que lo da, si el programa lo dice.
+    pub biblioteca: String,
+    /// Nombres con los que se busca, por orden.
+    pub nombres: Vec<String>,
+    /// Método nativo de Java: su nombre y su descriptor, por si la biblioteca lo registra ella misma.
+    pub java: Option<(String, String)>,
+}
+
 /// Grafo en construcción. El orden en que se añaden las cosas no influye en el resultado.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Obra {
     nodos: Vec<Nodo>,
     aristas: Vec<Arista>,
     por_id: FxHashMap<String, u32>,
+    pub fronteras: Vec<Frontera>,
+    /// Lo que otros programas pueden pedirle a este: (nombre, nodo).
+    pub exporta: Vec<(String, u32)>,
+    /// Funciones que registra como métodos de Java: (nombre, descriptor, nodo).
+    pub registra: Vec<(String, String, u32)>,
     pub notas: Vec<String>,
 }
 impl Obra {
@@ -308,31 +326,68 @@ impl Obra {
             if n.archivo != NADA && self.nodos[*k as usize].archivo == NADA { self.situar(*k, pos[n.archivo as usize], n.linea) }
         }
         self.aristas.extend(o.aristas.into_iter().map(|a| Arista { de: pos[a.de as usize], a: pos[a.a as usize], ..a }));
+        self.fronteras.extend(o.fronteras.into_iter().map(|f| Frontera { nodo: pos[f.nodo as usize], ..f }));
+        self.exporta.extend(o.exporta.into_iter().map(|(n, k)| (n, pos[k as usize])));
+        self.registra.extend(o.registra.into_iter().map(|(n, d, k)| (n, d, pos[k as usize])));
         self.notas.extend(o.notas);
     }
     pub fn acabar(self) -> Grafo {
-        unir(vec![("programa".into(), self)], |_, _| vec![])
+        unir(vec![("programa".into(), self)])
     }
 }
 
-/// Relación entre dos nodos de programas distintos: (programa, id) de cada uno.
-pub struct Enlace {
-    pub de: (usize, String),
-    pub a: (usize, String),
-    pub certeza: Certeza,
-    pub fuente: Fuente,
+/// Biblioteca que pide un programa y archivo que la contiene: `red`, `libred.so.1` y `lib/x86/libred.so` son la misma.
+fn misma_biblioteca(pide: &str, tiene: &str) -> bool {
+    let corta = |s: &str| {
+        let s = s.rsplit(['/', '\\']).next().unwrap_or(s).to_lowercase();
+        let s = s.split_once(".so").map_or(s.as_str(), |x| x.0).to_string();
+        let s = [".dll", ".dylib", ".exe"].iter().find_map(|e| s.strip_suffix(e)).unwrap_or(&s).to_string();
+        s.strip_prefix("lib").map(String::from).unwrap_or(s)
+    };
+    corta(pide) == corta(tiene)
+}
+type Union = (usize, u32, usize, u32, Certeza);
+/// Une lo que un programa declara con lo que otro define. Con varias candidatas no se elige ninguna.
+fn enlazar(nombres: &[String], obras: &[Obra]) -> Vec<Union> {
+    let mut exp: FxHashMap<&str, Vec<(usize, u32)>> = FxHashMap::default();
+    let mut reg: FxHashMap<(&str, &str), Vec<(usize, u32)>> = FxHashMap::default();
+    for (p, o) in obras.iter().enumerate() {
+        for (n, k) in &o.exporta { exp.entry(n).or_default().push((p, *k)) }
+        for (n, d, k) in &o.registra { reg.entry((n, d)).or_default().push((p, *k)) }
+    }
+    // Métodos nativos que se llaman igual en clases distintas: el registro no dice de cuál es.
+    let mut iguales: FxHashMap<(&str, &str), u32> = FxHashMap::default();
+    for (n, d) in obras.iter().flat_map(|o| &o.fronteras).filter_map(|f| f.java.as_ref()) { *iguales.entry((n, d)).or_default() += 1 }
+    let mut r = vec![];
+    for (p, o) in obras.iter().enumerate() {
+        for f in &o.fronteras {
+            let hallada = f.nombres.iter().find_map(|n| {
+                let mut v: Vec<(usize, u32)> = exp.get(n.as_str())?.iter().filter(|x| x.0 != p && (f.biblioteca.is_empty() || misma_biblioteca(&f.biblioteca, &nombres[x.0]))).copied().collect();
+                v.sort_unstable();
+                v.dedup();
+                (!v.is_empty()).then_some(v)
+            });
+            // Sin saber la biblioteca, que solo una lo exporte es un indicio, salvo en Java, donde el nombre dice la clase.
+            let segura = !f.biblioteca.is_empty() || f.java.is_some();
+            if let Some([x]) = hallada.as_deref() {
+                r.push((p, f.nodo, x.0, x.1, if segura { Certeza::Segura } else { Certeza::Deducida }));
+            } else if hallada.is_none() && let Some((n, d)) = &f.java && iguales.get(&(n.as_str(), d.as_str())) == Some(&1) && let Some([x]) = reg.get(&(n.as_str(), d.as_str())).map(|v| &v[..]) {
+                r.push((p, f.nodo, x.0, x.1, Certeza::Deducida));
+            }
+        }
+    }
+    r
 }
 
-/// Reúne varios programas en un solo grafo. `enlaces` relaciona lo que uno declara y otro define.
-pub fn unir(obras: Vec<(String, Obra)>, enlaces: impl FnOnce(&[String], &[Obra]) -> Vec<Enlace>) -> Grafo {
+/// Reúne varios programas en un solo grafo y une lo que uno declara y otro define.
+pub fn unir(obras: Vec<(String, Obra)>) -> Grafo {
     let mut vistos: FxHashMap<String, u32> = FxHashMap::default();
     let (nombres, obras): (Vec<String>, Vec<Obra>) = obras.into_iter().map(|(n, o)| {
         let k = vistos.entry(n.clone()).or_default();
         *k += 1;
         (if *k > 1 { format!("{n} ({k})") } else { n }, o)
     }).unzip();
-    let en = enlaces(&nombres, &obras);
-    let en: Vec<(usize, u32, usize, u32, Certeza, Fuente)> = en.into_iter().filter_map(|e| Some((e.de.0, obras.get(e.de.0)?.hay(&e.de.1)?, e.a.0, obras.get(e.a.0)?.hay(&e.a.1)?, e.certeza, e.fuente))).collect();
+    let en = enlazar(&nombres, &obras);
     let (mut g, mut base) = (Grafo::default(), vec![]);
     for (nombre, o) in nombres.iter().zip(obras) {
         let p = g.nodos.len() as u32;
@@ -357,7 +412,7 @@ pub fn unir(obras: Vec<(String, Obra)>, enlaces: impl FnOnce(&[String], &[Obra])
         g.notas.extend(o.notas);
         base.push(pos);
     }
-    g.aristas.extend(en.into_iter().map(|(p, a, q, b, certeza, fuente)| Arista { de: base[p][a as usize], a: base[q][b as usize], que: Relacion::Enlaza, certeza, fuente, veces: 1 }));
+    g.aristas.extend(en.into_iter().map(|(p, a, q, b, certeza)| Arista { de: base[p][a as usize], a: base[q][b as usize], que: Relacion::Enlaza, certeza, fuente: Fuente::Nombre, veces: 1 }));
     // De la misma relación vale la mejor razón, y las veces se suman.
     g.aristas.sort_unstable_by_key(|a| (a.de, a.que, a.a, a.certeza, a.fuente, Reverse(a.veces)));
     g.aristas.dedup_by(|x, y| {
