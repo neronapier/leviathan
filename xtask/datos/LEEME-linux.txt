@@ -1,0 +1,12 @@
+Leviathan @VERSION@ para Linux
+Commit @COMMIT@
+
+Sin instalar:   bin/leviathan             abre la ventana
+                bin/leviathan --help      muestra las órdenes de consola
+Instalar:       ./instalar.sh             solo para este usuario, en ~/.local
+Desinstalar:    ./instalar.sh --quitar
+
+Necesita glibc 2.17 o posterior; no funciona en distribuciones con musl, como Alpine. La ventana necesita además
+OpenGL y las bibliotecas de X11 o de Wayland, que trae cualquier escritorio. La consola funciona sin ellas.
+
+Los análisis y los plugins se guardan en ~/.local/share/leviathan. Desinstalar no los borra.
