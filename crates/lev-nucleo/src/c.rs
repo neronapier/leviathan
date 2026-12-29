@@ -147,6 +147,8 @@ pub struct FuncionC {
 /// la vuelta al desbordar: se compila con `-fwrapv -fno-strict-aliasing`.
 /// Nombre del dato que hace de registro de estado de coma flotante. No puede ser el de nada del programa.
 pub const ESTADO_FP: &str = "estado_fp()";
+// Un dato del programa no conserva su nombre si aparece en este texto, aunque sea en un comentario: que tengan pocas palabras.
+// `leer_estado_fp`: en un procesador sin ese registro es una variable que las cuentas no cambian.
 pub const PRELUDIO: &str = include_str!("preludio.h");
 
 fn numero(v: u64, t: Ty) -> String {

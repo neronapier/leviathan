@@ -115,7 +115,7 @@ static inline int64_t real80_a_int64(long double x) { return x >= -9223372036854
 #define roundevenl(x) __builtin_roundevenl(x)
 #endif
 
-/* Estado y control de coma flotante: fcsr, FPSCR o FCSR. En otro procesador es una variable que las operaciones no cambian. */
+/* FCSR, FPSCR. */
 #if defined(__riscv_flen)
 static inline uint32_t leer_estado_fp(void) { unsigned long r; __asm__ volatile("frcsr %0" : "=r"(r)); return (uint32_t)r; }
 static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("fscsr %0" : : "r"((unsigned long)x)); }
