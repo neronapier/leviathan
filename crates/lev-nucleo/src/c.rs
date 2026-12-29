@@ -654,6 +654,10 @@ pub fn convierte(v: u64, de: Ty, a: Ty) -> u64 {
 pub trait Mundo: Memoria {
     /// Dirección que tenía RSP al entrar.
     fn base_marco(&self) -> u64;
+    /// Bytes de un puntero en el programa original.
+    fn puntero(&self) -> u8 {
+        8
+    }
     fn llamar(&mut self, a: &Dest, dir: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>>;
 }
 #[derive(PartialEq, Debug)]
@@ -791,7 +795,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
             S::Llama { r, r2, a, args, .. } => {
                 let d = match a {
                     Dest::Func(d, _) => *d,
-                    Dest::Ranura(d, _) => self.m.leer(*d, 8)?,
+                    Dest::Ranura(d, _) => { let n = self.m.puntero(); self.m.leer(*d, n)? },
                     Dest::Puntero(e) => self.exp(e)?,
                 };
                 let v: Option<Vec<_>> = args.iter().map(|x| Some((self.exp(x)?, tipo(x)))).collect();
