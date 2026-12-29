@@ -28,7 +28,7 @@ fn huella() -> String {
         h.update(b);
     }
     // Una comprobación de depuración puede convertir en error lo que sin ella no lo es.
-    for k in ["TARGET", "PROFILE", "OPT_LEVEL", "DEBUG", "CARGO_CFG_PANIC", "CARGO_ENCODED_RUSTFLAGS"] {
+    for k in ["CARGO_FEATURE_LIBRE", "TARGET", "PROFILE", "OPT_LEVEL", "DEBUG", "CARGO_CFG_PANIC", "CARGO_ENCODED_RUSTFLAGS"] {
         h.update(format!("{k}={}\n", std::env::var(k).unwrap_or_default()));
     }
     let rustc = std::process::Command::new(std::env::var_os("RUSTC").unwrap_or("rustc".into())).arg("-vV").output();

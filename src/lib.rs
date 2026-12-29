@@ -19,6 +19,12 @@ pub mod persistencia;
 pub mod recursos;
 pub mod verificar;
 
+#[cfg(not(feature = "libre"))]
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(feature = "libre")]
+pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (edición libre)");
+pub const TITULO: &str = if cfg!(feature = "libre") { "Leviathan, edición libre" } else { "Leviathan" };
+
 /// Carpeta de datos de Leviathan en este sistema.
 pub fn carpeta_datos() -> std::path::PathBuf {
     use std::path::PathBuf;

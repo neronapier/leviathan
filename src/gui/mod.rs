@@ -153,7 +153,7 @@ fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
 
 pub fn abrir(archivo: Option<PathBuf>) -> Result<()> {
     let op = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Leviathan").with_app_id("leviathan").with_icon(tema::icono()).with_inner_size([1440.0, 900.0]).with_min_inner_size([960.0, 600.0]),
+        viewport: egui::ViewportBuilder::default().with_title(crate::TITULO).with_app_id("leviathan").with_icon(tema::icono()).with_inner_size([1440.0, 900.0]).with_min_inner_size([960.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// Leviathan: decompilador multiplataforma con evidencia graduada de equivalencia.
 /// Sin argumentos, o con la ruta de un programa, abre la ventana.
 #[derive(Parser)]
-#[command(version, args_conflicts_with_subcommands = true, after_help = CODIGOS)]
+#[command(version = crate::VERSION, args_conflicts_with_subcommands = true, after_help = CODIGOS)]
 pub struct Cli {
     #[command(subcommand)]
     pub orden: Option<Orden>,

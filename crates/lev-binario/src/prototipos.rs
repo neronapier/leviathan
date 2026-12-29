@@ -5,7 +5,10 @@ use rustc_hash::FxHashMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
+#[cfg(not(feature = "libre"))]
 static DATOS: &[u8] = include_bytes!("../datos/prototipos.bin");
+#[cfg(feature = "libre")]
+static DATOS: &[u8] = include_bytes!("../datos/prototipos-libre.bin");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Plataforma {
@@ -40,7 +43,7 @@ pub struct TipoC {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prototipo {
     pub nombre: &'static str,
-    /// Biblioteca que la exporta en Windows (`KERNEL32.dll`); vacía en las demás.
+    /// Biblioteca que la exporta en Windows (`KERNEL32.dll`); vacía en las demás y si no se sabe.
     pub biblioteca: &'static str,
     pub retorno: TipoC,
     pub parametros: Vec<(&'static str, TipoC)>,

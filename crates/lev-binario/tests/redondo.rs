@@ -152,13 +152,15 @@ fn nombres() {
 #[test]
 fn prototipos() {
     let (p, w) = cuantas();
-    assert!(p > 4000 && w > 20_000, "{p} {w}");
+    // La edición libre conoce menos, y no de qué biblioteca de Windows viene cada una.
+    let (minimo, kernel32) = if cfg!(feature = "libre") { ((1500, 11_000), "") } else { ((4000, 20_000), "KERNEL32.dll") };
+    assert!(p > minimo.0 && w > minimo.1, "{p} {w}");
     let f = buscar("printf", Plataforma::Posix).unwrap();
     assert!(f.variadica && !f.no_retorna && f.parametros.len() == 1 && f.parametros[0].1.clase == ClaseTipo::Puntero);
     let f = buscar("mmap", Plataforma::Posix).unwrap();
     assert_eq!(f.parametros.iter().map(|p| p.0).collect::<Vec<_>>(), ["addr", "len", "prot", "flags", "fd", "offset"]);
     let f = buscar("CreateFileW", Plataforma::Windows).unwrap();
-    assert_eq!((f.biblioteca, f.parametros.len(), f.parametros[0].1.texto, f.parametros[1].1.clase), ("KERNEL32.dll", 7, "LPCWSTR", ClaseTipo::Entero(32, false)));
+    assert_eq!((f.biblioteca, f.parametros.len(), f.parametros[0].1.texto, f.parametros[1].1.clase), (kernel32, 7, "LPCWSTR", ClaseTipo::Entero(32, false)));
     assert_eq!(buscar("strtol", Plataforma::Posix).unwrap().retorno.clase, ClaseTipo::Palabra(true));
     assert_eq!(buscar("strtol", Plataforma::Windows).unwrap().retorno.clase, ClaseTipo::Entero(32, true));
     assert_eq!(buscar("sin", Plataforma::Posix).unwrap().retorno.clase, ClaseTipo::Flotante(64));

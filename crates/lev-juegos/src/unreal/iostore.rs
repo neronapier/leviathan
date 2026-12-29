@@ -1,7 +1,7 @@
 //! Contenedores IoStore (.utoc con el índice y .ucas con los datos), usados desde Unreal 4.25.
 use crate::deteccion::parte;
 use crate::util::*;
-use crate::{Arbol, kraken};
+use crate::Arbol;
 use std::collections::HashMap;
 
 pub const MARCA: &[u8; 16] = b"-==--==--==--==-";
@@ -146,6 +146,7 @@ impl Almacen {
         Ok(o)
     }
 }
+pub const SIN_OODLE: &str = "comprimido con Oodle, que la edición libre de Leviathan no abre (la normal sí)";
 /// Los métodos de compresión, por el nombre que les da el motor.
 pub fn expande(m: &str, d: &[u8], n: usize) -> Res<Vec<u8>> {
     match m {
@@ -153,7 +154,10 @@ pub fn expande(m: &str, d: &[u8], n: usize) -> Res<Vec<u8>> {
         "Gzip" => leer_max(flate2::read::GzDecoder::new(d), n),
         "Zstd" => zstd(d, n),
         "LZ4" => lz4(d, n),
-        "Oodle" => kraken::abre(d, n),
+        #[cfg(not(feature = "libre"))]
+        "Oodle" => crate::kraken::abre(d, n),
+        #[cfg(feature = "libre")]
+        "Oodle" => Err(SIN_OODLE.into()),
         _ => Err(format!("compresión {m} sin soporte")),
     }
 }

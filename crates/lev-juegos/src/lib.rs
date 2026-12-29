@@ -10,6 +10,7 @@ mod deteccion;
 pub mod gamemaker;
 pub mod godot;
 mod guiones;
+#[cfg(not(feature = "libre"))]
 pub mod kraken;
 pub mod renpy;
 pub mod rpgmaker;
