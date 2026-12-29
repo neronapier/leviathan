@@ -69,6 +69,8 @@ pub enum Objetivo {
     Tipo(String),
     /// Tipo y desplazamiento.
     Campo(String, u64),
+    /// De un programa que no es nativo: la carpeta de su documento, su identidad y qué es, dicho para leerlo.
+    Gestionado { dir: PathBuf, id: String, que: String },
 }
 
 /// Vacío también vale: restaura el original.
@@ -360,7 +362,7 @@ impl Vista {
                 self.fijar_locales(*f, n);
                 (self.notas.locales.entry(clave(*f)).or_default(), n.clone())
             }
-            Objetivo::Tipo(_) | Objetivo::Campo(..) => return Err("Los tipos se corrigen en el programa, no como anotación.".into()),
+            Objetivo::Tipo(_) | Objetivo::Campo(..) | Objetivo::Gestionado { .. } => return Err("Los tipos se corrigen en el programa, no como anotación.".into()),
         };
         if nuevo.is_empty() {
             mapa.remove(&k);

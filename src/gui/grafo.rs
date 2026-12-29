@@ -134,13 +134,13 @@ fn grafo_de(vistas: &[Vista], doc: usize) -> Option<(usize, &Grafo, Option<u32>)
 }
 
 impl App {
-    fn grafo(&self) -> Option<(usize, &Grafo, Option<u32>)> {
+    pub(super) fn grafo(&self) -> Option<(usize, &Grafo, Option<u32>)> {
         grafo_de(&self.vistas, self.doc)
     }
     pub(super) fn hay_grafo(&self) -> bool {
         self.grafo().is_some()
     }
-    fn nodo(&self, id: impl FnOnce(&Grafo) -> Option<u32>) -> Option<Foco> {
+    pub(super) fn nodo(&self, id: impl FnOnce(&Grafo) -> Option<u32>) -> Option<Foco> {
         let (proyecto, g, _) = self.grafo()?;
         let nodo = id(g)?;
         Some(Foco { proyecto, nodo, id: g.id(nodo) })
@@ -173,7 +173,7 @@ impl App {
         })
     }
     /// El objeto que se llama así donde se está: antes lo que usa la función abierta que otro con su nombre.
-    fn nodo_de_palabra(&self, w: &str) -> Option<Foco> {
+    pub(super) fn nodo_de_palabra(&self, w: &str) -> Option<Foco> {
         let (_, _, programa) = self.grafo()?;
         let es = |g: &Grafo, n: u32| { let x = &g.nodos[n as usize].nombre; x == w || x.strip_suffix(w).is_some_and(|r| r.ends_with(['.', ':', ' '])) };
         let aqui = self.nodo_del_sitio();
@@ -401,7 +401,7 @@ impl App {
         egui::Scene::new().zoom_range(0.3..=1.5).show(ui, &mut escena, |ui| {
             escala = ui.ctx().layer_transform_to_global(ui.layer_id());
             // Primero se pregunta por el puntero: las líneas del nodo que se mira van destacadas.
-            let rs: Vec<egui::Response> = d.sitios.iter().zip(&d.v.nodos).map(|(r, n)| ui.interact(*r, ui.id().with(n.0), Sense::click())).collect();
+            let rs: Vec<egui::Response> = d.sitios.iter().zip(&d.v.nodos).map(|(r, n)| ui.interact(*r, ui.scope_id().with(n.0), Sense::click())).collect();
             // Lo que se alcanza con el tabulador se trae a la vista.
             if let Some(r) = rs.iter().position(|r| r.gained_focus()).map(|k| d.sitios[k]).filter(|r| !ui.clip_rect().contains_rect(*r)) { lleva = Some(r) }
             let mira = rs.iter().position(|r| r.hovered() || r.has_focus());
@@ -489,7 +489,7 @@ fn bordes(ui: &mut Ui, panel: Rect, sitios: &[Rect], ve: Rect) -> Option<Vec2> {
     let q = tema::p(ui);
     let mut mueve = None;
     // Por encima del dibujo, que tiene su propia capa. Los de los lados van abajo: la fila del medio es la del centro.
-    let capa = egui::LayerId::new(ui.layer_id().order, ui.id().with("bordes"));
+    let capa = egui::LayerId::new(ui.layer_id().order, ui.scope_id().with("bordes"));
     ui.ctx().set_sublayer(ui.layer_id(), capa);
     let ui = &mut ui.new_child(egui::UiBuilder::new().layer_id(capa).max_rect(panel));
     for (d, icono, a, hacia) in [

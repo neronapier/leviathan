@@ -135,7 +135,7 @@ impl App {
                     }
                 });
                 ui.menu_button("Editar", |ui| {
-                    if op(ui, "Renombrar…", "L", nativo) {
+                    if op(ui, "Renombrar…", "L", nativo || self.archivo.is_some()) {
                         self.pedir_renombrar();
                     }
                     if op(ui, "Cambiar firma o tipo…", "Y", nativo) {
@@ -208,7 +208,7 @@ impl App {
                     self.preguntar(Dialogo::IrA(String::new()));
                 }
                 ui.separator();
-                if b(ui, ic::PENCIL_SIMPLE, "Renombrar lo seleccionado (L)", nativo) {
+                if b(ui, ic::PENCIL_SIMPLE, "Renombrar lo seleccionado (L)", nativo || self.archivo.is_some()) {
                     self.pedir_renombrar();
                 }
                 if b(ui, ic::CHAT_TEXT, "Comentar (;)", nativo) {
@@ -664,7 +664,7 @@ impl App {
         }
         let Some(t) = &self.dibujo.1 else { return };
         let hueco = Vec2::new(ui.available_width() - 20.0, ui.available_height() * 0.6);
-        let s = t.size_vec2();
+        let s = t.resolution_vec2();
         let k = (hueco.x / s.x).min(hueco.y / s.y).min(1.0);
         Frame::NONE.inner_margin(10).show(ui, |ui| ui.add(egui::Image::new(t).fit_to_exact_size(s * k)));
     }
@@ -985,9 +985,15 @@ impl App {
                 }
                 Dialogo::Renombrar { objetivo, texto, error } => {
                     titulo(ui, "Renombrar");
+                    if let super::datos::Objetivo::Gestionado { que, .. } = &*objetivo {
+                        ui.add(egui::Label::new(RichText::new(que).color(tema::p(ui).tenue)).truncate());
+                        ui.add_space(4.0);
+                    }
                     let (ok, no) = campo(ui, texto, "Vacío para restaurar el original", "Renombrar", error.as_deref());
                     if ok {
                         match self.renombrar(objetivo, texto, ctx) {
+                            // Lo que se ve sigue siendo el código de antes hasta que esté el nuevo.
+                            Ok(()) if matches!(objetivo, super::datos::Objetivo::Gestionado { .. }) => seguir = false,
                             Ok(()) => {
                                 self.palabra = (!texto.is_empty()).then(|| texto.trim().to_string());
                                 self.refrescar();

@@ -337,3 +337,77 @@ fn referencias_y_grafo() {
     h.get_by_label_contains("factura.numero, lee");
     capturar(&mut h, "estructura_aplicada");
 }
+
+fn capturable(ruta: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(ruta)
+}
+fn escribir(h: &mut Harness<App>, t: &str) {
+    h.event(eframe::egui::Event::Text(t.into()));
+    h.run_steps(2);
+    h.key_press(eframe::egui::Key::Enter);
+    h.run_steps(2);
+}
+
+/// Nombres de una clase, una función y una variable en programas que no son nativos: se ven, se guardan y siguen al reabrir.
+#[test]
+fn renombrar_en_un_programa_gestionado() {
+    use eframe::egui::Key;
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let (base, lua) = (d.path().join("datos"), d.path().join("tienda.luac"));
+    std::fs::copy(capturable("tests/bytecode/inventario-5.4.luac"), &lua).unwrap();
+    let mut h = ventana(base.clone(), [1440.0, 900.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(lua.clone(), &ctx);
+    esperar(&mut h);
+    let texto = |base: &Path| {
+        let mut v = vec![];
+        fn mira(d: &Path, v: &mut Vec<String>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                if e.path().is_dir() { mira(&e.path(), v) } else if e.path().extension().is_some_and(|x| x == "lua") { v.push(std::fs::read_to_string(e.path()).unwrap()) }
+            }
+        }
+        mira(&base.join("proyectos"), &mut v);
+        v
+    };
+    capturar(&mut h, "gestionado");
+    // Sin nada elegido, se dice cómo.
+    h.key_press(Key::L);
+    h.run_steps(3);
+    h.get_by_label_contains("Elige antes el nombre");
+    h.state_mut().elegir("ordenadas");
+    h.run_steps(3);
+    h.key_press(Key::L);
+    h.run_steps(3);
+    capturar(&mut h, "gestionado_renombrar");
+    escribir(&mut h, "por_nombre");
+    esperar(&mut h);
+    capturar(&mut h, "gestionado_renombrado");
+    for t in texto(&base) { assert!(t.contains("por_nombre(") && !t.contains("ordenadas"), "{t}") }
+    // Un nombre que no se puede poner se dice y no queda guardado.
+    h.key_press(Key::L);
+    h.run_steps(3);
+    escribir(&mut h, "end");
+    esperar(&mut h);
+    h.get_by_label_contains("no se puede llamar «end»");
+    capturar(&mut h, "gestionado_rechazado");
+    for t in texto(&base) { assert!(t.contains("por_nombre(") && !t.contains("ordenadas"), "{t}") }
+    drop(h);
+    // Al reabrir está todo, sin analizar otra vez.
+    let mut h = ventana(base.clone(), [1440.0, 900.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(lua, &ctx);
+    esperar(&mut h);
+    h.state_mut().elegir("por_nombre");
+    h.run_steps(3);
+    // Vacío, vuelve el del programa.
+    h.key_press(Key::L);
+    h.run_steps(3);
+    h.key_press(Key::Backspace);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    esperar(&mut h);
+    for t in texto(&base) { assert!(t.contains("ordenadas(") && !t.contains("por_nombre"), "{t}") }
+}

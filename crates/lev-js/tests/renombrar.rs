@@ -60,6 +60,10 @@ fn cada_uso_y_solo_los_suyos() {
         "const redondear = (x) => x;", "exports.principal = arrancar", "const novela = new Novela(3), p = new Pan(2)", "for (const pieza of ps) caja += pieza.importe()", "sumar([novela, p])", "arrancar();"] { assert!(t.contains(q), "{q}\n{t}") }
     let n = |i: &str| r.grafo.nodos().iter().find(|n| n.id == i).unwrap().nombre.clone();
     assert_eq!((n("f@programa.Libro.valor"), n("f@programa.Articulo.valor"), n("d@programa.total")), ("programa.Novela.importe".into(), "programa.Articulo.importe".into(), "programa.caja".into()));
+    let v = lev_js::variables(&s.archivos[0], s.grafo.nodos().iter());
+    let linea = |t: &str| TIENDA.lines().position(|l| l.contains(t)).unwrap() as u32 + 1;
+    assert_eq!(v.iter().find(|x| x.id == "v@f@programa.principal|l").unwrap().lineas, vec![linea("new Libro(3)"), linea("console.log(l.ver"), linea("sumar([l, p])")]);
+    assert!(!v.iter().any(|x| x.id == "v@f@programa.tapada|redondear"), "{v:?}");
     for (i, x, dice) in [
         ("f@programa.sumar", "total", "ya hay otro"), ("f@programa.sumar", "class", "no sirve"), ("f@programa.sumar", "con espacio", "no sirve"), ("f@programa.Articulo.constructor", "crear", "se llama así"),
         ("k@programa.Articulo.#oculto", "visto", "empezar por #"), ("f@programa.Articulo.ver", "valor", "ya hay un miembro"), ("f@programa.nada", "algo", "ya no está"), ("v@f@programa.sumar|zz", "algo", "ninguna variable"),

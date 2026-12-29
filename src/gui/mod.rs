@@ -119,6 +119,8 @@ pub struct App {
     error: Option<String>,
     /// Programas a la espera de que termine el análisis actual.
     cola: Vec<(PathBuf, Option<Bruto>, Option<u64>)>,
+    /// Los nombres que se están poniendo en programas que no son nativos.
+    puestos: Vec<correcciones::Puesto>,
     /// Por la carpeta de cada documento.
     origenes: std::collections::HashMap<PathBuf, correcciones::Origen>,
     tx: Sender<Aviso>,
@@ -186,7 +188,7 @@ impl App {
         let (tx, rx) = channel();
         let pref = std::fs::read(base.join("preferencias.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self {
-            vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
+            puestos: vec![], vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
             ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, mapa: Default::default(), en_grafo: false, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
             busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], origenes: Default::default(), tx, rx, base, pref,
         }
@@ -194,6 +196,13 @@ impl App {
     /// De las posiciones del dibujo del grafo a las de la ventana.
     pub fn escena(&self) -> egui::emath::TSTransform {
         self.mapa.escala
+    }
+    /// Elige un nombre donde primero aparece en el código que se ve, como al pulsar en él.
+    pub fn elegir(&mut self, w: &str) {
+        let Some(i) = self.abierta.as_ref().and_then(|a| a.lineas.iter().position(|l| l.split(|c: char| !codigo::es_ident(c)).any(|x| x == w))) else { return };
+        self.marcar_linea(i);
+        (self.palabra, self.ir_linea) = (Some(w.into()), Some(i));
+        self.seguir();
     }
     pub fn ocupada(&self) -> bool {
         self.tarea.is_some()
@@ -276,6 +285,7 @@ impl App {
                     match r {
                         Ok(Abierto { docs, guardado, calculadas, avisos, .. }) => {
                             self.consola.push((false, match (tarea.correccion, guardado) {
+                                (Some(_), _) if !self.puestos.is_empty() => format!("Programa vuelto a escribir en {t:.1} s"),
                                 (Some(_), _) => format!("Corrección aplicada en {t:.1} s: {calculadas} funciones calculadas de nuevo"),
                                 (None, true) => format!("Análisis guardado, reabierto en {t:.1} s: {} programa(s)", docs.len()),
                                 _ => format!("Análisis terminado en {t:.1} s: {} programa(s)", docs.len()),
@@ -294,6 +304,7 @@ impl App {
                                     Some(j) => {
                                         let mut n = Vista::nueva(d);
                                         correcciones::heredar(&mut n, &self.vistas[j], sigue);
+                                        self.recolocar(j, &n.archivos);
                                         self.vistas[j] = n;
                                         primero.get_or_insert(j);
                                     }
@@ -307,12 +318,17 @@ impl App {
                                 self.volver(s);
                                 if let Some(id) = foco { self.recuperar_foco(&id) }
                                 self.contar(de);
+                                if !sigue { self.nombres_puestos(ctx) }
                             } else if let Some(i) = primero {
                                 self.elegir_doc(i);
                             }
                         }
-                        Err(_) if cancelado => self.consola.push((false, format!("Análisis de {} cancelado", tarea.nombre))),
+                        Err(_) if cancelado => {
+                            if tarea.correccion.is_some() { self.quitar_puestos() }
+                            self.consola.push((false, format!("Análisis de {} cancelado", tarea.nombre)));
+                        }
                         Err(e) => {
+                            if tarea.correccion.is_some() { self.quitar_puestos() }
                             let m = format!("No se pudo analizar {}: {e:#}", tarea.nombre);
                             self.consola.push((true, m.clone()));
                             self.error = Some(m);
@@ -589,6 +605,7 @@ impl App {
     }
 
     fn pedir_renombrar(&mut self) {
+        if self.archivo.is_some() { return self.pedir_nombre_gestionado() }
         let (Some(f), Some(v)) = (self.funcion, self.vista()) else { return };
         let w = self.palabra.clone().unwrap_or_else(|| v.programa().map_or(String::new(), |p| v.nombre(&p.funciones[f])));
         match v.objetivo(f, &w) {

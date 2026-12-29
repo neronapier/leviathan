@@ -317,6 +317,11 @@ pub(crate) fn renombrar(v: &mut [ArchivoFuente], sitios: &[String], o: &mut Obra
     }
     Ok(no)
 }
+/// Las variables de las funciones de un archivo entregado. `nodos`: los del grafo que están en él.
+pub fn variables<'a>(ruta: &str, texto: &str, nodos: impl Iterator<Item = &'a lev_comun::grafo::Nodo>) -> Vec<lev_comun::grafo::escrito::Variable> {
+    if dinamico(ruta) && !guiones::sabe(ruta) { return lev_js::variables(&lev_comun::Archivo { ruta: ruta.into(), texto: texto.into() }, nodos) }
+    lev_comun::grafo::escrito::variables(ruta, texto, nodos)
+}
 /// Lo que se puede saber leyendo el código entregado, si el motor no lo dice él mismo.
 pub(crate) fn del_texto<'a>(v: impl Iterator<Item = (&'a str, &'a str)>) -> Obra {
     let (js, otros): (Vec<_>, Vec<_>) = v.partition(|a| dinamico(a.0) && !guiones::sabe(a.0));

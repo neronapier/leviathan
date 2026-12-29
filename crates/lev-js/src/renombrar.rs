@@ -3,7 +3,7 @@
 //! De una variable se sabe con certeza cada uso. De un miembro no: `a.x` puede ser de cualquier objeto, así que `x` cambia en
 //! todos a la vez, y no se toca si puede ser de una biblioteca o del propio lenguaje.
 use lev_comun::grafo::renombrar::{aplicar, de_local, Cambio, Pedidos, Rechazos};
-use lev_comun::grafo::{Clase, Obra, NADA};
+use lev_comun::grafo::{escrito::Variable, renombrar::local, Clase, Nodo, Obra, NADA};
 use lev_comun::Archivo;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::*;
@@ -384,4 +384,27 @@ fn hacer(v: &mut [Archivo], o: &mut Obra, pedidos: &Pedidos) -> (Rechazos, Vec<S
     notas.sort();
     notas.dedup();
     (no, notas)
+}
+
+/// Las variables de las funciones de un archivo que se pueden citar para cambiarles el nombre. `nodos`: los del grafo que
+/// están en él.
+pub fn variables<'a>(a: &Archivo, nodos: impl Iterator<Item = &'a Nodo>) -> Vec<Variable> {
+    let de: FxHashMap<u32, &str> = nodos.filter(|n| n.clase == Clase::Funcion && n.linea > 0).map(|n| (n.linea, n.id.as_str())).collect();
+    let Ok(Ok(h)) = crate::HILOS.ejecutar(|| mirar(a)) else { return vec![] };
+    let mut v: Vec<Variable> = vec![];
+    let mut sitio: FxHashMap<(&str, &str), usize> = FxHashMap::default();
+    let mut de_sim: Vec<Option<usize>> = vec![None; h.simbolos.len()];
+    for (s, x) in h.simbolos.iter().enumerate().filter(|x| x.1.ambito != 0) {
+        let Some(f) = h.funciones.iter().filter(|f| de.contains_key(&f.1) && f.0.start <= x.pos && x.pos < f.0.end).min_by_key(|f| f.0.size()).and_then(|f| de.get(&f.1)) else { continue };
+        let k = *sitio.entry((f, &x.nombre)).or_insert_with(|| { v.push(Variable { id: local(f, &x.nombre), nombre: x.nombre.clone(), lineas: vec![] }); v.len() - 1 });
+        de_sim[s] = Some(k);
+    }
+    let lineas: Vec<u32> = std::iter::once(0).chain(a.texto.bytes().enumerate().filter(|x| x.1 == b'\n').map(|x| x.0 as u32 + 1)).collect();
+    for (p, q) in &h.donde {
+        if let Que::Simbolo(s) | Que::Junto(_, Some(s)) | Que::Entrega(_, s) | Que::Importa(_, s, _) = q && let Some(k) = de_sim[*s as usize] { v[k].lineas.push(lineas.partition_point(|x| *x <= p.start) as u32) }
+    }
+    for x in &mut v { x.lineas.sort_unstable(); x.lineas.dedup() }
+    // El nombre de una función de dentro es el de su nodo.
+    v.retain(|x| !de.values().any(|i| i.rsplit('.').next() == Some(&x.nombre) && i.strip_suffix(&x.nombre).and_then(|r| r.strip_suffix('.')) == x.id[2..].split('|').next()));
+    v
 }
