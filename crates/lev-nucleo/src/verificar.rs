@@ -40,9 +40,13 @@ struct Mapa {
     monton: u64,
     hilo: u64,
     w: u8,
+    /// Hasta dónde llega, desde la pila al entrar, lo que se da por propio.
+    techo: u64,
 }
-static MAPA64: Mapa = Mapa { importadas: 0x7e00_0000_0000, pila: 0x7ffd_0000_1000, monton: 0x5100_0000_0000, hilo: 0x7100_0000_0000, w: 64 };
-static MAPA32: Mapa = Mapa { importadas: 0xe000_0000, pila: 0xbf00_1000, monton: 0x5100_0000, hilo: 0x7100_0000, w: 32 };
+static MAPA64: Mapa = Mapa { importadas: 0x7e00_0000_0000, pila: 0x7ffd_0000_1000, monton: 0x5100_0000_0000, hilo: 0x7100_0000_0000, w: 64, techo: PILA_ARGS };
+/// Go: los argumentos y resultados de la pila son de quien llama, y lo que se escriba en ellos se compara.
+static MAPA_GO: Mapa = Mapa { importadas: 0x7e00_0000_0000, pila: 0x7ffd_0000_1000, monton: 0x5100_0000_0000, hilo: 0x7100_0000_0000, w: 64, techo: 8 };
+static MAPA32: Mapa = Mapa { importadas: 0xe000_0000, pila: 0xbf00_1000, monton: 0x5100_0000, hilo: 0x7100_0000, w: 32, techo: PILA_ARGS };
 impl Mapa {
     fn de(conv: &Convenio) -> &'static Mapa {
         if conv.ptr == 32 { &MAPA32 } else { &MAPA64 }
@@ -52,7 +56,7 @@ impl Mapa {
         d.wrapping_sub(self.importadas) & masc(self.w)
     }
     fn propia(&self, d: u64) -> bool {
-        (self.pila - PILA_TAM..self.pila + PILA_ARGS).contains(&d)
+        (self.pila - PILA_TAM..self.pila + self.techo).contains(&d)
     }
     /// Puntero a los datos inventados.
     fn puntero(&self, z: u64) -> u64 {
@@ -152,6 +156,10 @@ impl Entrada {
             regs[Reg::CW.0 as usize] = 0x37f;
         }
         regs[conv.sp.0 as usize] = mapa.pila;
+        if let Some(g) = &conv.go {
+            g.ceros.iter().for_each(|r| regs[r.0 as usize] = 0);
+            regs[Reg::MARCO.0 as usize] = mapa.pila.wrapping_add_signed(g.desp);
+        }
         for r in [Reg::FS, Reg::GS, Reg::TPIDR] {
             regs[r.0 as usize] = mapa.hilo;
         }
@@ -744,6 +752,10 @@ impl<'a> Ctx<'a> {
         self.base.borrow_mut().insert(d, b);
         b
     }
+    /// Convenio con el que se llama a una función: el suyo si se sabe a quién se llama.
+    fn convenio_llamada(&self, a: u64, directa: bool) -> &'static Convenio {
+        if self.conv.go.is_none() { self.conv } else if directa { self.p.convenio_de(a) } else { self.p.convenio() }
+    }
     fn promovida(&self, o: i64) -> bool {
         self.prom.get(o.wrapping_sub(self.prom0) as usize).copied().unwrap_or(false)
     }
@@ -897,6 +909,8 @@ struct Registro {
     /// Argumentos deducidos que en el original son basura: sitio en `en` seguido de `fl`.
     libres: Vec<usize>,
     resp: (u64, u64, u64),
+    /// Go: lo que queda en cada registro de resultados.
+    varios: Vec<u64>,
     huella: u64,
     /// Qué había en la parte del marco a la que apuntaba cada argumento.
     marco: Vec<(u64, u64)>,
@@ -1054,6 +1068,8 @@ impl<'c, 'a> Original<'c, 'a> {
             let fin = match &q.fin {
                 Fin::Sigue(s) => FinL::Sigue(*s),
                 Fin::Rama { c, si, no } if si == no => { l.id(*c); FinL::Sigue(*si) }
+                // Ampliar la pila y volver a empezar no cambia nada de lo que se compara: se supone que hay sitio.
+                Fin::Rama { .. } if let Some(x) = self.cx.f.prologo.get(&d) => FinL::Sigue(*x),
                 Fin::Rama { c, si, no } => FinL::Rama { c: l.id(*c), si: *si, no: *no, sitio: self.sitio(d, k as u16, 0) },
                 Fin::Indirecto(a) => FinL::Indirecto(l.id(*a), if fija { u32::MAX } else { self.sitio(d, k as u16, 2) }),
                 Fin::Llama { a, vuelve } => FinL::Llama { a: l.id(*a), vuelve: *vuelve, limpia: self.cx.fijas.get(&d).copied() },
@@ -1143,7 +1159,7 @@ impl<'c, 'a> Original<'c, 'a> {
         }
         let r = self.bucle(regs, m);
         let f = self.cx.f;
-        let fin = match f.ret { Ret::Entero(w) if w <= conv.ptr => vec![Some(conv.ent)], Ret::Entero(_) | Ret::Par => vec![Some(conv.ent), Some(conv.seg)], Ret::ParFlot => vec![conv.flot, Some(conv.segundo(f.ret))], Ret::Flotante(_) if conv.flot.is_some() => vec![conv.flot], Ret::Flotante(_) | Ret::Real80 => vec![Some(Reg::st(0, false)), Some(Reg::st(0, true))], _ => vec![] };
+        let fin = match f.ret { Ret::Varios(e, f) => conv.resultados((e, f)).map(Some).collect(), Ret::Entero(w) if w <= conv.ptr => vec![Some(conv.ent)], Ret::Entero(_) | Ret::Par => vec![Some(conv.ent), Some(conv.seg)], Ret::ParFlot => vec![conv.flot, Some(conv.segundo(f.ret))], Ret::Flotante(_) if conv.flot.is_some() => vec![conv.flot], Ret::Flotante(_) | Ret::Real80 => vec![Some(Reg::st(0, false)), Some(Reg::st(0, true))], _ => vec![] };
         let rs = fin.into_iter().flatten().map(|r| self.sregs[r.0 as usize]).filter(|k| *k != SIN).chain(self.camino.iter().map(|p| p.nodo)).filter(|k| *k != 0);
         self.or.raices.extend(rs);
         r
@@ -1338,7 +1354,9 @@ impl<'c, 'a> Original<'c, 'a> {
     fn llamada(&mut self, a: u64, directa: bool, sp: u64, regs: &mut Banco, m: &mut Mem) -> bool {
         let p = self.cx.p;
         let k = self.reg.len() as u32;
-        let (conv, mapa) = (self.cx.conv, self.cx.mapa);
+        let mapa = self.cx.mapa;
+        // En Go cada función tiene su convenio; por puntero, siempre el de registros.
+        let conv = self.cx.convenio_llamada(a, directa);
         for r in conv.enteros.iter().chain(conv.flotantes) {
             let k = self.sregs[r.0 as usize];
             if k != 0 && k != SIN {
@@ -1349,7 +1367,7 @@ impl<'c, 'a> Original<'c, 'a> {
         let firma = p.firma(a).filter(|_| directa);
         let importada = p.importada(mapa.ranura(a));
         let cambia = firma.as_ref().and_then(|f| f.modifica);
-        let en: Vec<u64> = conv.enteros.iter().map(|r| regs[r.0 as usize]).collect();
+        let en: Vec<u64> = conv.enteros.iter().map(|r| if let (Reg::MARCO, Some(g)) = (*r, &conv.go) { sp.wrapping_add_signed(g.desp - conv.ret_pila) } else { regs[r.0 as usize] }).collect();
         let mut fl: Vec<u64> = conv.flotantes.iter().map(|r| regs[r.0 as usize]).collect();
         let h = conv.hueco as u64;
         fl.extend((0..12).map(|k| m.lee(sp + k * h, h as u8)));
@@ -1379,8 +1397,12 @@ impl<'c, 'a> Original<'c, 'a> {
                     };
                     if let Some(d) = d.filter(|_| *w == conv.ptr) {
                         let o = d.wrapping_sub(self.cx.mapa.pila) as i64;
-                        if d & 7 == 0 && o >= self.cx.marco.0 && o + 8 <= self.cx.marco.1 && !(0..8).any(|k| self.cx.promovida(o + k)) {
-                            deja.push((d, 0));
+                        // En la zona de argumentos de Go están también los resultados: puede cambiar entera.
+                        let n = if matches!(*l, Lugar::Entero(i) if conv.enteros[i as usize] == Reg::MARCO) { 8 } else { 1 };
+                        for (d, o) in (0..n).map(|k| (d.wrapping_add(8 * k), o + 8 * k as i64)) {
+                            if d & 7 == 0 && o >= self.cx.marco.0 && o + 8 <= self.cx.marco.1 && !(0..8).any(|k| self.cx.promovida(o + k)) {
+                                deja.push((d, 0));
+                            }
                         }
                     }
                 }
@@ -1402,10 +1424,17 @@ impl<'c, 'a> Original<'c, 'a> {
             t.truncate(t.len() - deja.len() * 8);
             t.push((Suceso::Llama(a), self.ip));
         }
-        self.reg.push(Registro { d: a, en, fl, escritos, libres: vec![], resp, huella, marco, deja });
+        let varios = varios_de_go(m.en, k, ret, conv, resp, mapa);
+        self.reg.push(Registro { d: a, en, fl, escritos, libres: vec![], resp, varios: varios.clone(), huella, marco, deja });
         for r in conv.volatiles.iter().filter(|r| cambia.is_none_or(|m| m.tiene(**r))) {
             let w = r.ancho().min(if general(conv, r.0 as usize) { conv.ptr } else { 64 });
             (regs[r.0 as usize], self.sregs[r.0 as usize]) = (m.basura() & masc(w), 0);
+        }
+        for (i, (r, v)) in conv.resultados((u8::MAX, u8::MAX)).zip(varios).enumerate() {
+            (regs[r.0 as usize], self.sregs[r.0 as usize]) = (v, self.or.celda(Celda::Resp(k, i as u8 + 16), v));
+        }
+        if conv.go.is_some() {
+            return !no_vuelve;
         }
         for (i, (r, v)) in [(Some(conv.ent), resp.0 & masc(conv.ptr)), (conv.flot, resp.1), (Some(conv.segundo(ret.unwrap_or(Ret::Desconocido))), resp.2)].into_iter().enumerate() {
             if let Some(r) = r.filter(|r| cambia.is_none_or(|m| m.tiene(*r))) {
@@ -1434,6 +1463,26 @@ fn en_pila(c: &Convenio, fl: &[u64], o: i64, w: u8) -> Option<u64> {
     let k = c.flotantes.len() + usize::try_from((o - c.ret_pila) / c.hueco).ok()?;
     let v = *fl.get(k)?;
     if c.hueco == 4 && w > 32 { Some(v & masc(32) | fl.get(k + 1)? << 32) } else { Some(v) }
+}
+/// Lo que deja una llamada de Go en cada registro de resultados: enteros y, detrás, de coma flotante.
+fn varios_de_go(en: &Entrada, k: u32, ret: Option<Ret>, conv: &Convenio, resp: (u64, u64, u64), mapa: &Mapa) -> Vec<u64> {
+    let ne = conv.go.as_ref().map_or(0, |g| g.ent.len());
+    conv.resultados((u8::MAX, u8::MAX)).enumerate().map(|(i, _)| {
+        let z = mez(en.s ^ (k as u64) << 50 ^ (i as u64) << 40 ^ 0x61);
+        let v = match i {
+            0 if ne > 0 => resp.0,
+            _ if i == ne => resp.1,
+            _ if i > ne => flotante(z >> 7),
+            // Tras un puntero suele ir una longitud, y tras ella otra mayor o un error.
+            _ => match z % 6 { 0 | 1 => 0, 2 | 3 => z >> 8 & 0xff, 4 => mapa.puntero(z >> 8), _ => z },
+        };
+        let v = en.fijas.iter().find(|x| x.0 == Celda::Resp(k, i as u8 + 16)).map_or(v, |x| x.1);
+        match ret {
+            Some(Ret::Entero(32)) if i == 0 => v & masc(32),
+            Some(Ret::Flotante(32)) if i == ne => v & masc(32),
+            _ => v,
+        }
+    }).collect()
 }
 fn respuesta(en: &Entrada, k: u32, ret: Option<Ret>, mapa: &Mapa) -> (u64, u64, u64) {
     let z = mez(en.s ^ (k as u64) << 50 ^ 0x11);
@@ -1490,7 +1539,7 @@ impl Copia<'_, '_, '_> {
         let puntero = matches!(a, Dest::Puntero(_));
         let p = self.m.cx.p;
         let f = if puntero { None } else { p.firma(d) }.or_else(|| p.importada(self.m.cx.mapa.ranura(d)));
-        let conv = self.m.cx.conv;
+        let conv = self.m.cx.convenio_llamada(d, !puntero);
         // Con prototipo, cada parámetro tiene su sitio.
         let fijos = f.as_ref().filter(|_| !puntero).map_or(&[][..], |f| &f.params);
         if args.len() < fijos.len() || f.as_ref().is_some_and(|f| !f.variadica && !puntero) && args.len() != fijos.len() {
@@ -1576,7 +1625,15 @@ impl Mundo for Copia<'_, '_, '_> {
         for (d, v) in &r.deja {
             self.m.escribe(*d, 8, *v);
         }
-        Some(if self.no_vuelve(a, d) { None } else { Some(r.resp) })
+        let resp = match r.varios[..] {
+            [] => r.resp,
+            // Con un solo resultado, el primero de su clase.
+            _ => { let ne = self.m.cx.convenio_llamada(d, !matches!(a, Dest::Puntero(_))).go.as_ref().map_or(0, |g| g.ent.len()); (r.varios[0], r.varios.get(ne).copied().unwrap_or(0), 0) }
+        };
+        Some(if self.no_vuelve(a, d) { None } else { Some(resp) })
+    }
+    fn resultado(&self, k: usize) -> u64 {
+        self.contra[self.k - 1].varios.get(k).copied().unwrap_or(0)
     }
 }
 
@@ -1675,8 +1732,9 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
     let mut prom = vec![false; (max - min + 1) as usize];
     f.promovidas.iter().for_each(|d| prom[(d - min) as usize] = true);
     let marco = f.marco.map_or((0, 0), |(d, n)| (d, d + n as i64));
-    let conv = p.convenio();
-    let mapa = Mapa::de(conv);
+    let conv = f.conv;
+    let ps = f.parametros();
+    let mapa = if ps.iter().any(|(l, _)| conv.registro(*l) == Reg::MARCO) { &MAPA_GO } else { Mapa::de(conv) };
     let fijas = f.b.iter().flat_map(|b| &b.ef).filter_map(|(d, e)| match e {
         Ef::Llamar { a: Objetivo::Directo(_) | Objetivo::Importada(_), firma, .. } => Some((*d, firma.as_ref().map_or(0, |f| f.limpia))),
         _ => None,
@@ -1705,7 +1763,6 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         }
     }
     o.or.queda = DESPEJE * 100;
-    let ps = f.parametros();
     let flot = conv.flot.map_or(0, |r| r.0 as usize);
     let conserva: Vec<usize> = conv.guardados.iter().filter(|r| Some(**r) != conv.enlace).map(|r| r.0 as usize).collect();
     let mut busca = Busca::nueva(f, esf.semilla, mapa);
@@ -1779,10 +1836,12 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
                         (st != va).then(|| format!("devuelve {va:x?} y era {st:x?}"))
                     }
                     (Ret::Flotante(w), Some(v)) if *v != regs[flot] & masc(w) => Some(format!("devuelve {v:x} y era {:x}", regs[flot] & masc(w))),
-                    (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::ParFlot | Ret::Real80, None) => Some("no devuelve nada".into()),
+                    (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::ParFlot | Ret::Real80 | Ret::Varios(..), None) => Some("no devuelve nada".into()),
                     _ => None,
                 },
-                (Fin1::Vuelve, FinC::RetornaPar(a, b)) if (*a, *b) == observable(f, conv, &regs) => None,
+                (Fin1::Vuelve, FinC::RetornaPar(a, b)) if [*a, *b][..] == observable(f, conv, &regs) => None,
+                (Fin1::Vuelve, FinC::RetornaVarios(v)) if *v == observable(f, conv, &regs) => None,
+                (Fin1::Vuelve, FinC::RetornaVarios(v)) => Some(format!("devuelve {v:x?} y era {:x?}", observable(f, conv, &regs))),
                 (Fin1::Vuelve, FinC::RetornaPar(a, b)) => Some(format!("devuelve {a:x}:{b:x} y era {:x?}", observable(f, conv, &regs))),
                 (Fin1::NoVuelve | Fin1::Trampa, FinC::Trampa) => None,
                 (_, FinC::Trampa) => Some("el C se detiene en una trampa y el original sigue".into()),
@@ -1880,8 +1939,9 @@ fn devuelto(conv: &Convenio, r: &Banco) -> u64 {
     let (e, s) = (r[conv.ent.0 as usize], r[conv.seg.0 as usize]);
     if conv.ptr == 32 { e & masc(32) | s << 32 } else { e }
 }
-fn observable(f: &Func, conv: &Convenio, r: &Banco) -> (u64, u64) {
-    match f.ret {
+fn observable(f: &Func, conv: &Convenio, r: &Banco) -> Vec<u64> {
+    let (a, b) = match f.ret {
+        Ret::Varios(e, f) => return conv.resultados((e, f)).map(|q| r[q.0 as usize]).collect(),
         Ret::Entero(w) => (devuelto(conv, r) & masc(w), 0),
         Ret::Par => (r[conv.ent.0 as usize], r[conv.seg.0 as usize]),
         Ret::ParFlot => (r[conv.flot.unwrap_or(conv.ent).0 as usize], r[conv.segundo(f.ret).0 as usize]),
@@ -1889,13 +1949,14 @@ fn observable(f: &Func, conv: &Convenio, r: &Banco) -> (u64, u64) {
         Ret::Flotante(_) if conv.flot.is_none() => (r[Reg::st(0, false).0 as usize], r[Reg::st(0, true).0 as usize]),
         Ret::Flotante(w) => (conv.flot.map_or(0, |q| r[q.0 as usize]) & masc(w), 0),
         _ => (0, 0),
-    }
+    };
+    vec![a, b]
 }
 fn usados(p: &dyn Imagen, r: &[Registro]) -> Vec<(u64, u64, Option<Vec<u64>>)> {
     r.iter().map(|c| (c.d, c.huella, p.firma(c.d).map(|f| f.params.iter().filter(|q| q.1 > 0).map(|(l, w)| masc(*w) & match *l {
         Lugar::Entero(i) => c.en[i as usize],
         Lugar::Flotante(i) => c.fl[i as usize],
-        Lugar::Pila(o) => en_pila(p.convenio(), &c.fl, o, *w).unwrap_or(0),
+        Lugar::Pila(o) => en_pila(p.convenio_de(c.d), &c.fl, o, *w).unwrap_or(0),
     }).chain(c.marco.iter().map(|x| x.1)).collect()))).collect()
 }
 

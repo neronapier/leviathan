@@ -86,7 +86,7 @@ pub fn generar(f: &Func, nom: &dyn Nombres) -> Result<FuncionC, String> {
     ordenar(&mut cuerpo);
     etiquetas_dobles(&mut cuerpo);
     let ret = match f.ret {
-        Ret::Nada | Ret::Par | Ret::ParFlot | Ret::Real80 => None,
+        Ret::Nada | Ret::Par | Ret::ParFlot | Ret::Real80 | Ret::Varios(..) => None,
         Ret::Flotante(w) => Some(Ty::F(w)),
         Ret::Entero(w) => Some(Ty::I(w)),
         Ret::Desconocido => Some(Ty::I(64)),
@@ -98,7 +98,7 @@ pub fn generar(f: &Func, nom: &dyn Nombres) -> Result<FuncionC, String> {
     auxiliares(&cuerpo, &mut g.vars);
     let mut registros: Vec<_> = usadas.iter().filter_map(|n| Some((n.clone(), Reg(n.strip_prefix("registro_")?.parse().ok()?)))).collect();
     registros.sort_by_key(|r| r.1);
-    Ok(FuncionC { base_hilo: None, variadica: f.variadica(), par: f.ret == Ret::Par, par_doble: f.ret == Ret::ParFlot, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
+    Ok(FuncionC { varios: if let Ret::Varios(e, f) = f.ret { Some((e, f)) } else { None }, base_hilo: None, variadica: f.variadica(), par: f.ret == Ret::Par, par_doble: f.ret == Ret::ParFlot, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
 }
 
 impl Gen<'_> {
@@ -347,7 +347,17 @@ impl Gen<'_> {
                             // Las dos mitades de un resultado doble comparten nombre.
                             let doble = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { t: x, seg, .. } if x == t || seg == t => Some((x, seg)), _ => None });
                             let usado = |x: u32| us.contains_key(&Nodo::Tmp(x));
+                            // Los de Go comparten una estructura con todos los que devuelve la función.
+                            let varios = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match &e.1 { Ef::Llamar { t: x, go: Some(g), .. } => Some((*x, g.ret, g.mas.iter().position(|y| *y == t)?, g.conv.go.as_ref()?.ent.len())), _ => None });
                             let v = match doble {
+                                _ if let Some((x, r, k, ne)) = varios => match r {
+                                    Ret::Varios(e, f) => {
+                                        let v = if k < ne { (format!("r{x}v{e}_{f}.e[{k}]"), Ty::N(64)) } else { (format!("r{x}v{e}_{f}.f[{}]", k - ne), Ty::F(64)) };
+                                        self.vars.push(v.clone());
+                                        v
+                                    }
+                                    _ => self.nueva("r", ty),
+                                },
                                 _ if let Some(st) = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { st, .. } if st.contains(&t) => Some(st), _ => None }) => {
                                     let m = t == st[0];
                                     let v = (format!("r{}l.p.{}", st[0], if m { "m" } else { "se" }), Ty::N(if m { 64 } else { 16 }));
@@ -654,7 +664,7 @@ impl Gen<'_> {
                     let e = if matches!(e, E::Dato(..)) { e } else if let Some(c) = self.f.g.constante(*val) { E::Num(c, Ty::I(self.f.g.w(*val))) } else { e };
                     v.push(S::Guarda(tipo(&e), self.lugar(*dir), e, *dir_i));
                 }
-                Ef::Llamar { t, flot, seg, st, a, args, firma, .. } => {
+                Ef::Llamar { t, flot, seg, st, a, args, firma, go, .. } => {
                     let a = match a {
                         Objetivo::Directo(d) => Dest::Func(*d, self.nom.funcion(*d)),
                         Objetivo::Importada(d) => Dest::Ranura(*d, self.nom.importada(*d)),
@@ -663,6 +673,11 @@ impl Gen<'_> {
                     let (mut r, mut r2) = (self.var_tmp(*t).or(self.var_tmp(*flot)), self.var_tmp(*seg).map(|v| v.0));
                     if st.iter().any(|t| self.var_tmp(*t).is_some()) {
                         (r, r2) = (Some((format!("r{}l.p.m", st[0]), Ty::N(64))), Some(format!("r{}l.p.se", st[0])));
+                    }
+                    let mut mas = vec![];
+                    if let Some(g) = go && let Ret::Varios(..) = g.ret {
+                        mas = g.mas.iter().enumerate().filter_map(|(k, t)| self.var_tmp(*t).map(|v| (k, v.0, v.1))).collect();
+                        r = None;
                     }
                     let vect = self.f.vectoriales.get(dir_i).cloned().unwrap_or(0..0);
                     let args = args.iter().enumerate().map(|(k, x)| {
@@ -679,7 +694,7 @@ impl Gen<'_> {
                             _ => self.exp(*x),
                         }
                     }).collect();
-                    v.push(S::Llama { r, r2, a, args, dir: *dir_i, ret: firma.as_ref().map_or(Ret::Desconocido, |f| f.ret) });
+                    v.push(S::Llama { r, r2, mas, a, args, dir: *dir_i, ret: firma.as_ref().map_or(Ret::Desconocido, |f| f.ret) });
                 }
             }
             for s in &mut v[desde..] {
@@ -785,11 +800,12 @@ impl Gen<'_> {
                 let cs = cs.into_iter().map(|(k, s)| (k, arista(s))).collect();
                 vec![S::Conmuta(valor, cs, otro.map_or(vec![S::Trampa], arista))]
             }
+            FinB::Retorna { mas, .. } if let Ret::Varios(e, _) = self.f.ret => vec![S::RetornaVarios(mas.iter().enumerate().map(|(k, x)| self.a(*x, if k < e as usize { Ty::N(64) } else { Ty::F(64) })).collect())],
             FinB::Retorna { ent, seg, .. } if self.f.ret == Ret::Par => vec![S::RetornaPar(self.a(*ent, Ty::N(64)), self.a(*seg, Ty::N(64)))],
             FinB::Retorna { ent, seg, .. } if self.f.ret == Ret::ParFlot => vec![S::RetornaPar(self.a(*ent, Ty::F(64)), self.a(*seg, Ty::F(64)))],
             FinB::Retorna { ent, seg, .. } if self.f.ret == Ret::Real80 => vec![S::RetornaPar(self.a(*ent, Ty::N(64)), self.a(*seg, Ty::N(16)))],
             FinB::Retorna { ent, flot, .. } => vec![S::Retorna(match self.f.ret {
-                Ret::Nada | Ret::Par | Ret::ParFlot | Ret::Real80 => None,
+                Ret::Nada | Ret::Par | Ret::ParFlot | Ret::Real80 | Ret::Varios(..) => None,
                 Ret::Flotante(w) => Some(self.a(*flot, Ty::F(w))),
                 Ret::Entero(w) => Some(self.a(*ent, Ty::I(w))),
                 Ret::Desconocido => Some(self.a(*ent, Ty::I(64))),
@@ -983,6 +999,7 @@ fn nombres(v: &[S], u: &mut FxHashSet<String>) {
         match s {
             S::Asigna(_, _, x, _) | S::Retorna(Some(x)) => e(x),
             S::Guarda(_, a, b, _) | S::RetornaPar(a, b) => { e(a); e(b) }
+            S::RetornaVarios(v) => v.iter().for_each(&mut e),
             S::Llama { args, a, .. } => {
                 args.iter().for_each(&mut e);
                 if let Dest::Puntero(x) = a { e(x) }
@@ -997,7 +1014,7 @@ fn nombres(v: &[S], u: &mut FxHashSet<String>) {
             S::Mientras(_, a) | S::Hasta(a, _) | S::Bucle(a) => nombres(a, u),
             S::Conmuta(_, c, d) => { c.iter().for_each(|x| nombres(&x.1, u)); nombres(d, u) }
             S::Asigna(n, ..) => { u.insert(n.clone()); }
-            S::Llama { r, r2, .. } => { u.extend(r.iter().map(|r| r.0.clone())); u.extend(r2.clone()); }
+            S::Llama { r, r2, mas, .. } => { u.extend(r.iter().map(|r| r.0.clone())); u.extend(r2.clone()); u.extend(mas.iter().map(|m| m.1.clone())); }
             _ => {}
         }
     }
@@ -1060,7 +1077,7 @@ fn cuenta(v: &[S], m: &mut FxHashMap<usize, u32>) {
 }
 fn termina(v: &[S]) -> bool {
     match v.last() {
-        Some(S::Ve(_) | S::Rompe | S::Continua | S::Retorna(_) | S::RetornaPar(..) | S::Trampa) => true,
+        Some(S::Ve(_) | S::Rompe | S::Continua | S::Retorna(_) | S::RetornaPar(..) | S::RetornaVarios(_) | S::Trampa) => true,
         Some(S::Si(_, a, b)) => termina(a) && termina(b),
         Some(S::Bucle(b)) => !rompe(b),
         _ => false,
@@ -1148,7 +1165,7 @@ fn etiquetas_dobles(v: &mut [S]) {
 fn repetir_retornos(v: &mut Vec<S>) {
     fn busca(v: &mut [S], m: &mut FxHashMap<usize, S>) {
         for i in 0..v.len() {
-            if let (S::Etiqueta(l), Some(r @ (S::Retorna(_) | S::RetornaPar(..) | S::Trampa))) = (&v[i], v.get(i + 1)) {
+            if let (S::Etiqueta(l), Some(r @ (S::Retorna(_) | S::RetornaPar(..) | S::RetornaVarios(_) | S::Trampa))) = (&v[i], v.get(i + 1)) {
                 m.insert(*l, r.clone());
             }
             ramas(&mut v[i]).into_iter().for_each(|r| busca(r, m));
@@ -1243,7 +1260,7 @@ fn pasada(v: &mut Vec<S>, sig: &Sigue) {
     // Código tras un salto incondicional, hasta la siguiente etiqueta.
     let mut i = 0;
     while i < v.len() {
-        if matches!(v[i], S::Ve(_) | S::Rompe | S::Continua | S::Retorna(_) | S::RetornaPar(..) | S::Trampa) {
+        if matches!(v[i], S::Ve(_) | S::Rompe | S::Continua | S::Retorna(_) | S::RetornaPar(..) | S::RetornaVarios(_) | S::Trampa) {
             let fin = v[i + 1..].iter().position(|s| matches!(s, S::Etiqueta(_))).map_or(v.len(), |k| i + 1 + k);
             v.drain(i + 1..fin);
         }
@@ -1371,7 +1388,8 @@ impl Firma {
     pub fn declaracion(&self) -> String {
         let t = |l: Lugar, w: u8| if matches!(l, Lugar::Flotante(_)) { Ty::F(w) } else { Ty::N(w.max(8)) };
         let ps: Vec<_> = self.params.iter().map(|(l, w)| t(*l, *w).nombre()).collect();
-        let r = match self.ret { Ret::Nada => "void", Ret::Par => "par64", Ret::ParFlot => "par_doble", Ret::Real80 => "long double", Ret::Flotante(w) => Ty::F(w).nombre(), Ret::Entero(w) => Ty::I(w).nombre(), Ret::Desconocido => "uint64_t" };
+        if let Ret::Varios(..) = self.ret { return format!("{} {}({})", crate::c::tipo_varios(self.ret.cuenta()), self.nombre, if ps.is_empty() { "void".into() } else { ps.join(", ") }) }
+        let r = match self.ret { Ret::Varios(..) => unreachable!(), Ret::Nada => "void", Ret::Par => "par64", Ret::ParFlot => "par_doble", Ret::Real80 => "long double", Ret::Flotante(w) => Ty::F(w).nombre(), Ret::Entero(w) => Ty::I(w).nombre(), Ret::Desconocido => "uint64_t" };
         format!("{r} {}({})", self.nombre, if self.variadica { String::new() } else if ps.is_empty() { "void".into() } else { ps.join(", ") })
     }
 }

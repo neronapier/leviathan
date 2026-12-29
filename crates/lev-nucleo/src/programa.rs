@@ -57,6 +57,11 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                     // Dos registros es lo máximo: pasar a ello también es crecer.
                     let pedido = exigidos.read().unwrap().contains_key(&d);
                     f.ret = match (v.ret, f.ret) {
+                        // En Go solo se añaden resultados, y lo que se añade se exige.
+                        (a, b) if e.convenio_de(d).go.is_some() => {
+                            let n = a.une(b);
+                            if n.cuenta() != b.cuenta() && e.resultados(d).is_none() { exigidos.write().unwrap().insert(d, n); rehacer.insert(d); n } else { b }
+                        }
                         // El ancho solo crece: con el menor, quien llama perdería la mitad alta.
                         (Ret::Entero(a), Ret::Entero(b)) => Ret::Entero(a.max(b)),
                         // Dejar de devolver es seguro: quien use el resultado lo votará, y entonces se exige.
@@ -89,7 +94,7 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
         if sig.is_empty() {
             // Con todo estable, manda el tipo de retorno que usan quienes llaman; una vez por función.
             let mut cuenta: FxHashMap<u64, (usize, usize, usize, usize, usize)> = FxHashMap::default();
-            for (x, r) in votos.values().flatten().filter(|(x, r)| *r != Ret::Desconocido || fijan.contains(x)) {
+            for (x, r) in votos.values().flatten().filter(|(x, r)| e.convenio_de(*x).go.is_none() && (*r != Ret::Desconocido || fijan.contains(x))) {
                 let c = cuenta.entry(*x).or_default();
                 match r { Ret::Flotante(_) => c.0 += 1, Ret::Par | Ret::Desconocido => c.2 += 1, Ret::Real80 => c.3 += 1, Ret::ParFlot => c.4 += 1, _ => c.1 += 1 }
             }
@@ -99,6 +104,19 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                 }
             }
             let mut ex = exigidos.write().unwrap();
+            // En Go cada función devuelve lo que más pida quien la llama, y no hay que elegir entre registros.
+            let mut pedido: FxHashMap<u64, Ret> = FxHashMap::default();
+            for (d, r) in votos.values().flatten().filter(|v| e.convenio_de(v.0).go.is_some()) {
+                let x = pedido.entry(*d).or_insert(Ret::Nada);
+                *x = x.une(*r);
+            }
+            for (d, r) in pedido {
+                let n = ex.get(&d).map_or(r, |x| x.une(r));
+                if ex.get(&d).map(|x| x.cuenta()) != Some(n.cuenta()) {
+                    ex.insert(d, n);
+                    sig.insert(d);
+                }
+            }
             for (d, (f, n, p, s, pf)) in cuenta {
                 let r = if pf > 0 && pf + f >= n.max(p).max(s) { Ret::ParFlot } else if s > 0 && s >= f.max(n).max(p) { Ret::Real80 } else if p > 0 && p >= f { Ret::Par } else if f >= n { Ret::Flotante(64) } else { Ret::Entero(64) };
                 // Se puede pasar de un registro a dos, nunca al revés. Lo fijado antes de votar era lo que se creía

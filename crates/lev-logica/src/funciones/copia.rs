@@ -359,6 +359,7 @@ impl Mundo<'_> {
                     self.retorna(x, sal);
                     None
                 }
+                S::RetornaVarios(_) => return Err("devuelve varios resultados".into()),
                 S::RetornaPar(a, b) => {
                     let (p, q) = (self.exp_a(a, &x, Ty::N(64))?, self.exp_a(b, &x, Ty::N(64))?);
                     x.v.insert(RET.into(), (p, Ty::N(64)));

@@ -303,6 +303,9 @@ pub fn demostrar_funcion(e: &dyn Entorno, f: &Func, c: &FuncionC, esf: Esfuerzo)
     if !matches!(conv.arq, Arq::X64 | Arq::Arm64) {
         return Err("arquitectura que aún no se trata".into());
     }
+    if f.conv.go.is_some() {
+        return Err("convenio de Go, que aún no se demuestra".into());
+    }
     if c.variadica {
         return Err("número variable de argumentos".into());
     }
