@@ -184,7 +184,36 @@ fn oper(op: B) -> (&'static str, u8) {
         _ => ("?", 0),
     }
 }
-/// Donde C convierte solo entre punteros y enteros de 64 bits no hace falta escribir la conversión.
+/// Cómo declara un parámetro la función a la que se llama.
+pub enum Param {
+    /// Sin prototipo: admite cualquier cosa.
+    Libre,
+    Entero,
+    Puntero(Arc<str>),
+}
+pub type Firmas<'a> = dyn Fn(&Dest, usize) -> Param + 'a;
+/// Lo que hace falta saber de fuera para escribir una sentencia.
+struct Cx<'a> {
+    f: &'a FuncionC,
+    firmas: &'a Firmas<'a>,
+}
+impl Cx<'_> {
+    fn puntero(&self, n: &str) -> Option<&Arc<str>> {
+        self.f.punteros.iter().find(|p| p.0 == n).map(|p| &p.1)
+    }
+}
+/// Una expresión que se guarda donde C espera un puntero `t`.
+fn a_puntero(e: &E, t: &str) -> String {
+    let entero = |t: Ty| t.bits() == 64 && matches!(t, Ty::I(_) | Ty::N(_));
+    match e {
+        E::Cast(c, x) if entero(*c) && entero(tipo(x)) => a_puntero(x, t),
+        E::Apunta(..) | E::Campo { .. } | E::Indice { .. } => suelto(e, 0),
+        E::Dato(_, s) => s.clone(),
+        E::Num(0, _) => "0".into(),
+        _ => format!("({t}){}", esc(e, 14)),
+    }
+}
+/// Una expresión que ya es un puntero, sin convertirla a entero.
 fn suelto(e: &E, p: u8) -> String {
     match e {
         E::Apunta(x, _) => match &**x {
@@ -355,6 +384,9 @@ pub fn esc(e: &E, p: u8) -> String {
     if q < p { format!("({s})") } else { s }
 }
 
+fn suelto_o_dato(e: &E) -> String {
+    match e { E::Dato(_, s) => s.clone(), _ => suelto(e, 0) }
+}
 fn sin_convertir(a: &E, b: &E) -> bool {
     match (a, b) {
         (E::Apunta(_, x), E::Apunta(_, y)) => x == y,
@@ -379,12 +411,13 @@ impl FuncionC {
         if self.par { "par64" } else if self.largo { "long double" } else { self.ret.map_or("void", |t| t.nombre()) }
     }
     pub fn escribir(&self) -> String {
-        self.escribir_con_origen().0
+        self.escribir_con_origen(&|_, _| Param::Entero).0
     }
     /// Texto y, para las líneas que salen de una instrucción concreta, (línea desde 1, dirección).
-    pub fn escribir_con_origen(&self) -> (String, Vec<(usize, u64)>) {
+    /// `firmas`: cómo se declara lo que se llama; las conversiones entre punteros y enteros se escriben siempre.
+    pub fn escribir_con_origen(&self, firmas: &Firmas) -> (String, Vec<(usize, u64)>) {
         let mut sitios = vec![];
-        let s = self.texto(&mut sitios);
+        let s = self.texto(&mut sitios, firmas);
         let (mut linea, mut i) = (1, 0);
         let origen = sitios.into_iter().map(|(p, d)| {
             linea += s.as_bytes()[i..p].iter().filter(|c| **c == b'\n').count();
@@ -393,7 +426,7 @@ impl FuncionC {
         }).collect();
         (s, origen)
     }
-    fn texto(&self, sitios: &mut Vec<(usize, u64)>) -> String {
+    fn texto(&self, sitios: &mut Vec<(usize, u64)>, firmas: &Firmas) -> String {
         let mut s = String::new();
         let ps: Vec<_> = self.params.iter().map(|(n, t)| format!("{}{n}", self.declarado(n, *t))).collect();
         // Con argumentos variables cada llamada pasa los que quiere: la forma antigua no fija cuántos.
@@ -423,13 +456,13 @@ impl FuncionC {
         if !self.vars.is_empty() || self.marco.is_some() {
             s.push('\n');
         }
-        bloque(&mut s, &self.cuerpo, 1, sitios);
+        bloque(&mut s, &self.cuerpo, 1, sitios, &Cx { f: self, firmas });
         s.push_str("}\n");
         s
     }
 }
 /// Una asignación, sin el punto y coma.
-fn asigna(v: &str, t: Ty, e: &E) -> String {
+fn asigna(v: &str, e: &E, cx: &Cx) -> String {
     // p = &p[k] se escribe p += k.
     if let E::Indice { base, i, t: w } = e && matches!(&**base, E::Apunta(x, y) if matches!(&**x, E::Var(n, _) if n == v) && y.strip_suffix(" *") == Some(w.nombre())) {
         return match &**i {
@@ -450,10 +483,10 @@ fn asigna(v: &str, t: Ty, e: &E) -> String {
     match corto {
         Some((o, r)) if r == "1" && (o == "+" || o == "-") => format!("{v}{o}{o}"),
         Some((o, r)) => format!("{v} {o}= {r}"),
-        None => format!("{v} = {}", if t.bits() == 64 { suelto(e, 0) } else { esc(e, 0) }),
+        None => format!("{v} = {}", cx.puntero(v).map_or_else(|| esc(e, 0), |t| a_puntero(e, t))),
     }
 }
-fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>) {
+fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx: &Cx) {
     let sg = "    ".repeat(n);
     for x in v {
         if let S::Asigna(.., d) | S::Guarda(.., d) | S::Llama { dir: d, .. } = x {
@@ -463,9 +496,9 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>) {
         }
         match x {
             S::Asigna(v, t, e, _) => {
-                let _ = writeln!(s, "{sg}{};", asigna(v, *t, e));
+                let _ = writeln!(s, "{sg}{};", asigna(v, e, cx));
             }
-            S::Guarda(t, d, e, _) => { let _ = writeln!(s, "{sg}{} = {};", lugar(*t, d, 0), if t.bits() == 64 { suelto(e, 0) } else { esc(e, 0) }); }
+            S::Guarda(t, d, e, _) => { let _ = writeln!(s, "{sg}{} = {};", lugar(*t, d, 0), if matches!(d, E::Campo { t: None, .. }) && t.bits() == 64 && !matches!(t, Ty::F(_)) { a_puntero(e, "void *") } else { esc(e, 0) }); }
             S::Llama { r, r2, a, args, ret, .. } => {
                 let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
                 let doble = if largo { "long double" } else { "par64" };
@@ -481,47 +514,56 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>) {
                     }
                     Dest::Puntero(e) => format!("(*(funcion *)({}))", esc(e, 0)),
                 };
-                let a: Vec<_> = args.iter().map(|x| match x { E::Dato(_, s) => s.clone(), _ => suelto(x, 0) }).collect();
+                let con_tipo = f.starts_with("((") && f.contains("_t");
+                let a: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
+                    // La conversión de la propia llamada borra su prototipo, o da otro con enteros.
+                    _ if con_tipo => esc(x, 0),
+                    _ if f.starts_with('(') => suelto_o_dato(x),
+                    Param::Libre => suelto_o_dato(x),
+                    Param::Entero => esc(x, 0),
+                    Param::Puntero(t) => a_puntero(x, &t),
+                }).collect();
+                let pt = r.as_ref().filter(|_| r2.is_none()).and_then(|r| cx.puntero(&r.0)).map_or(String::new(), |t| format!("({t})"));
                 let r = r.as_ref().map(|r| &r.0).or(r2.as_ref()).map_or(String::new(), |n| format!("{} = ", if r2.is_some() { n.split('.').next().unwrap().to_string() + if largo { ".x" } else { "" } } else { n.clone() }));
-                let _ = writeln!(s, "{sg}{r}{f}({}){};", a.join(", "), if *ret == crate::func::Ret::Par && r2.is_none() && !r.is_empty() { ".a" } else { "" });
+                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", a.join(", "), if *ret == crate::func::Ret::Par && r2.is_none() && !r.is_empty() { ".a" } else { "" });
             }
             S::Si(c, a, b) => {
                 let _ = writeln!(s, "{sg}if ({}) {{", esc(c, 0));
-                bloque(s, a, n + 1, sitios);
+                bloque(s, a, n + 1, sitios, cx);
                 let mut b = b;
                 while let [S::Si(c, x, y)] = &b[..] {
                     let _ = writeln!(s, "{sg}}} else if ({}) {{", esc(c, 0));
-                    bloque(s, x, n + 1, sitios);
+                    bloque(s, x, n + 1, sitios, cx);
                     b = y;
                 }
                 if !b.is_empty() {
                     let _ = writeln!(s, "{sg}}} else {{");
-                    bloque(s, b, n + 1, sitios);
+                    bloque(s, b, n + 1, sitios, cx);
                 }
                 let _ = writeln!(s, "{sg}}}");
             }
             S::Mientras(c, b) => {
                 let _ = writeln!(s, "{sg}while ({}) {{", esc(c, 0));
-                bloque(s, b, n + 1, sitios);
+                bloque(s, b, n + 1, sitios, cx);
                 let _ = writeln!(s, "{sg}}}");
             }
             S::Hasta(b, c) => {
                 let _ = writeln!(s, "{sg}do {{");
-                bloque(s, b, n + 1, sitios);
+                bloque(s, b, n + 1, sitios, cx);
                 let _ = writeln!(s, "{sg}}} while ({});", esc(c, 0));
             }
             S::Bucle(b) => {
                 let _ = writeln!(s, "{sg}while (true) {{");
-                bloque(s, b, n + 1, sitios);
+                bloque(s, b, n + 1, sitios, cx);
                 let _ = writeln!(s, "{sg}}}");
             }
             S::Para(i, c, p, b) => {
                 for x in [i, p] {
                     if let S::Asigna(_, _, _, d) = &**x && *d != 0 { sitios.push((s.len(), *d)); }
                 }
-                let t = |x: &S| if let S::Asigna(v, t, e, _) = x { asigna(v, *t, e) } else { String::new() };
+                let t = |x: &S| if let S::Asigna(v, t, e, _) = x { asigna(v, e, cx) } else { String::new() };
                 let _ = writeln!(s, "{sg}for ({};{}; {}) {{", t(i), if matches!(c, E::Num(1, _)) { String::new() } else { format!(" {}", esc(c, 0)) }, t(p));
-                bloque(s, b, n + 1, sitios);
+                bloque(s, b, n + 1, sitios, cx);
                 let _ = writeln!(s, "{sg}}}");
             }
             S::Conmuta(e, cs, d) => {
@@ -530,11 +572,11 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>) {
                     for k in ks {
                         let _ = writeln!(s, "{sg}case {}:", numero(*k, Ty::I(tipo(e).bits())));
                     }
-                    bloque(s, b, n + 1, sitios);
+                    bloque(s, b, n + 1, sitios, cx);
                 }
                 if !d.is_empty() {
                     let _ = writeln!(s, "{sg}default:");
-                    bloque(s, d, n + 1, sitios);
+                    bloque(s, d, n + 1, sitios, cx);
                 }
                 let _ = writeln!(s, "{sg}}}");
             }
@@ -543,7 +585,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>) {
             S::Ve(l) => { let _ = writeln!(s, "{sg}goto L{l};"); }
             S::Etiqueta(l) => { let _ = writeln!(s, "{}L{l}:;", "    ".repeat(n - 1)); }
             S::Retorna(None) => { let _ = writeln!(s, "{sg}return;"); }
-            S::Retorna(Some(e)) => { let _ = writeln!(s, "{sg}return {};", if tipo(e).bits() == 64 { suelto(e, 0) } else { esc(e, 0) }); }
+            S::Retorna(Some(e)) => { let _ = writeln!(s, "{sg}return {};", esc(e, 0)); }
             S::RetornaPar(a, b) if tipo(b) == Ty::N(16) => { let _ = writeln!(s, "{sg}return {};", largo(a, b, 0)); }
             S::RetornaPar(a, b) => { let _ = writeln!(s, "{sg}return (par64){{{}, {}}};", esc(a, 0), esc(b, 0)); }
             S::Trampa => { let _ = writeln!(s, "{sg}__builtin_trap();"); }

@@ -317,3 +317,19 @@ fn resto_en_bucle() {
     assert!(t.contains("fmodl") && !t.contains("while"), "{t}");
     }
 }
+
+#[test]
+fn lectura_a_caballo_de_dos_parametros() {
+    // Una estructura por valor en la pila, copiada de 8 en 8 bytes desde un campo de 4.
+    let mut a = CodeAssembler::new(64).unwrap();
+    a.mov(eax, dword_ptr(rsp + 8)).unwrap();
+    a.mov(dword_ptr(rdi), eax).unwrap();
+    a.mov(rax, qword_ptr(rsp + 12)).unwrap();
+    a.mov(qword_ptr(rdi + 8), rax).unwrap();
+    a.shr(rax, 32).unwrap();
+    a.setne(al).unwrap();
+    a.movzx(eax, al).unwrap();
+    a.ret().unwrap();
+    let (f, t) = igual(&Prog { cod: a.assemble(BASE).unwrap(), otras: vec![], conv: &SYSV });
+    assert!(!t.contains("pila_al_entrar") && f.parametros().iter().filter(|p| matches!(p.0, Lugar::Pila(_))).count() == 2, "{t}");
+}

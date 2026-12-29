@@ -9,7 +9,7 @@ use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
 use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato};
 use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS64, APPLE64, ARM64_WIN, SYSV, WIN64, X86};
-use lev_nucleo::c::{FuncionC, Ty};
+use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
 use lev_nucleo::func::{Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
 use lev_nucleo::generar::{generar, Nombres};
 use lev_nucleo::ir::{masc, Nodo};
@@ -385,17 +385,12 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
                 if op.demostrar {
                     prueba = Some(demostrar(&p, &f, &c));
                 }
-                let t = c.escribir_con_origen();
                 arbol = Some(c);
-                Ok((t, r))
+                Ok(r)
             })).unwrap_or_else(|_| Err("fallo interno al generar o comparar".into()))
         });
         let r = match r {
-            Ok(((c, origen), r)) => {
-                fun.lineas = lineas(origen);
-                fun.c = Some(c);
-                Ok(r)
-            }
+            Ok(r) => Ok(r),
             Err(e) => { fun.error = Some(e.clone()); Err(e) }
         };
         let mut inf = Informe::nuevo(fun.nombre.clone(), d, r, op);
@@ -404,11 +399,10 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         }
         ctl.hechas.fetch_add(1, Relaxed);
         // Lo que el verificador da por incorrecto no se compila: queda como comentario.
-        mat.estado = if fun.c.is_some() && !inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial };
-        let mat_completa = mat.estado == m::EstadoTexto::Completo;
+        mat.estado = if arbol.is_some() && !inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial };
         mat.origen_nombre = if p.bin.funcion(d).is_some_and(|f| f.nombre.is_some()) { m::OrigenNombre::Real } else { m::OrigenNombre::Inventado };
         mat.fuente = p.bin.depuracion.as_ref().and_then(|x| x.archivos.get(x.funcion(d)?.archivo? as usize).cloned());
-        Some((fun, inf, usa, proto, mat, citados, arbol.filter(|_| mat_completa)))
+        Some((fun, inf, usa, proto, mat, citados, arbol))
     }).collect();
     ctl.comprobar()?;
     let mut usos: FxHashMap<u64, Vec<String>> = FxHashMap::default();
@@ -426,14 +420,27 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     ctl.fijar(format!("Aplicando los tipos recuperados en {nombre}"), hechas.len())?;
     let usa_tipos = hechas.par_iter_mut().map(|h| {
         if ctl.cancelar.load(Relaxed) { return false }
-        let r = h.6.take().and_then(|c| con_tipos(&p, &c, h.0.dir, &ts, &h.1, op));
         ctl.hechas.fetch_add(1, Relaxed);
-        let Some((c, i)) = r else { return false };
-        let (texto, origen) = c.escribir_con_origen();
-        (h.3, h.1, h.0.lineas) = (c.prototipo(), i, lineas(origen));
-        h.0.c = Some(texto);
+        if h.1.diverge { return false }
+        let Some((c, i)) = h.6.as_ref().and_then(|c| con_tipos(&p, c, h.0.dir, &ts, &h.1, op)) else { return false };
+        (h.3, h.1, h.6) = (c.prototipo(), i, Some(c));
         true
     }).reduce(|| false, |a, b| a | b);
+    ctl.comprobar()?;
+    // Se escribe al final: hay que saber cómo ha quedado declarado lo que se llama.
+    let declaradas: FxHashMap<u64, Vec<Option<std::sync::Arc<str>>>> = hechas.iter().filter_map(|h| {
+        let c = h.6.as_ref().filter(|c| !c.variadica)?;
+        Some((h.0.dir, c.params.iter().map(|(n, _)| c.punteros.iter().find(|x| x.0 == *n).map(|x| x.1.clone())).collect()))
+    }).collect();
+    let firmas = |a: &Dest, k: usize| {
+        let importada = match a { Dest::Func(d, _) => p.trampolines.get(d), Dest::Ranura(d, _) => p.ranuras.get(d), _ => None };
+        if let Some(i) = importada { return if p.protos[*i].as_ref().is_some_and(|f| !f.variadica) { Param::Entero } else { Param::Libre } }
+        match a { Dest::Func(d, _) => declaradas.get(d), _ => None }.map_or(Param::Libre, |v| v.get(k).cloned().flatten().map_or(Param::Entero, Param::Puntero))
+    };
+    hechas.par_iter_mut().for_each(|h| if let Some(c) = h.6.take() {
+        let (texto, origen) = c.escribir_con_origen(&firmas);
+        (h.0.c, h.0.lineas) = (Some(texto), lineas(origen));
+    });
     ctl.comprobar()?;
     let textos: Vec<&str> = hechas.iter().filter_map(|h| h.0.c.as_deref()).collect();
     let glob = material::globales(&p, &datos, &citados, &textos, &mats, &dirs.iter().copied().collect());

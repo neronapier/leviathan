@@ -23,7 +23,11 @@ fn correr(ruta: &Path) -> (Option<i32>, Vec<u8>) {
 }
 
 fn compilar(args: &[&str], fuentes: &[std::path::PathBuf], a: &Path) -> Result<(), String> {
-    let s = Command::new("gcc").args(args).args(fuentes).arg("-o").arg(a).arg("-lm").output().map_err(|e| e.to_string())?;
+    let s = Command::new("gcc").env("LC_ALL", "C").args(args).args(fuentes).arg("-o").arg(a).arg("-lm").output().map_err(|e| e.to_string())?;
+    // Con enteros y flotantes mezclados sin decirlo, C convierte el valor donde el original copia los bits.
+    let t = String::from_utf8_lossy(&s.stderr);
+    let mezcla: Vec<_> = t.lines().filter(|l| l.contains("[-Wfloat-conversion]") || l.contains("floating") && l.contains("rather than") || l.contains("[-Wconversion]") && (l.contains("to ‘double’") || l.contains("to ‘float’") || l.contains("to 'double'") || l.contains("to 'float'"))).take(3).collect();
+    if !mezcla.is_empty() { return Err(format!("conversión entre flotante y entero sin escribir: {}", mezcla.join(" | "))) }
     if s.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&s.stderr).lines().filter(|l| l.contains("error") || l.contains("undefined")).take(3).collect::<Vec<_>>().join(" | ")) }
 }
 
@@ -41,7 +45,7 @@ fn ida_y_vuelta(fuente: &Path, nivel: &str, simbolos: bool) -> Result<(), String
     let cm = std::fs::read_to_string(g.join("CMakeLists.txt")).map_err(|e| e.to_string())?;
     let fs: Vec<_> = cm.lines().map(str::trim).filter(|l| l.ends_with(".c")).map(|l| g.join(l)).collect();
     let inc = format!("-I{}", g.join("include").display());
-    compilar(&["-std=gnu17", "-O1", "-w", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-Wno-int-conversion", "-fno-pie", "-no-pie", &inc], &fs, &b)?;
+    compilar(&["-std=gnu17", "-O1", "-Wfloat-conversion", "-Wconversion", "-Wtraditional-conversion", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-fno-pie", "-no-pie", &inc], &fs, &b)?;
     let (x, y) = (correr(&a), correr(&b));
     if x == y { Ok(()) } else { Err(format!("salida distinta: código {:?} y {:?}\n  original:     {}\n  reconstruido: {}", x.0, y.0, String::from_utf8_lossy(&x.1).replace('\n', "|"), String::from_utf8_lossy(&y.1).replace('\n', "|"))) }
 }
