@@ -192,6 +192,11 @@ fn otras_muestras() {
         h.state_mut().analizar(m.into(), &ctx);
         esperar(&mut h);
         capturar(&mut h, &format!("muestra{i}"));
+        h.key_press(eframe::egui::Key::X);
+        h.run_steps(3);
+        h.key_press(eframe::egui::Key::Space);
+        h.run_steps(4);
+        capturar(&mut h, &format!("muestra{i}_grafo"));
     }
 }
 
@@ -211,4 +216,108 @@ fn recursos_de_un_paquete() {
         h.run_steps(4);
         capturar(&mut h, &format!("recurso_{}", &n[..4]));
     }
+}
+
+/// De una función a quien la usa, y de ahí al grafo, con ratón y con teclado; y una estructura nueva aplicada a un puntero.
+#[test]
+fn referencias_y_grafo() {
+    use eframe::egui::{Event, Key, Modifiers};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let exe = d.path().join("ventas");
+    let s = std::process::Command::new("gcc").args(["-O1", "-w", "-o"]).arg(&exe).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/grafo/ventas.c")).status().expect("hace falta gcc");
+    assert!(s.success());
+    let mut h = ventana(d.path().join("datos"), [1440.0, 900.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(exe, &ctx);
+    esperar(&mut h);
+    let ir = |h: &mut Harness<App>, n: &str| {
+        h.key_press(Key::G);
+        h.run_steps(3);
+        h.event(Event::Text(n.into()));
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(4);
+    };
+    ir(&mut h, "informar");
+    h.key_press(Key::X);
+    h.run_steps(4);
+    h.get_by_label_contains("main, llama");
+    h.get_by_label_contains("importe, llama a");
+    capturar(&mut h, "referencias");
+    // Quien usa un dato, y qué hace con él.
+    h.get_by_label_contains("sumar, llama a").click();
+    h.run_steps(4);
+    h.get_by_label_contains("total_codigos, escribe").click();
+    h.run_steps(4);
+    h.get_by_label_contains("sumar, escribe");
+    capturar(&mut h, "referencias_dato");
+    // Atrás vuelve a la función de la que se salió, con sus referencias.
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+    h.run_steps(4);
+    h.get_by_label_contains("total_codigos, escribe");
+    ir(&mut h, "main");
+    h.key_press(Key::Space);
+    h.run_steps(4);
+    capturar(&mut h, "grafo");
+    // Dentro del dibujo las posiciones van a su escala: con el ratón, el sitio en la pantalla se calcula.
+    let sitio = h.state().escena() * h.get_by_label("Función: aplicar").rect().center();
+    h.hover_at(sitio);
+    h.run_steps(4);
+    capturar(&mut h, "grafo_mirado");
+    h.drag_at(sitio);
+    h.run_steps(2);
+    h.drop_at(sitio);
+    h.run_steps(4);
+    // Lo mismo sin ratón: de la tabla a lo que hay en ella, y atrás.
+    h.get_by_label("Dato global: operaciones").click_accesskit();
+    h.run_steps(4);
+    h.get_by_label("Función: doble");
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+    h.run_steps(4);
+    h.get_by_label("Dato global: operaciones");
+    h.get_by_label("Distancia");
+    h.get_by_label("2").click();
+    h.run_steps(4);
+    capturar(&mut h, "grafo_2");
+    ctx.set_theme(eframe::egui::Theme::Light);
+    h.run_steps(4);
+    capturar(&mut h, "grafo_claro");
+    ctx.set_theme(eframe::egui::Theme::Dark);
+    h.set_size([960.0, 600.0].into());
+    h.run_steps(4);
+    capturar(&mut h, "grafo_pequeno");
+    h.set_size([1440.0, 900.0].into());
+    h.run_steps(2);
+    h.key_press(Key::Space);
+    h.run_steps(4);
+    h.get_by_label("Desensamblado");
+    // Una estructura nueva, y a quién apunta el parámetro.
+    ir(&mut h, "sumar");
+    h.key_press(Key::T);
+    h.run_steps(3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("struct factura { int64_t numero; int32_t cantidad; ".into()));
+    h.run_steps(2);
+    h.get_by_label("Definir estructura").click();
+    h.run_steps(3);
+    h.get_by_label("Cancelar");
+    capturar(&mut h, "estructura_error");
+    h.event(Event::Text("}".into()));
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
+    h.run_steps(2);
+    esperar(&mut h);
+    assert!(h.query_by_label("Cancelar").is_none(), "se ha definido");
+    h.key_press(Key::Y);
+    h.run_steps(3);
+    h.event(Event::Text("int64_t sumar(struct factura *f)".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    esperar(&mut h);
+    h.key_press(Key::X);
+    h.run_steps(4);
+    h.get_by_label_contains("factura.numero, lee");
+    capturar(&mut h, "estructura_aplicada");
 }

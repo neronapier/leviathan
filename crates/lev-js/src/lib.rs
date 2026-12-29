@@ -7,8 +7,9 @@ mod limpia;
 mod mapa;
 mod modulos;
 mod nombres;
+mod relaciones;
 
-use lev_comun::{Archivo, Salida};
+use lev_comun::{grafo::Obra, Archivo, Salida};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::Program;
 use oxc::codegen::{Codegen, CodegenOptions, IndentChar};
@@ -70,21 +71,37 @@ fn recuperar(t: &str, mut notas: Vec<String>) -> Result<Salida, String> {
     let ms = modulos::buscar(&p, t);
     if ms.is_empty() && !minificado(t) {
         // Ya es código fuente: se entrega intacto, con sus comentarios.
-        return Ok(Salida { lenguaje: GUION, archivos: vec![Archivo { ruta: "programa.js".into(), texto: t.into() }], notas });
+        return Ok(Salida { lenguaje: GUION, grafo: relaciones::de(&p, t, "programa.js", &Default::default()), archivos: vec![Archivo { ruta: "programa.js".into(), texto: t.into() }], notas });
     }
     use rayon::prelude::*;
-    let (todo, partes) = rayon::join(|| legible(t, &[], false), || ms.par_iter().map(|m| (m, legible(&m.texto, m.parametros, true))).collect::<Vec<_>>());
-    let mut archivos = vec![Archivo { ruta: "programa.js".into(), texto: todo? }];
+    // Por qué archivo hay que cambiar lo que pide cada módulo.
+    let sitios: rustc_hash::FxHashMap<&str, &str> = ms.iter().map(|m| (m.id.as_str(), m.ruta.as_str())).collect();
+    let (todo, partes) = rayon::join(
+        || legible(t, &[], false, |p, x| if ms.is_empty() { relaciones::de(p, x, "programa.js", &Default::default()) } else { Default::default() }),
+        || ms.par_iter().map(|m| {
+            let ruta = format!("modulos/{}", m.ruta);
+            let mut pide: relaciones::Pide = sitios.iter().map(|(i, r)| (i.to_string(), format!("modulos/{r}"))).collect();
+            pide.extend(m.pide.iter().filter_map(|(n, i)| Some((n.clone(), format!("modulos/{}", sitios.get(i.as_str())?)))));
+            (m, legible(&m.texto, m.parametros, true, |p, x| relaciones::de(p, x, &ruta, &pide)))
+        }).collect::<Vec<_>>(),
+    );
+    let (todo, mut grafo) = todo?;
+    let mut archivos = vec![Archivo { ruta: "programa.js".into(), texto: todo }];
     for (m, r) in partes {
         match r {
-            Ok(x) => archivos.push(Archivo { ruta: format!("modulos/{}", m.ruta), texto: format!("// Módulo {} del paquete ({}).\n{x}", m.id.escape_debug(), m.origen) }),
+            Ok((x, mut o)) => {
+                archivos.push(Archivo { ruta: format!("modulos/{}", m.ruta), texto: format!("// Módulo {} del paquete ({}).\n{x}", m.id.escape_debug(), m.origen) });
+                o.bajar(1);
+                grafo.sumar(o);
+            }
             Err(e) => notas.push(format!("módulo {}: {e}", m.id)),
         }
     }
     if !ms.is_empty() {
         notas.push(format!("{} módulos separados para leerlos; programa.js es el programa completo y es el que se ejecuta", archivos.len() - 1));
     }
-    Ok(Salida { lenguaje: GUION, archivos, notas })
+    grafo.unir_archivos();
+    Ok(Salida { lenguaje: GUION, archivos, notas, grafo })
 }
 
 /// Líneas muy largas, o casi sin espacios: lo que deja un minificador.
@@ -95,12 +112,15 @@ fn minificado(t: &str) -> bool {
 }
 
 pub(crate) fn analizar<'a>(a: &'a Allocator, t: &'a str) -> Result<Program<'a>, String> {
+    analizar_tipo(a, t, None)
+}
+fn analizar_tipo<'a>(a: &'a Allocator, t: &'a str, tipo: Option<SourceType>) -> Result<Program<'a>, String> {
     if hondura(t) > HONDO {
         return Err(format!("anidamiento excesivo ({})", hondura(t)));
     }
     let mut fallo = String::new();
     // Lo segundo admite `return` fuera de una función, como en los módulos de Node.
-    for tipo in [SourceType::unambiguous(), SourceType::cjs()] {
+    for tipo in tipo.into_iter().chain([SourceType::unambiguous(), SourceType::cjs()]) {
         let r = Parser::new(a, t, tipo).with_options(ParseOptions { preserve_parens: false, ..Default::default() }).parse();
         match r.diagnostics.first() {
             None if !r.fatal_error => return Ok(r.program),
@@ -150,7 +170,7 @@ pub(crate) fn alcances(p: &Program) -> Scoping {
 }
 
 /// `cuerpo`: el texto es una sola función y se entrega lo que contiene, con esos nombres en sus parámetros.
-fn legible(t: &str, parametros: &[&str], cuerpo: bool) -> Result<String, String> {
+fn legible(t: &str, parametros: &[&str], cuerpo: bool, mira: impl FnOnce(&Program, &str) -> Obra) -> Result<(String, Obra), String> {
     let a = Allocator::default();
     let mut p = analizar(&a, t)?;
     let s = alcances(&p);
@@ -164,6 +184,19 @@ fn legible(t: &str, parametros: &[&str], cuerpo: bool) -> Result<String, String>
     let r = Codegen::new().with_options(op).with_scoping(Some(s)).build(&p).code;
     // Lo que se entrega tiene que poder leerse otra vez.
     let b = Allocator::default();
-    analizar(&b, &r).map_err(|e| format!("el resultado no se puede volver a analizar ({e})"))?;
-    Ok(r)
+    let o = mira(&analizar(&b, &r).map_err(|e| format!("el resultado no se puede volver a analizar ({e})"))?, &r);
+    Ok((r, o))
+}
+
+/// El grafo de unos archivos de JavaScript o TypeScript que ya están escritos. Lo que no se puede leer no aporta nada.
+pub fn grafo(v: &[Archivo]) -> Obra {
+    use rayon::prelude::*;
+    let partes: Vec<Obra> = HILOS.ejecutar(|| v.par_iter().filter(|a| relaciones::es(&a.ruta)).map(|a| {
+        let m = Allocator::default();
+        analizar_tipo(&m, &a.texto, SourceType::from_path(&a.ruta).ok()).map(|p| relaciones::de(&p, &a.texto, &a.ruta, &Default::default())).unwrap_or_default()
+    }).collect()).unwrap_or_default();
+    let mut o = Obra::default();
+    partes.into_iter().for_each(|x| o.sumar(x));
+    if v.len() > 1 { o.unir_archivos() }
+    o
 }

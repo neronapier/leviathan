@@ -84,5 +84,6 @@ pub fn abrir(b: &[u8]) -> Result<Salida, String> {
     if !faltan.is_empty() {
         s.notas.push(format!("{} archivos citados sin contenido: {}", faltan.len(), faltan.iter().take(20).cloned().collect::<Vec<_>>().join(", ")));
     }
+    s.grafo = crate::grafo(&s.archivos);
     Ok(s)
 }

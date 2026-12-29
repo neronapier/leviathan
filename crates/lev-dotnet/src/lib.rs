@@ -30,6 +30,7 @@ pub mod patrones;
 mod pe;
 mod proyecto;
 mod reducir;
+mod relaciones;
 mod renombrar;
 mod ssa;
 pub mod tipos;

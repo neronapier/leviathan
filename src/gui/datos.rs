@@ -32,8 +32,8 @@ pub struct Vista {
     /// Nombres ya corregidos que el C aún no lleva: se está repitiendo.
     adelantados: BTreeMap<u64, String>,
     pub por_dir: HashMap<u64, usize>,
-    /// Funciones que llaman a cada función.
-    pub llamadores: Vec<Vec<usize>>,
+    /// En un proyecto, el nodo del grafo de cada uno de sus programas.
+    pub programas: Vec<u32>,
     /// Importaciones, cadenas y secciones, listas para mostrar.
     pub importaciones: Vec<Simbolo>,
     pub cadenas: Vec<Simbolo>,
@@ -150,21 +150,12 @@ fn listar(d: &Path, v: &mut Vec<PathBuf>) {
 impl Vista {
     pub fn nueva(doc: Documento) -> Self {
         let notas = std::fs::read(doc.dir.join("anotaciones.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let (mut por_dir, mut llamadores, mut archivos) = (HashMap::new(), vec![], vec![]);
+        let (mut por_dir, mut programas, mut archivos) = (HashMap::new(), vec![], vec![]);
         let (mut importaciones, mut cadenas, mut secciones) = (vec![], vec![], vec![]);
         match &doc.contenido {
             Contenido::Nativo { programa, .. } => {
                 (importaciones, secciones) = (simbolos_importados(programa), regiones(programa));
                 por_dir = programa.funciones.iter().enumerate().map(|(i, f)| (f.dir, i)).collect();
-                llamadores = vec![vec![]; programa.funciones.len()];
-                for (i, f) in programa.funciones.iter().enumerate() {
-                    for r in f.refs.iter().filter(|r| r.clase == "funcion") {
-                        if let Some(&j) = por_dir.get(&r.dir) {
-                            let l: &mut Vec<usize> = &mut llamadores[j];
-                            l.push(i);
-                        }
-                    }
-                }
                 cadenas = textos(programa, &por_dir);
             }
             Contenido::Fuentes(_) => {
@@ -172,7 +163,10 @@ impl Vista {
                 archivos.sort();
             }
             Contenido::Recursos(v) => archivos = v.iter().map(|r| doc.dir.join(&r.ruta)).collect(),
-            Contenido::Proyecto { proyecto, .. } => archivos = proyecto.archivos.iter().map(|a| doc.dir.join(&a.ruta)).collect(),
+            Contenido::Proyecto { proyecto, grafo, .. } => {
+                archivos = proyecto.archivos.iter().map(|a| doc.dir.join(&a.ruta)).collect();
+                programas = grafo.programas().collect();
+            }
             Contenido::Fallo(_) => {}
         }
         let modulos = match &doc.contenido {
@@ -183,7 +177,7 @@ impl Vista {
             _ => vec![],
         };
         let locales = match &doc.contenido { Contenido::Nativo { programa, .. } => situar(&notas, &por_dir, programa), _ => BTreeMap::new() };
-        Self { doc, notas, locales, adelantados: BTreeMap::new(), por_dir, llamadores, importaciones, cadenas, secciones, archivos, modulos }
+        Self { doc, notas, locales, adelantados: BTreeMap::new(), por_dir, programas, importaciones, cadenas, secciones, archivos, modulos }
     }
 
     pub fn programa(&self) -> Option<&Programa> {
@@ -257,7 +251,7 @@ impl Vista {
         self.puesto(f.dir).cloned().unwrap_or_else(|| f.nombre.clone())
     }
     /// Nombre que le ha dado el analista y que el C no lleva.
-    fn puesto(&self, d: u64) -> Option<&String> {
+    pub(super) fn puesto(&self, d: u64) -> Option<&String> {
         self.adelantados.get(&d).or_else(|| self.notas.simbolos.get(&clave(d)))
     }
     pub fn adelantados(&self) -> impl Iterator<Item = (&u64, &String)> {

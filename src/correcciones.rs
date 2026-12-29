@@ -4,7 +4,8 @@
 //! por la huella de su contenido y cada cosa por algo que no cambia al repetir el análisis:
 //! - `f@401000`: la función que empieza en esa dirección;
 //! - `d@404010`: el dato que hay en esa dirección;
-//! - `t@401000:1`: el tipo al que apunta el primer parámetro de esa función (véase `lev_proyecto::Ancla`).
+//! - `t@401000:1`: el tipo al que apunta el primer parámetro de esa función (véase `lev_proyecto::Ancla`);
+//! - `t@u1`: la primera estructura que ha definido el usuario.
 //!
 //! Una firma o un tipo son una petición: si el código los contradice se quedan sin aplicar y se dice. Si se aplican pero no
 //! se pueden comprobar, todo lo que cambia por ellos queda en N1.
@@ -14,7 +15,7 @@ use lev_nucleo::c::Ty;
 use lev_nucleo::convenio::{Arq, Convenio};
 use lev_nucleo::func::{Lugar, Pedida, Ret};
 use lev_proyecto::material as m;
-use lev_proyecto::{texto, Ancla, CorreccionTipos, Papel};
+use lev_proyecto::{texto, Ancla, CampoPropio, CorreccionTipos, Papel, Propia, QueHay};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -45,12 +46,44 @@ pub struct DeTipo {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub campos: BTreeMap<String, String>,
 }
+/// Una estructura definida por el usuario, en C: `struct cuenta { int id; char nombre[24]; struct cuenta *otra; }`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeEstructura {
+    pub definicion: String,
+    /// La recuperada a la que sustituye, por su identidad.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sobre: Option<String>,
+    /// Las que cita, por su identidad.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub estructuras: BTreeMap<String, String>,
+}
+/// Lo que es un dato: `struct cuenta`, o `struct cuenta *` si apunta a una.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeDato {
+    pub tipo: String,
+    pub estructura: String,
+}
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DePrograma {
     pub funciones: BTreeMap<String, DeFuncion>,
     pub datos: BTreeMap<String, String>,
     pub tipos: BTreeMap<String, DeTipo>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub estructuras: BTreeMap<String, DeEstructura>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tipos_de_datos: BTreeMap<String, DeDato>,
+}
+impl DePrograma {
+    /// Qué cita esa identidad de tipo, además de su propia definición.
+    fn citan(&self, id: &str) -> Option<String> {
+        let en = |m: &BTreeMap<String, String>| m.values().any(|x| x == id);
+        self.funciones.iter().find(|f| en(&f.1.estructuras)).map(|f| format!("la firma de {}", f.0))
+            .or_else(|| self.estructuras.iter().find(|e| e.0 != id && en(&e.1.estructuras)).map(|e| e.1.definicion.split('{').next().unwrap_or_default().trim().to_string()))
+            .or_else(|| self.tipos_de_datos.iter().find(|d| d.1.estructura == id).map(|d| format!("el dato {}", d.0)))
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -168,6 +201,58 @@ impl Correcciones {
         self.limpiar();
         Ok(())
     }
+    fn estructura(p: &Programa, s: &str) -> Result<String, String> {
+        let y = p.tipos.iter().find(|y| y.nombre == s).ok_or_else(|| format!("No hay ninguna estructura que se llame {s}."))?;
+        let a = Ancla::de(y).ok_or_else(|| format!("{s} solo se ve dentro de una función: no tiene una identidad que se conserve."))?;
+        Ok(id_tipo(&a))
+    }
+    /// Define una estructura nueva, o cambia una que ya se definió. Con el nombre de una recuperada, la sustituye.
+    pub fn definir(&mut self, p: &Programa, t: &str) -> Result<String, String> {
+        let x = Definicion::leer(t, p.largo, 64)?;
+        if let Some(e) = &p.sin_firmas { return Err(e.clone()) }
+        nombre_valido(&x.nombre)?;
+        libre(p, &x.nombre)?;
+        if let Some(c) = x.campos.iter().find(|c| p.funciones.iter().any(|f| f.id == c.nombre)) { return Err(format!("{} ya es una función: el campo necesita otro nombre.", c.nombre)) }
+        // Antes que nada las que ya definió, aunque el programa no se haya vuelto a abrir.
+        let mia = self.mia(p);
+        let previa = mia.estructuras.iter().find(|e| Definicion::leer(&e.1.definicion, p.largo, 64).is_ok_and(|d| d.nombre == x.nombre) && mia.tipos.get(e.0).is_none_or(|t| t.nombre.is_none())).map(|e| e.0.clone());
+        let vista = p.tipos.iter().find(|y| y.nombre == x.nombre);
+        if vista.is_some_and(|y| matches!(y.clase, lev_proyecto::ClaseTipo::Enumeracion { .. })) { return Err(format!("{} es una enumeración.", x.nombre)) }
+        let de_vista = vista.map(|_| Self::estructura(p, &x.nombre)).transpose()?;
+        let id = previa.or_else(|| de_vista.clone().filter(|i| mia.estructuras.contains_key(i))).unwrap_or_else(|| {
+            (1u32..).map(|n| id_tipo(&Ancla::Propia(n))).find(|i| !mia.estructuras.contains_key(i) && !mia.tipos.contains_key(i) && mia.citan(i).is_none()).unwrap_or_default()
+        });
+        let mut estructuras = BTreeMap::new();
+        for s in x.cita() { estructuras.insert(s.to_string(), if s == x.nombre { id.clone() } else { Self::estructura(p, s)? }); }
+        let sobre = mia.estructuras.get(&id).and_then(|e| e.sobre.clone()).or(de_vista.filter(|i| *i != id));
+        mia.tipos.remove(&id);
+        mia.estructuras.insert(id.clone(), DeEstructura { definicion: t.trim().trim_end_matches(';').trim().into(), sobre, estructuras });
+        Ok(id)
+    }
+    /// Quita una estructura del usuario; si sustituía a una recuperada, vuelve aquella.
+    pub fn quitar_estructura(&mut self, p: &Programa, n: &str) -> Result<(), String> {
+        let id = Self::estructura(p, n)?;
+        let mia = self.mia(p);
+        if !mia.estructuras.contains_key(&id) { return Err(format!("{n} no la has definido tú.")) }
+        if let Some(q) = mia.citan(&id) { return Err(format!("{n} se usa en {q}: cámbialo antes.")) }
+        mia.estructuras.remove(&id);
+        mia.tipos.remove(&id);
+        self.limpiar();
+        Ok(())
+    }
+    /// Dice qué es un dato: `struct cuenta`, o `struct cuenta *`. Vacío, lo que se deduzca.
+    pub fn tipar_dato(&mut self, p: &Programa, d: u64, t: &str) -> Result<(), String> {
+        if !p.globales.iter().any(|g| g.dir == d) { return Err("Ahí no hay ningún dato con nombre.".into()) }
+        if t.trim().is_empty() {
+            self.mia(p).tipos_de_datos.remove(&id_dato(d));
+        } else {
+            let (n, _) = tipo_de_dato(t)?;
+            let estructura = Self::estructura(p, n)?;
+            self.mia(p).tipos_de_datos.insert(id_dato(d), DeDato { tipo: t.trim().into(), estructura });
+        }
+        self.limpiar();
+        Ok(())
+    }
     /// Una firma vacía devuelve la deducida. El nombre que lleve el prototipo también cuenta.
     pub fn firmar(&mut self, p: &Programa, d: u64, t: &str) -> Result<(), String> {
         let f = p.funciones.iter().find(|f| f.dir == d).ok_or("Ahí no empieza ninguna función.")?;
@@ -180,9 +265,7 @@ impl Correcciones {
         if let Some(e) = &p.sin_firmas { return Err(e.clone()) }
         let mut estructuras = BTreeMap::new();
         for s in x.estructuras() {
-            let y = p.tipos.iter().find(|y| y.nombre == s).ok_or_else(|| format!("No hay ninguna estructura que se llame {s}."))?;
-            let a = Ancla::de(y).ok_or_else(|| format!("{s} solo se ve dentro de una función: no tiene una identidad que se conserve."))?;
-            estructuras.insert(s.to_string(), id_tipo(&a));
+            estructuras.insert(s.to_string(), Self::estructura(p, s)?);
         }
         if !x.nombre.is_empty() && x.nombre != f.id { self.nombrar(p, d, &x.nombre)? }
         let c = self.mia(p).funciones.entry(id_funcion(d)).or_default();
@@ -369,6 +452,102 @@ fn declaracion(t: &str, largo: u8, funcion: bool) -> Result<(Tipo, Option<String
     Ok((tipo, nombre))
 }
 
+/// `struct cuenta` o `struct cuenta *`: el nombre, y si es un puntero.
+fn tipo_de_dato(t: &str) -> Result<(&str, bool), String> {
+    let t = t.trim();
+    let (t, puntero) = t.strip_suffix('*').map_or((t, false), |t| (t.trim_end(), true));
+    t.strip_prefix("struct ").map(str::trim).filter(|n| texto::es_nombre(n)).map(|n| (n, puntero)).ok_or_else(|| "De un dato se dice que es «struct x» o que apunta a una, «struct x *».".into())
+}
+/// Lo que ocupa una estructura escrita en C.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Definicion {
+    pub nombre: String,
+    pub campos: Vec<Declarado>,
+    pub tam: u64,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Declarado {
+    pub nombre: String,
+    pub tipo: Tipo,
+    pub desp: u64,
+    pub ancho: u8,
+    pub elementos: u32,
+}
+impl Definicion {
+    /// Con la alineación natural, salvo que acabe en `__attribute__((packed))`. `largo` y `ptr`: bits de `long` y de un puntero.
+    pub fn leer(t: &str, largo: u8, ptr: u8) -> Result<Self, String> {
+        const MAX: u64 = 1 << 24;
+        if t.len() > 1 << 18 { return Err("La definición es demasiado larga.".into()) }
+        let mut limpio = String::with_capacity(t.len());
+        let mut r = t;
+        while let Some(k) = r.find("/*").into_iter().chain(r.find("//")).min() {
+            limpio += &r[..k];
+            limpio.push(' ');
+            let bloque = r[k..].starts_with("/*");
+            let fin = r[k + 2..].find(if bloque { "*/" } else { "\n" });
+            if bloque && fin.is_none() { return Err("Falta cerrar un comentario.".into()) }
+            r = fin.map_or("", |f| &r[k + 2 + f + if bloque { 2 } else { 0 }..]);
+        }
+        limpio += r;
+        let mal = "Escribe una estructura de C, como «struct cuenta { int id; char nombre[24]; struct cuenta *otra; }».";
+        let (cab, resto) = limpio.split_once('{').ok_or(mal)?;
+        let (cuerpo, cola) = resto.rsplit_once('}').ok_or("Falta cerrar la llave.")?;
+        let nombre = cab.trim().strip_prefix("struct").filter(|r| r.starts_with(char::is_whitespace)).map(str::trim).filter(|n| texto::es_nombre(n)).ok_or(mal)?;
+        let junta = match cola.split_whitespace().collect::<String>().trim_end_matches(';') { "" => false, "__attribute__((packed))" => true, _ => return Err(mal.into()) };
+        let (mut campos, mut d, mut ali) = (Vec::<Declarado>::new(), 0u64, 1u64);
+        for x in cuerpo.split(';').map(str::trim).filter(|x| !x.is_empty()) {
+            if x.contains(',') { return Err("Declara cada campo por separado.".into()) }
+            if x.contains(['{', '}', '(', ')', ':']) { return Err(format!("No se admiten uniones, campos de bits, punteros a función ni estructuras dentro de otras: «{x}».")) }
+            let (x0, elementos) = match x.split_once('[') {
+                None => (x, 1),
+                Some((a, n)) => {
+                    let n = n.strip_suffix(']').map(str::trim).filter(|n| !n.contains('[')).ok_or_else(|| format!("No se entiende «{x}»: solo se admiten listas de una dimensión."))?;
+                    let v = n.strip_prefix("0x").map_or_else(|| n.parse().ok(), |h| u32::from_str_radix(h, 16).ok()).filter(|n| *n > 0 && (*n as u64) < MAX);
+                    (a, v.ok_or_else(|| format!("«{n}» no sirve como número de elementos."))?)
+                }
+            };
+            let (tipo, n) = declaracion(x0, largo, false)?;
+            let n = n.ok_or_else(|| format!("Falta el nombre del campo en «{x}»."))?;
+            if crate::gui::reservada(&n) { return Err(format!("{n} no sirve como nombre de campo.")) }
+            if campos.iter().any(|c| c.nombre == n) { return Err(format!("Hay dos campos que se llaman {n}.")) }
+            let ancho = match &tipo { Tipo::Vacio => return Err(format!("El campo {n} no puede ser void.")), Tipo::Valor(t) => t.bits(), _ => ptr } / 8;
+            if !junta { d = d.next_multiple_of(ancho as u64); ali = ali.max(ancho as u64) }
+            campos.push(Declarado { nombre: n, tipo, desp: d, ancho, elementos });
+            d += ancho as u64 * elementos as u64;
+            if d > MAX || campos.len() > 4096 { return Err("La estructura es demasiado grande.".into()) }
+        }
+        if campos.is_empty() { return Err("La estructura no tiene ningún campo.".into()) }
+        Ok(Definicion { nombre: nombre.into(), campos, tam: d.next_multiple_of(ali) })
+    }
+    fn cita(&self) -> FxHashSet<&str> {
+        self.campos.iter().filter_map(|c| if let Tipo::Estructura(s) = &c.tipo { Some(&s[..]) } else { None }).collect()
+    }
+}
+/// Un tipo recuperado, escrito como lo escribiría el usuario para cambiarlo.
+pub fn definicion(t: &lev_proyecto::Tipo, todos: &[lev_proyecto::Tipo]) -> String {
+    use lev_proyecto::TipoCampo as T;
+    let mut s = format!("struct {} {{\n", t.nombre);
+    let (mut d, mut junta, mut ali) = (0, false, 1);
+    let hueco = |s: &mut String, d: u64, n: u64| *s += &format!("    unsigned char relleno_{d:x}[{n}];\n");
+    for c in &t.campos {
+        if c.desp < d { continue }
+        if c.desp > d { hueco(&mut s, d, c.desp - d) }
+        let w = c.ancho as u32 * 8;
+        let ty = match &c.tipo {
+            T::Puntero(Some(k)) if todos.get(*k as usize).is_some() => format!("struct {} *", todos[*k as usize].nombre),
+            T::Puntero(_) => "void *".into(),
+            T::Flotante => if w == 32 { "float ".into() } else { "double ".into() },
+            T::Entero { con_signo } => format!("{}int{w}_t ", if *con_signo == Some(true) { "" } else { "u" }),
+        };
+        s += &format!("    {ty}{}{};\n", c.nombre, if c.elementos > 1 { format!("[{}]", c.elementos) } else { String::new() });
+        junta |= c.desp % c.ancho.max(1) as u64 != 0;
+        ali = ali.max(c.ancho as u64);
+        d = c.desp + c.ancho as u64 * c.elementos.max(1) as u64;
+    }
+    if let Some(n) = t.tam_reservado.filter(|n| *n > d && *n != d.next_multiple_of(ali)) { hueco(&mut s, d, n - d); }
+    s + if junta { "} __attribute__((packed))" } else { "}" }
+}
+
 // ---- Aplicación ----
 
 /// Lo corregido en un programa, ya entendido.
@@ -400,6 +579,26 @@ impl Aplicables {
             }
         }
         r.datos = c.datos.iter().filter(|x| nombre_valido(x.1).is_ok()).filter_map(|(id, n)| Some((dir(id, "d@")?, n.clone()))).collect();
+        let de = |e: &BTreeMap<String, String>, s: &str| e.get(s).and_then(|a| ancla(a));
+        for (id, e) in &c.estructuras {
+            let (Some(Ancla::Propia(id)), Ok(x)) = (ancla(id), Definicion::leer(&e.definicion, largo, conv.ptr)) else { continue };
+            if nombre_valido(&x.nombre).is_err() { continue }
+            let campos = x.campos.iter().map(|c| CampoPropio {
+                desp: c.desp, ancho: c.ancho, elementos: c.elementos, nombre: c.nombre.clone(),
+                que: match &c.tipo {
+                    Tipo::Valor(Ty::F(_)) => QueHay::Flotante,
+                    Tipo::Valor(t) => QueHay::Entero { con_signo: matches!(t, Ty::I(_)) },
+                    // Los punteros de 32 bits se escriben como enteros en todo el resultado.
+                    _ if conv.ptr != 64 => QueHay::Entero { con_signo: false },
+                    Tipo::Estructura(s) => QueHay::Puntero(de(&e.estructuras, s)),
+                    _ => QueHay::Puntero(None),
+                },
+            }).collect();
+            r.tipos.propias.push(Propia { id, nombre: x.nombre, sobre: e.sobre.as_ref().and_then(|a| ancla(a)), campos, tam: x.tam });
+        }
+        for (id, t) in &c.tipos_de_datos {
+            if let (Some(d), Ok((_, puntero)), Some(a)) = (dir(id, "d@"), tipo_de_dato(&t.tipo), ancla(&t.estructura)) { r.tipos.datos.push((d, puntero, a)) }
+        }
         for (id, t) in &c.tipos {
             let Some(a) = ancla(id) else { continue };
             if let Some(n) = t.nombre.as_ref().filter(|n| nombre_valido(n).is_ok()) { r.tipos.nombres.push((a, n.clone())) }

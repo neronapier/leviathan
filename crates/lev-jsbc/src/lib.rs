@@ -23,11 +23,11 @@ pub fn reconocer(b: &[u8]) -> Option<&'static str> {
 pub fn decompilar(b: &[u8]) -> Result<Salida, String> {
     if hermes::formato::es(b) {
         let (texto, notas) = HILOS.ejecutar(|| hermes::decompilar(b))??;
-        return Ok(Salida { lenguaje: "JavaScript", archivos: vec![Archivo { ruta: "programa.js".into(), texto }], notas });
+        return Ok(Salida { lenguaje: "JavaScript", archivos: vec![Archivo { ruta: "programa.js".into(), texto }], notas, ..Default::default() });
     }
     if v8::es(b) {
         let (texto, notas) = HILOS.ejecutar(|| v8::decompilar(b))??;
-        return Ok(Salida { lenguaje: "JavaScript", archivos: vec![Archivo { ruta: "programa.js".into(), texto }], notas });
+        return Ok(Salida { lenguaje: "JavaScript", archivos: vec![Archivo { ruta: "programa.js".into(), texto }], notas, ..Default::default() });
     }
     Err("no es bytecode de JavaScript reconocido".into())
 }

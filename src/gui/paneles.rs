@@ -70,7 +70,7 @@ fn origen(v: &Vista, m: usize) -> &'static str {
     }
 }
 
-fn vacio(ui: &mut Ui, t: &str) {
+pub(super) fn vacio(ui: &mut Ui, t: &str) {
     ui.add_space(8.0);
     ui.horizontal_wrapped(|ui| {
         ui.add_space(10.0);
@@ -120,6 +120,9 @@ impl App {
                     if op(ui, if proyecto { "Exportar proyecto…" } else { "Exportar programa…" }, "Ctrl+E", nativo || proyecto) {
                         self.pedir_exportar(&ctx);
                     }
+                    if op(ui, "Exportar grafo…", "", self.hay_grafo()) {
+                        self.pedir_exportar_grafo(&ctx);
+                    }
                     if op(ui, "Cerrar programa", "", !self.vistas.is_empty()) {
                         self.vistas.remove(self.doc);
                         self.historial.clear();
@@ -135,8 +138,11 @@ impl App {
                     if op(ui, "Renombrar…", "L", nativo) {
                         self.pedir_renombrar();
                     }
-                    if op(ui, "Cambiar firma…", "Y", nativo) {
+                    if op(ui, "Cambiar firma o tipo…", "Y", nativo) {
                         self.pedir_firma();
+                    }
+                    if op(ui, "Definir estructura…", "T", nativo) {
+                        self.pedir_estructura();
                     }
                     if op(ui, "Comentar…", ";", nativo) {
                         self.pedir_comentario();
@@ -153,6 +159,12 @@ impl App {
                         self.mover_historial(1);
                     }
                     ui.separator();
+                    if op(ui, "Referencias", "X", !self.vistas.is_empty()) {
+                        self.ver_referencias();
+                    }
+                    if op(ui, if self.en_grafo { "Cerrar grafo" } else { "Ver grafo" }, "Espacio", self.hay_grafo()) {
+                        self.en_grafo ^= true;
+                    }
                     if op(ui, "Buscar en el código", "Ctrl+Mayús+F", !self.vistas.is_empty()) {
                         (self.detalle, self.enfocar) = (Detalle::Buscar, Some("buscar"));
                     }
@@ -187,6 +199,10 @@ impl App {
                 }
                 if b(ui, ic::ARROW_RIGHT, "Adelante (Alt+Derecha)", self.pos + 1 < self.historial.len()) {
                     self.mover_historial(1);
+                }
+                let grafo = Button::selectable(self.en_grafo, RichText::new(ic::GRAPH).size(16.0)).min_size(Vec2::new(30.0, 26.0));
+                if ui.add_enabled(self.hay_grafo(), grafo).on_hover_text("Ver lo que rodea a lo elegido (Espacio)").clicked() {
+                    self.en_grafo ^= true;
                 }
                 if b(ui, ic::CROSSHAIR, "Ir a una dirección o símbolo (G)", nativo) {
                     self.preguntar(Dialogo::IrA(String::new()));
@@ -275,8 +291,19 @@ impl App {
         self.estado(ui);
         Panel::left("izquierda").default_size(300.0).size_range(220.0..=520.0).frame(panel(ui)).show(ui, |ui| self.izquierda(ui));
         Panel::bottom("detalle").default_size(210.0).size_range(90.0..=460.0).resizable(true).frame(hoja(ui)).show(ui, |ui| self.abajo(ui));
-        if nativo {
-            let w = ui.available_width();
+        let w = ui.available_width();
+        if self.en_grafo && self.hay_grafo() {
+            // El código sigue al lado, si queda sitio para que se lean los dos.
+            if w > 820.0 {
+                Panel::right("junto_al_grafo").default_size(w * 0.36).size_range(320.0..=w - 400.0).frame(hoja(ui)).show(ui, |ui| if nativo { self.decompilado(ui) } else { self.fuente(ui) });
+            }
+            CentralPanel::default().frame(hoja(ui)).show(ui, |ui| {
+                cabecera(ui, "Grafo", |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.button("Cerrar grafo").clicked() { self.en_grafo = false });
+                });
+                self.dibujo(ui)
+            });
+        } else if nativo {
             Panel::right("decompilado").default_size(w * 0.56).size_range(320.0..=(w - 260.0).max(330.0)).frame(hoja(ui)).show(ui, |ui| self.decompilado(ui));
             CentralPanel::default().frame(hoja(ui)).show(ui, |ui| self.desensamblado(ui));
         } else {
@@ -462,12 +489,14 @@ impl App {
         ScrollArea::vertical().id_salt("simbolos").auto_shrink(false).show_rows(ui, 23.0, l.len(), |ui, rango| {
             for s in l[rango].iter().map(|i| &todos[*i]) {
                 if fila(ui, false, None, &s.texto, &s.dato).on_hover_text(&s.ayuda).clicked() {
-                    ir = s.funcion;
+                    ir = Some((s.funcion, s.texto.clone(), s.dato.clone()));
                 }
             }
         });
-        if let Some(i) = ir {
-            self.ir_a(self.doc, i);
+        if let Some((i, nombre, dir)) = ir {
+            if let Some(i) = i { self.ir_a(self.doc, i) }
+            // Se han pedido todos sus usos, no solo el primero.
+            self.enfocar_simbolo(self.lista, &nombre, &dir);
         }
     }
 
@@ -488,7 +517,7 @@ impl App {
             }
         });
         if let Some(i) = ir {
-            self.abrir_archivo(i);
+            self.ir_a_archivo(i);
         }
     }
 
@@ -543,6 +572,7 @@ impl App {
             } else {
                 // La llamada queda como símbolo elegido para el menú y los atajos.
                 self.palabra = destino.and_then(|d| Some(self.vista()?.nombre(&self.vista()?.programa()?.funciones[*self.vista()?.por_dir.get(&d)?])));
+                self.seguir();
             }
         }
         self.accion(ev.accion);
@@ -666,9 +696,12 @@ impl App {
         if let Some(i) = ev.clic {
             self.marcar_linea(i);
             self.palabra = ev.palabra.filter(|w| !w.chars().all(|c| c.is_ascii_digit()));
+            self.seguir();
             if ev.doble {
-                if let Some(w) = self.palabra.clone() {
-                    self.ir_a_texto(&w);
+                match (self.mapa.foco.clone(), self.palabra.clone()) {
+                    (Some(f), Some(_)) if self.archivo.is_some() => self.ir_a_nodo(f.nodo),
+                    (_, Some(w)) => { self.ir_a_texto(&w); }
+                    _ => {}
                 }
             }
         }
@@ -678,14 +711,14 @@ impl App {
     fn abajo(&mut self, ui: &mut Ui) {
         let nativo = self.vista().is_some_and(|v| v.programa().is_some());
         let proyecto = self.vista().is_some_and(|v| v.proyecto().is_some());
-        if !nativo && (self.detalle == Detalle::Referencias || self.detalle == Detalle::Evidencia && !proyecto) {
+        if !nativo && !proyecto && self.detalle == Detalle::Evidencia {
             self.detalle = Detalle::Consola;
         }
         Frame::NONE.fill(tema::p(ui).panel).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                for (d, t, solo) in [(Detalle::Evidencia, "Evidencia", true), (Detalle::Referencias, "Referencias", true), (Detalle::Buscar, "Buscar", false), (Detalle::Consola, "Consola", false)] {
+                for (d, t, solo) in [(Detalle::Evidencia, "Evidencia", true), (Detalle::Referencias, "Referencias", false), (Detalle::Buscar, "Buscar", false), (Detalle::Consola, "Consola", false)] {
                     let t = if proyecto && d == Detalle::Evidencia { "Conclusiones" } else { t };
                     if (nativo || !solo || proyecto && d == Detalle::Evidencia) && ui.selectable_label(self.detalle == d, t).clicked() {
                         self.detalle = d;
@@ -696,7 +729,7 @@ impl App {
         match self.detalle {
             Detalle::Evidencia if proyecto => self.conclusiones(ui),
             Detalle::Evidencia => self.evidencia(ui),
-            Detalle::Referencias => self.referencias(ui),
+            Detalle::Referencias => self.cruces(ui),
             Detalle::Buscar => self.panel_buscar(ui),
             Detalle::Consola => {
                 let q = tema::p(ui);
@@ -853,56 +886,12 @@ impl App {
             });
         });
         if let Some(k) = abrir {
-            self.abrir_archivo(k);
+            self.ir_a_archivo(k);
         }
         if let Some(d) = dir {
             if !self.ir_a_texto(&clave(d)) {
                 self.error = Some(format!("{} no está dentro de ninguna función decompilada.", clave(d)));
             }
-        }
-    }
-
-    fn referencias(&mut self, ui: &mut Ui) {
-        let Some(f) = self.funcion else { return vacio(ui, "Elige una función.") };
-        let v = &self.vistas[self.doc];
-        let Some(p) = v.programa() else { return };
-        let mut ir = None;
-        ui.columns(2, |c| {
-            for (ui, titulo, nada, l) in [
-                (0, "La llaman", "Ninguna función la llama directamente.", v.llamadores[f].iter().map(|&i| (v.nombre(&p.funciones[i]), Some(i))).collect::<Vec<_>>()),
-                (
-                    1,
-                    "Llama a",
-                    "No llama a ninguna función.",
-                    p.funciones[f].refs.iter().filter(|r| r.clase == "funcion").map(|r| match v.por_dir.get(&r.dir) {
-                        Some(&i) => (v.nombre(&p.funciones[i]), Some(i)),
-                        None => (format!("{} (externa)", r.nombre), None),
-                    }).collect(),
-                ),
-            ] {
-                let ui = &mut c[ui];
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(10.0);
-                    ui.label(RichText::new(titulo).font(media(13.5)));
-                });
-                if l.is_empty() {
-                    vacio(ui, nada);
-                    continue;
-                }
-                ScrollArea::vertical().id_salt(titulo).auto_shrink(false).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for (n, i) in l {
-                        let dato = i.map(|i| format!("{:x}", p.funciones[i].dir)).unwrap_or_default();
-                        if fila(ui, false, i.map(|i| v.cat(i)), &n, &dato).clicked() {
-                            ir = i;
-                        }
-                    }
-                });
-            }
-        });
-        if let Some(i) = ir {
-            self.ir_a(self.doc, i);
         }
     }
 
@@ -944,7 +933,7 @@ impl App {
             if self.vista().is_some_and(|v| v.programa().is_some()) {
                 self.ir_a(self.doc, i);
             } else {
-                self.abrir_archivo(i);
+                self.ir_a_archivo(i);
             }
             self.marcar_linea(k);
             self.ir_linea = Some(k);
@@ -956,7 +945,7 @@ impl App {
         let mut seguir = true;
         let m = egui::Modal::new(egui::Id::unique("dialogo")).frame(Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| {
             // Un prototipo es largo: que se vea entero casi siempre.
-            ui.set_width(if matches!(d, Dialogo::Firma { .. }) { 640.0 } else { 400.0 });
+            ui.set_width(if matches!(d, Dialogo::Firma { .. } | Dialogo::Estructura { .. }) { 640.0 } else { 400.0 });
             let titulo = |ui: &mut Ui, t: &str| {
                 ui.label(RichText::new(t).font(media(16.0)));
                 ui.add_space(4.0);
@@ -1034,6 +1023,44 @@ impl App {
                     }
                     seguir &= !no;
                 }
+                Dialogo::Dato { dir, texto, error } => {
+                    titulo(ui, &format!("Tipo del dato en 0x{dir:x}"));
+                    let (ok, no) = campo(ui, texto, "struct cuenta *; vacío, lo que se deduzca", "Cambiar tipo", error.as_deref());
+                    if ok {
+                        match self.tipar(*dir, texto, ctx) {
+                            Ok(()) => seguir = false,
+                            Err(e) => *error = Some(e),
+                        }
+                    }
+                    seguir &= !no;
+                }
+                Dialogo::Estructura { antes, texto, error } => {
+                    let q = tema::p(ui);
+                    titulo(ui, &antes.as_ref().map_or("Estructura nueva".into(), |n| format!("Cambiar struct {n}")));
+                    ui.add(egui::Label::new(RichText::new("Para usarla, ponla en la firma de una función o en el tipo de un dato: «struct cuenta *c» (Y).").color(q.tenue)).wrap());
+                    ui.add_space(8.0);
+                    let filas = texto.lines().count().clamp(8, 18);
+                    let r = ui.add(TextEdit::multiline(texto).id_salt("estructura").code_editor().font(mono()).desired_rows(filas).desired_width(f32::INFINITY));
+                    if self.enfocar.take() == Some("campo") || std::mem::take(&mut enfocar) { r.request_focus() }
+                    if let Some(e) = error {
+                        ui.add(egui::Label::new(RichText::new(&*e).color(q.mal)).wrap());
+                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let listo = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter));
+                        if ui.button(if antes.is_some() { "Cambiar estructura" } else { "Definir estructura" }).on_hover_text("Ctrl+Intro").clicked() || listo {
+                            match self.definir(texto, ctx) {
+                                Ok(()) => seguir = false,
+                                // Se sigue escribiendo donde se estaba.
+                                Err(e) => (*error, self.enfocar) = (Some(e), Some("campo")),
+                            }
+                        }
+                        if let Some(n) = antes.as_ref().filter(|n| self.es_propia(n)) && ui.button("Quitar estructura").on_hover_text("Vuelve lo que se había deducido").clicked() {
+                            match self.quitar(n, ctx) { Ok(()) => seguir = false, Err(e) => *error = Some(e) }
+                        }
+                        if ui.button("Cancelar").clicked() { seguir = false }
+                    });
+                }
                 Dialogo::Bruto { ruta, maquina, base, error } => {
                     titulo(ui, "Código sin formato");
                     ui.add(egui::Label::new(ruta.file_name().unwrap_or_default().to_string_lossy()).truncate());
@@ -1066,7 +1093,7 @@ impl App {
                     egui::Grid::new("atajos").num_columns(2).spacing([24.0, 5.0]).show(ui, |ui| {
                         for (k, t) in [
                             ("Ctrl+O", "Abrir programa"), ("Ctrl+E", "Exportar"), ("G", "Ir a una dirección o símbolo"),
-                            ("L", "Renombrar lo seleccionado"), ("Y", "Cambiar la firma de la función"), (";", "Comentar"), ("Doble clic", "Ir a la función"),
+                            ("L", "Renombrar lo seleccionado"), ("Y", "Cambiar la firma de la función o el tipo del dato"), ("T", "Definir o cambiar una estructura"), ("X", "Ver referencias"), ("Espacio", "Ver el grafo o el desensamblado"), (";", "Comentar"), ("Doble clic", "Ir a la función"),
                             ("Alt+Izquierda / Derecha", "Atrás y adelante"), ("Ctrl+Arriba / Abajo", "Función anterior o siguiente"),
                             ("Arriba / Abajo", "Línea anterior o siguiente"), ("Ctrl+F", "Filtrar símbolos"), ("Ctrl+Mayús+F", "Buscar en el código"),
                         ] {

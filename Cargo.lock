@@ -2220,6 +2220,7 @@ dependencies = [
 name = "lev-comun"
 version = "0.1.0"
 dependencies = [
+ "lev-grafo",
  "rayon",
 ]
 
@@ -2230,6 +2231,14 @@ dependencies = [
  "lev-comun",
  "miniz_oxide 0.8.9",
  "rayon",
+]
+
+[[package]]
+name = "lev-grafo"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash 2.1.5",
+ "serde",
 ]
 
 [[package]]

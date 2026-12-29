@@ -23,6 +23,7 @@ mod monitores;
 mod metadatos;
 mod mundo;
 mod pasos;
+mod relaciones;
 mod ssa;
 mod tipador;
 mod tipos;
@@ -229,6 +230,8 @@ fn leer_zip(b: &[u8], e: &mut Entrada) -> Result<(), String> {
 }
 
 fn escribir(mut e: Entrada) -> (Salida, Cifras) {
+    // Antes de que `canon` cambie nada.
+    let (mut obra, buscados) = relaciones::grafo(&e.clases);
     {
         // ¿Alguna clase de la entrada hereda de una biblioteca un método con ese nombre y descriptor?
         let previo = mundo::Mundo::nuevo(e.clases.iter());
@@ -333,7 +336,8 @@ fn escribir(mut e: Entrada) -> (Salida, Cifras) {
     archivos.append(&mut e.archivos);
     archivos.sort_by(|a, b| a.ruta.cmp(&b.ruta));
     let cifras = Cifras { clases: e.clases.len(), metodos: metodos.into_inner(), fallidos: fallidos.into_inner() };
-    (Salida { lenguaje: "Java", archivos, notas }, cifras)
+    relaciones::situar(&mut obra, &archivos, buscados, ruta_java);
+    (Salida { lenguaje: "Java", archivos, notas, grafo: obra }, cifras)
 }
 
 fn archivo(u: &Unidad, c: &Clase, miembros: &[Nom]) -> String {

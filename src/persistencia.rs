@@ -244,6 +244,13 @@ pub struct Abierto {
     pub avisos: Vec<String>,
 }
 
+impl Abierto {
+    /// Lo que se sabe de todo lo abierto.
+    pub fn grafo(&self) -> Option<&lev_comun::grafo::Grafo> {
+        self.docs.iter().find_map(|d| if let Contenido::Proyecto { grafo, .. } = &d.contenido { Some(&**grafo) } else { None })
+    }
+}
+
 /// Abre un programa: del disco si lo guardado vale, y si no, analizándolo. Con `repetir` no se usa nada de lo guardado.
 pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Control) -> Result<Abierto> {
     ctl.fijar("Comprobando si ya se analizó", 0)?;
@@ -252,7 +259,8 @@ pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Con
     let mut avisos: Vec<String> = aviso.into_iter().collect();
     let hc = huella_correcciones(&cor);
     let viejo = salida.join(ANALISIS);
-    if !repetir && let Some(mut g) = leer(&viejo, Some(&clave), de_postcard::<Guardado>).filter(|g| g.correcciones == hc && intactos(&g.de.archivos, salida)) {
+    if !repetir && let Some(mut g) = leer(&viejo, Some(&clave), de_postcard::<Guardado>).filter(|g| g.correcciones == hc && intactos(&g.de.archivos, salida))
+        && g.docs.iter_mut().all(|d| if let Contenido::Proyecto { grafo, .. } = &mut d.contenido { grafo.indexar() } else { true }) {
         ctl.comprobar()?;
         mudar(&mut g, ruta, salida);
         return Ok(Abierto { docs: g.docs, guardado: true, calculadas: 0, miradas: 0, avisos });
