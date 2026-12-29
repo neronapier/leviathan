@@ -393,3 +393,16 @@ fn salto_a_mitad_de_un_bucle_desenrollado() {
     let (f, c) = igual(&Prog { cod: ins.into_iter().flat_map(u32::to_le_bytes).collect(), otras: vec![], conv: &AAPCS32_SUAVE });
     assert!(f.dudas.is_empty() && c.matches("case ").count() == 31 && !c.contains("funcion"), "{:?}\n{c}", f.dudas);
 }
+/// `switch (*p)` con casos del 5 al 8 y sin comprobar el límite: RISC-V resta el 5 en el desplazamiento de la lectura.
+#[test]
+fn la_tabla_empieza_donde_dice_su_base() {
+    // lbu a2, 0(a0); auipc a1, 0; slli a2, a2, 2; addi a1, a1, 28; add a2, a2, a1; lw a2, -20(a2); add a1, a1, a2; jr a1
+    let mut ins: Vec<u32> = vec![0x00054603, 0x00000597, 0x00261613, 0x01c58593, 0x00b60633, 0xfec62603, 0x00c585b3, 0x00058067];
+    ins.extend([0x10, 0x18, 0x20, 0x28]);
+    ins.extend((1..5).flat_map(|k| [0x0000_0513 | k << 20, 0x0000_8067]));
+    let p = Prog { cod: ins.into_iter().flat_map(u32::to_le_bytes).collect(), otras: vec![], conv: &LP64D };
+    let f = construir(&p, BASE).unwrap();
+    let c = generar(&f, &p).unwrap().escribir();
+    assert!((5..9).all(|k| c.contains(&format!("case {k}"))) && c.matches("case ").count() == 4, "{c}");
+    assert!(f.dudas.contains(TABLA_ABIERTA), "{:?}", f.dudas);
+}

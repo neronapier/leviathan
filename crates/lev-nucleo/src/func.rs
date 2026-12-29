@@ -4304,11 +4304,23 @@ impl Func {
         let mut hasta = self.dir;
         // Donde empieza otro dato que usa la función acaba la tabla.
         let datos: FxHashSet<u64> = (0..self.g.tam() as u32).filter_map(|i| self.g.constante(Id(i))).filter(|c| e.constante(*c, 8).is_some()).collect();
-        for k in 0..512u64.min(masc(self.g.w(x)).saturating_add(1)) {
-            if k > 0 && self.evalua(lee, x, k, defs, e, 0).is_none_or(|d| datos.contains(&d)) {
+        let fin = 512u64.min(masc(self.g.w(x)).saturating_add(1));
+        let destino = |k: u64| self.evalua(v, x, k, defs, e, 0).filter(|d| *d > self.dir && *d - self.dir < 1 << 20 && e.codigo(*d).is_some());
+        // Si la resta va dentro del desplazamiento de la lectura (`-20(a2)`), el primer índice no es el cero: es el que lee
+        // donde empieza la tabla, y a ese principio se suma lo leído.
+        let mut primero = 0;
+        // RISC-V no mira el último bit del destino.
+        let suma = match self.g.n(v) { Nodo::Bin(B::And, a, k) if self.g.constante(k) == Some(masc(self.g.w(v)) & !1) => a, _ => v };
+        if let (None, Nodo::Bin(B::Add, a, b)) = (destino(0), self.g.n(suma)) {
+            if let Some(base) = self.g.constante(a).or(self.g.constante(b)) {
+                primero = (0..fin.min(256)).find(|k| self.evalua(lee, x, *k, defs, e, 0) == Some(base)).unwrap_or(0);
+            }
+        }
+        for k in primero..fin {
+            if k > primero && self.evalua(lee, x, k, defs, e, 0).is_none_or(|d| datos.contains(&d)) {
                 break;
             }
-            let Some(d) = self.evalua(v, x, k, defs, e, 0).filter(|d| *d > self.dir && *d - self.dir < 1 << 20 && e.codigo(*d).is_some()) else { break };
+            let Some(d) = destino(k) else { break };
             if vetado(d) || (hasta + 1..=d).any(|q| e.es_funcion(q)) {
                 break;
             }
