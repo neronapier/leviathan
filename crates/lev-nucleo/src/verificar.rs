@@ -220,6 +220,8 @@ struct Origen {
     flot: FxHashMap<Celda, u8>,
     /// Accesos a memoria con dirección variable: nodo, dirección y si escribe.
     accesos: Vec<(u32, u64, bool)>,
+    /// Los primeros accesos tal como ocurren, para saber qué solapes cambiarían su orden.
+    seguidos: Vec<(u32, u64, bool)>,
     /// Valor de cada nodo con los cambios que se están tanteando.
     cur: Vec<u64>,
     toca: Vec<bool>,
@@ -240,8 +242,41 @@ impl Origen {
         self.orden.clear();
         self.flot.clear();
         self.accesos.clear();
+        self.seguidos.clear();
+    }
+    /// De dónde sale una dirección, quitados los desplazamientos fijos.
+    fn puntero(&self, mut k: u32) -> u32 {
+        for _ in 0..64 {
+            k = match self.n[k as usize].op {
+                So::Parte(a, 0) if a != 0 => a,
+                So::Un(U::Zext | U::Sext | U::Trunc, a) if a.0 != 0 => a.0,
+                So::Bin(B::Add | B::Sub, a, (0, _)) if a.0 != 0 => a.0,
+                So::Bin(B::Add, (0, _), b) if b.0 != 0 => b.0,
+                _ => break,
+            };
+        }
+        k
+    }
+    /// Solapes que harían notar el orden de dos accesos cercanos, por punteros distintos y al menos uno de escritura:
+    /// nodo de una dirección y valor que la lleva a la otra. Primero, los que afectan a más parejas.
+    fn solapes(&self) -> Vec<(u32, u64)> {
+        let v: Vec<_> = self.seguidos.iter().map(|a| (if a.0 == 0 { 0 } else { self.puntero(a.0) }, *a)).collect();
+        let mut hay: Vec<((u32, u32, u64), u32, (u32, u64))> = vec![];
+        for (i, (p, a)) in v.iter().enumerate() {
+            for (q, b) in v[i + 1..].iter().take(4).filter(|(q, b)| q != p && (a.2 || b.2)) {
+                // La misma distancia entre los mismos punteros, en el orden que sea.
+                let c = if p < q { (*p, *q, a.1.wrapping_sub(b.1)) } else { (*q, *p, b.1.wrapping_sub(a.1)) };
+                // Se mueve el que depende de la entrada: el otro puede ser un dato global.
+                let x = if p < q { (b.0, a.1) } else { (a.0, b.1) };
+                match hay.iter_mut().find(|h| h.0 == c) { Some(h) => h.1 += 1, None => hay.push((c, 1, x)) }
+            }
+        }
+        hay.sort_by_key(|h| std::cmp::Reverse(h.1));
+        hay.into_iter().map(|h| h.2).collect()
     }
     fn acceso(&mut self, k: u32, d: u64, esc: bool) {
+        // Al canario no apunta ningún programa.
+        if self.seguidos.len() < 96 && d & !7 != self.canario & !7 { self.seguidos.push((k, d, esc)) }
         if k != 0 && self.accesos.len() < 16 && !self.accesos.iter().any(|a| a.1 == d) {
             self.accesos.push((k, d, esc));
         }
@@ -2081,10 +2116,12 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
     let mut corridas = 0u64;
     loop {
         let pendiente = busca.pend.iter().any(|c| !c.is_empty());
-        let bastante = if pendiente { esf.casos * 2 } else { esf.casos };
+        // Los solapes no quitan sitio a las demás entradas.
+        let casos = esf.casos + busca.solapadas;
+        let bastante = if pendiente { casos * 2 } else { casos };
         // Comparaciones cuyo resultado no se ha notado nunca en alguno de los dos sentidos: se insiste.
-        let bastante = if r.validas as u64 >= bastante && (r.validas as u64) < esf.casos * 5 && o.por_sitio.iter().any(|(k, s)| { let s = &o.sitios[*s as usize]; k.2 == 8 && s.visto != 3 || k.2 < 2 && s.visto == 3 && !s.canario && s.falta() != 0 && s.intentos < INTENTOS }) { esf.casos * 5 } else { bastante };
-        if r.validas as u64 >= bastante && (r.trabajo >= esf.casos * 250 || r.validas as u64 >= esf.casos * 5) || corridas >= esf.casos * 10 || r.trabajo >= esf.trabajo {
+        let bastante = if r.validas as u64 >= bastante && (r.validas as u64) < casos * 5 && o.por_sitio.iter().any(|(k, s)| { let s = &o.sitios[*s as usize]; k.2 == 8 && s.visto != 3 || k.2 < 2 && s.visto == 3 && !s.canario && s.falta() != 0 && s.intentos < INTENTOS }) { casos * 5 } else { bastante };
+        if r.validas as u64 >= bastante && (r.trabajo >= casos * 250 || r.validas as u64 >= casos * 5) || corridas >= casos * 10 || r.trabajo >= esf.trabajo {
             break;
         }
         corridas += 1;
@@ -2336,6 +2373,10 @@ struct Busca {
     n: u64,
     /// Propuestas por orden de interés: decisiones sin ver, bucles que no acaban, fronteras.
     pend: [VecDeque<(Meta, Entrada)>; 3],
+    /// Solapes entre punteros, aparte para que las demás no los dejen fuera: primero, el más importante de cada camino.
+    solapes: [VecDeque<Entrada>; 8],
+    /// Cuántos se han probado.
+    solapadas: u64,
     /// Por meta: propuestas en espera y propuestas ya gastadas.
     cuenta: FxHashMap<Meta, (u8, u8)>,
     hechas: FxHashSet<u64>,
@@ -2353,7 +2394,7 @@ impl Busca {
         dic.dedup();
         dic.truncate(256);
         dic.extend([0, 1, u64::MAX, 0x7fff_ffff, 0x8000_0000, 1 << 63, 0xffff_ffff]);
-        Busca { mapa, semilla, n: 0, pend: Default::default(), cuenta: FxHashMap::default(), hechas: FxHashSet::default(), buenas: vec![], caminos: FxHashMap::default(), dic, azar: Azar(mez(f.dir ^ semilla << 32)) }
+        Busca { mapa, semilla, n: 0, pend: Default::default(), solapes: Default::default(), solapadas: 0, cuenta: FxHashMap::default(), hechas: FxHashSet::default(), buenas: vec![], caminos: FxHashMap::default(), dic, azar: Azar(mez(f.dir ^ semilla << 32)) }
     }
     fn cabe(&self, m: Meta, max: u8) -> bool {
         self.cuenta.get(&m).is_none_or(|c| c.0 < 3 && c.0 + c.1 < max)
@@ -2382,6 +2423,10 @@ impl Busca {
     }
     fn siguiente(&mut self, sitios: &[Sitio]) -> Entrada {
         self.n += 1;
+        if self.n > 6 && self.n % 4 == 1 && let Some(e) = self.solapes.iter_mut().find_map(|c| c.pop_front()) {
+            self.solapadas += 1;
+            return e;
+        }
         // Una de cada tres es nueva, para no quedarse alrededor de las primeras.
         if self.n > 6 && self.n % 3 != 0 {
             if let Some(e) = self.saca(sitios) {
@@ -2774,12 +2819,16 @@ impl Busca {
             }
             // Punteros distintos que apuntan a lo mismo, o casi.
             let ac = std::mem::take(&mut o.or.accesos);
-            // La lectura y la escritura seguidas, a un elemento de distancia: antes que las demás, que en un bucle largo llenan
-            // la cola y dejan fuera las de los caminos siguientes. No en x86 ni ARM64, por no cambiar las entradas ya medidas.
-            if !matches!(o.cx.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) && let Some(a) = ac.first() && let Some(b) = ac.iter().find(|b| b.2 != a.2 && b.0 != a.0) {
-                for d in [1, u64::MAX] {
-                    let x = o.or.alcanzar(b.0, a.1.wrapping_add(d), &[], &mut self.azar, 2);
-                    self.proponer(1, OTRA, e, &x);
+            // Aparte, los que cambian el orden de accesos seguidos: con otra memoria también, que con una sola puede no notarse.
+            let regs: Vec<_> = o.or.orden.iter().filter(|c| matches!(c.0, Celda::Reg(_))).copied().collect();
+            for (n, (q, d)) in o.or.solapes().into_iter().take(6).enumerate() {
+                let x = o.or.alcanzar(q, d, &previas, &mut self.azar, 6);
+                if x.is_empty() { continue }
+                let igual = e.con(&x);
+                let mut otra = e.con(&regs).con(&x);
+                otra.s = self.azar.sig().wrapping_mul(2) & !0x8 | e.s & 0x8;
+                for (m, e) in [igual, otra].into_iter().enumerate() {
+                    if self.hechas.insert(e.huella()) { self.solapes[n + 2 * m].push_back(e) }
                 }
             }
             for (i, a) in ac.iter().enumerate() {
