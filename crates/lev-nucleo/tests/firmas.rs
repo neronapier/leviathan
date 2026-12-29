@@ -369,3 +369,19 @@ fn variadica_de_powerpc_de_32_bits() {
     let f = p.firma(BASE).unwrap();
     assert!(f.variadica && f.params.len() == 1, "{:?}", f.params);
 }
+/// De una llamada desconocida se usa el entero: lo que dejara en XMM0 es un resto, aunque quien llama lea ahí y en otra
+/// salida siga el real que recibió.
+#[test]
+fn de_una_desconocida_se_devuelve_el_entero_o_el_real() {
+    let p = dos(
+        |a| {
+            let mut l = a.create_label();
+            a.movsd_2(qword_ptr(rdi + 16), xmm0).unwrap(); a.cmp(dword_ptr(rdi), 0).unwrap(); a.jne(l).unwrap();
+            a.push(rbx).unwrap(); a.mov(rbx, rdi).unwrap(); a.call(qword_ptr(rdi + 8)).unwrap(); a.mov(qword_ptr(rbx), rax).unwrap(); a.pop(rbx).unwrap(); a.ret().unwrap();
+            a.set_label(&mut l).unwrap(); a.ret().unwrap()
+        },
+        |a, f| { a.sub(rsp, 8).unwrap(); a.call(f).unwrap(); a.addsd(xmm0, xmm0).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap() },
+    );
+    let (f, c) = texto(&p, 0);
+    assert!(!matches!(f.ret, Ret::Flotante(_)), "{c}");
+}

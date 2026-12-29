@@ -3019,7 +3019,8 @@ impl Func {
         // Aunque lo pida quien llama, tiene que ser suyo: lo ha repuesto o lo usa para algo más que volver. Si no, quien llama
         // recoge lo que ya había ahí antes.
         let usadas = if exigido.is_some() && !(pe.is_empty() && pf.is_empty()) { self.usados_con(&|e| e.usa(), &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() }) } else { FxHashSet::default() };
-        let cabe = |v: &[(bool, u8)], r: Option<Reg>| v.iter().any(|x| !x.0 && x.1 != 0) && (!ventana && v.iter().any(|x| x.1 & !INTACTO != 0) || r.is_some_and(|r| usadas.contains(&Nodo::Reg(r))));
+        // Y si en otra salida solo queda un resto, no hay qué devolver.
+        let cabe = |v: &[(bool, u8)], r: Option<Reg>| !v.iter().any(|x| x.0) && v.iter().any(|x| !x.0 && x.1 != 0) && (!ventana && v.iter().any(|x| x.1 & !INTACTO != 0) || r.is_some_and(|r| usadas.contains(&Nodo::Reg(r))));
         let (en, fl) = (vale(self, |x| x.0, self.conv.ent) || repone(&pe), self.conv.flot.is_some_and(|r| vale(self, |x| x.1, r)) || repone(&pf));
         if !m68k { self.pisa_real = self.pisa_real(false) }
         let segs: Vec<Id> = self.b.iter().filter_map(|b| if let FinB::Retorna { seg, .. } = b.fin { Some(seg) } else { None }).collect();
