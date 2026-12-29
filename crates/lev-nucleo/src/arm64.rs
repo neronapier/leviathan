@@ -565,6 +565,15 @@ impl<'a> T<'a> {
     pub(crate) fn guarda(&mut self, dir: Id, val: Id) {
         self.ef.push(Efecto::Escribir { w: self.g.w(val), dir, val });
     }
+    /// Estado y control de coma flotante (véase `estado_fp`).
+    pub(crate) fn lee_estado(&mut self, ptr: u8) -> Id {
+        let d = self.k(estado_fp(ptr), 64);
+        self.lee_mem(d, 32)
+    }
+    pub(crate) fn pon_estado(&mut self, ptr: u8, v: Id) {
+        let d = self.k(estado_fp(ptr), 64);
+        self.guarda(d, v);
+    }
     /// Carga o guarda un registro vectorial de 2^t bytes.
     pub(crate) fn mueve_v(&mut self, dir: Id, r: u32, t: u32, carga: bool) {
         let w = (8u32 << t).min(64) as u8;

@@ -18,6 +18,7 @@ pub mod ppc;
 pub mod programa;
 pub mod riscv;
 pub mod simple;
+pub mod sparc;
 pub mod tipar;
 pub mod x86;
 pub mod verificar;
