@@ -5,7 +5,8 @@
 //! | Resultado | Depende de |
 //! |---|---|
 //! | Resumen (firma deducida, a quién llama, votos sobre lo que otras devuelven) | bytes, firmas de las que llama, retorno que le exigen los votos de quienes la llaman, lo que pide el usuario |
-//! | Base (desensamblado, C sin tipos, evidencia y demostración) | lo mismo, los datos de solo lectura que cita y las opciones |
+//! | Base (desensamblado y C sin tipos) | lo mismo, los datos de solo lectura que cita y las opciones |
+//! | Evidencia y demostración del C sin tipos | lo mismo y ese C |
 //! | Comprobación del C con tipos | lo mismo y el árbol de C que se comprueba, donde ya están los tipos que usa |
 //! | Texto del C | el árbol elegido, cómo se declaran las funciones que llama y los nombres |
 //! | Proyecto | el material y el texto de todas |
@@ -40,8 +41,9 @@ pub enum Paso {
     Resumen,
     Base,
     Comprobar,
+    Comparar,
 }
-const PASOS: usize = 3;
+const PASOS: usize = 4;
 
 /// Quien responde a las consultas.
 pub trait Responde: Sized {

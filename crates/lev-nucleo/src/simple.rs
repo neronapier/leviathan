@@ -42,7 +42,22 @@ fn negada(g: &mut Grafo, i: Id) -> Id {
     un(g, U::Not, i, 1)
 }
 
+/// Lo que da `f` para ese nodo sin simplificar; si ya se hizo en este grafo, lo que dio.
+fn repartir(g: &mut Grafo, n: (Nodo, u8), f: impl FnOnce(&mut Grafo) -> Id) -> Id {
+    if let Some(i) = g.repartidos.get(&n) {
+        return *i;
+    }
+    let i = f(g);
+    g.repartidos.insert(n, i);
+    i
+}
 pub fn un(g: &mut Grafo, op: U, a: Id, w: u8) -> Id {
+    if op == U::Trunc && w < g.w(a) && matches!(g.n(a), Nodo::Bin(..) | Nodo::Si(..) | Nodo::Un(U::Not | U::Neg, _)) {
+        return repartir(g, (Nodo::Un(op, a), w), |g| un_de(g, op, a, w));
+    }
+    un_de(g, op, a, w)
+}
+fn un_de(g: &mut Grafo, op: U, a: Id, w: u8) -> Id {
     let wa = g.w(a);
     if op == U::Trunc && w < wa {
         if w == 1 {
@@ -124,6 +139,12 @@ pub fn si(g: &mut Grafo, c: Id, a: Id, b: Id) -> Id {
 }
 
 pub fn bin(g: &mut Grafo, op: B, a: Id, b: Id) -> Id {
+    if matches!(op, B::And | B::Shr) && matches!(g.n(a), Nodo::Bin(B::Or | B::Xor | B::And, ..)) && g.constante(b).is_some() {
+        return repartir(g, (Nodo::Bin(op, a, b), g.w(a)), |g| bin_de(g, op, a, b));
+    }
+    bin_de(g, op, a, b)
+}
+fn bin_de(g: &mut Grafo, op: B, a: Id, b: Id) -> Id {
     let w = g.w(a);
     let kb = g.constante(b);
     // Operaciones sobre valores extendidos: se hacen en el ancho corto.
