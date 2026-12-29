@@ -126,9 +126,9 @@ fn completar(c: &mut Carga, pdb: Option<&[u8]>) {
     if matches!(c.bin.arquitectura, Arquitectura::Riscv64 | Arquitectura::Riscv32) {
         c.bin.gp = riscv::gp(&c.bin);
     }
-    if c.bin.arquitectura.es_mips() && c.got.is_none() {
-        // Programa de direcciones fijas: `gp` apunta a los datos pequeños y no cambia.
-        c.bin.gp = c.bin.simbolos.iter().find(|s| s.original == "_gp").map(|s| s.dir);
+    if c.bin.arquitectura.es_mips() && (c.got.is_none() || c.gp_fijo) {
+        // Programa de direcciones fijas: `gp` apunta a los datos pequeños y no cambia. Con GOT, su sitio es el de siempre.
+        c.bin.gp = c.bin.simbolos.iter().find(|s| s.original == "_gp").map(|s| s.dir).or(c.got.map(|g| g.wrapping_add(0x7ff0)));
     }
     if c.bin.arquitectura == Arquitectura::Ppc64 {
         c.bin.gp = ppc::toc(&c.bin);

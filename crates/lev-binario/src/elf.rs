@@ -264,6 +264,8 @@ fn mips(c: &mut Carga, e: &Elf, marcas: u32, x64: bool) -> Result<(Arquitectura,
     if marcas & 0x0400_0000 != 0 {
         c.nota("tiene código de MIPS16, que no se decodifica");
     }
+    // Ni independiente de la posición ni llama a código que lo sea.
+    c.gp_fijo = marcas & 6 == 0;
     // `.MIPS.abiflags`: versión, conjunto, tamaños de los registros y, en el octavo byte, qué reales usa el convenio.
     let real = e.segs.iter().find(|s| s.tipo == 0x7000_0003).and_then(|s| trozo(e.b, s.pos, s.en_archivo).get(7)).copied();
     let abi = Mips { x64, mayor: e.o.mayor, suave: real == Some(3), fr: x64 || matches!(real, Some(4 | 6 | 7)), nan2008: marcas & 0x400 != 0 };
