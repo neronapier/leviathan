@@ -9,9 +9,11 @@ pub enum Maquina {
     Arm64,
     Riscv64,
     Riscv32,
+    Arm32,
+    Thumb,
 }
 impl Maquina {
-    pub const TODAS: [Maquina; 5] = [Maquina::X86_64, Maquina::X86, Maquina::Arm64, Maquina::Riscv64, Maquina::Riscv32];
+    pub const TODAS: [Maquina; 7] = [Maquina::X86_64, Maquina::X86, Maquina::Arm64, Maquina::Riscv64, Maquina::Riscv32, Maquina::Arm32, Maquina::Thumb];
     pub fn nombre(self) -> &'static str {
         match self {
             Maquina::X86_64 => "x86-64",
@@ -19,6 +21,8 @@ impl Maquina {
             Maquina::Arm64 => "ARM64",
             Maquina::Riscv64 => "RISC-V de 64 bits",
             Maquina::Riscv32 => "RISC-V de 32 bits",
+            Maquina::Arm32 => "ARM de 32 bits",
+            Maquina::Thumb => "ARM de 32 bits (Thumb)",
         }
     }
     /// Nombre corto para la línea de órdenes.
@@ -29,6 +33,8 @@ impl Maquina {
             Maquina::Arm64 => "arm64",
             Maquina::Riscv64 => "riscv64",
             Maquina::Riscv32 => "riscv32",
+            Maquina::Arm32 => "arm32",
+            Maquina::Thumb => "thumb",
         }
     }
     /// Número de máquina y marcas de la cabecera ELF.
@@ -39,17 +45,19 @@ impl Maquina {
             Maquina::Arm64 => (183, 0),
             // Instrucciones comprimidas y `double` en registros, lo corriente en Linux.
             Maquina::Riscv64 | Maquina::Riscv32 => (243, 5),
+            // EABI 5 con los reales en registros enteros, como en los microcontroladores.
+            Maquina::Arm32 | Maquina::Thumb => (40, 0x0500_0200),
         }
     }
     fn es64(self) -> bool {
-        !matches!(self, Maquina::X86 | Maquina::Riscv32)
+        !matches!(self, Maquina::X86 | Maquina::Riscv32 | Maquina::Arm32 | Maquina::Thumb)
     }
     /// Múltiplo en el que empieza toda instrucción.
     fn alineacion(self) -> u64 {
         match self {
             Maquina::X86_64 | Maquina::X86 => 1,
-            Maquina::Arm64 => 4,
-            Maquina::Riscv64 | Maquina::Riscv32 => 2,
+            Maquina::Arm64 | Maquina::Arm32 => 4,
+            Maquina::Riscv64 | Maquina::Riscv32 | Maquina::Thumb => 2,
         }
     }
 }
@@ -83,6 +91,8 @@ pub fn envolver(b: &[u8], x: Bruto) -> Result<Vec<u8>> {
     ensure!((x.base..fin).contains(&x.entrada), "la entrada 0x{:x} queda fuera del archivo", x.entrada);
     let n = x.maquina.alineacion();
     ensure!(x.base % n == 0 && x.entrada % n == 0, "en {} las direcciones de código son múltiplos de {n}", x.maquina.nombre());
+    // En ARM, el bit 0 de la entrada elige Thumb.
+    let entrada = x.entrada | u64::from(x.maquina == Maquina::Thumb);
     // El desplazamiento y la dirección deben coincidir dentro de la página.
     let inicio = 0x1000 + x.base % 0x1000;
     let n = b.len() as u64;
@@ -92,7 +102,7 @@ pub fn envolver(b: &[u8], x: Bruto) -> Result<Vec<u8>> {
     if !x.maquina.es64() {
         v.extend([1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         c16(&mut v, &[2, maquina]);
-        [1, x.entrada as u32, 52, 0, marcas].iter().for_each(|x| v.extend(x.to_le_bytes()));
+        [1, entrada as u32, 52, 0, marcas].iter().for_each(|x| v.extend(x.to_le_bytes()));
         c16(&mut v, &[52, 32, 1, 0, 0, 0]);
         [1, inicio as u32, x.base as u32, x.base as u32, n as u32, n as u32, 7, 0x1000].iter().for_each(|x| v.extend(x.to_le_bytes()));
     } else {
@@ -117,18 +127,20 @@ mod pruebas {
     #[test]
     fn se_carga_donde_se_pide() {
         // Cada función devuelve su argumento más uno; la segunda la llama la primera en x86-64.
-        let casos: [(Maquina, &[u8]); 5] = [
+        let casos: [(Maquina, &[u8]); 7] = [
             (Maquina::X86_64, &[0x8d, 0x47, 0x01, 0xc3]),
             (Maquina::X86, &[0x8b, 0x44, 0x24, 0x04, 0x40, 0xc3]),
             (Maquina::Arm64, &[0x00, 0x04, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6]),
             (Maquina::Riscv64, &[0x05, 0x25, 0x82, 0x80]),
             (Maquina::Riscv32, &[0x05, 0x05, 0x82, 0x80]),
+            (Maquina::Arm32, &[0x01, 0x00, 0x80, 0xe2, 0x1e, 0xff, 0x2f, 0xe1]),
+            (Maquina::Thumb, &[0x40, 0x1c, 0x70, 0x47]),
         ];
         for (maquina, b) in casos {
             for base in [0x1000, 0x7c00, 0x8000_0010] {
                 let e = envolver(b, Bruto { maquina, base, entrada: base }).unwrap();
                 let bin = lev_binario::cargar(&e).unwrap();
-                assert!(bin.funciones.iter().any(|f| f.dir == base), "{maquina:?} {base:x}");
+                assert!(bin.funciones.iter().any(|f| f.dir == base | u64::from(maquina == Maquina::Thumb)), "{maquina:?} {base:x}");
             }
         }
     }

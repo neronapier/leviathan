@@ -25,18 +25,22 @@ pub struct Registros {
     escrito: u32,
     /// Entradas que deja pasar la última comprobación de límites.
     pub cota: Option<u32>,
+    /// Última comparación con una constante (ARM).
+    pub cmp: Option<u32>,
+    /// Instrucciones que quedan de un bloque IT (Thumb).
+    pub it: u8,
     masc: u64,
 }
 
 impl Registros {
     pub fn nuevo(bits: u8) -> Self {
-        Registros { r: [None; REGISTROS], ultima: [None; REGISTROS], escrito: 0, cota: None, masc: if bits == 32 { 0xffff_ffff } else { u64::MAX } }
+        Registros { r: [None; REGISTROS], ultima: [None; REGISTROS], escrito: 0, cota: None, cmp: None, it: 0, masc: if bits == 32 { 0xffff_ffff } else { u64::MAX } }
     }
     /// Empieza un camino nuevo.
     pub fn olvida(&mut self) {
         self.r = [None; REGISTROS];
         self.escrito = 0;
-        self.cota = None;
+        (self.cota, self.cmp, self.it) = (None, None, 0);
     }
     /// Una llamada pisa los registros de la máscara.
     pub fn llamada(&mut self, volatiles: u32) {
@@ -53,7 +57,7 @@ impl Registros {
         self.r[n] = v;
         // Los números pequeños son contadores o tamaños, no direcciones.
         if let Some(Const(v)) = v
-            && v > 0xffff
+            && v > 0xfff
         {
             self.ultima[n] = Some(v);
         }
@@ -62,7 +66,7 @@ impl Registros {
         let m = |a: u64, b: u64| a.wrapping_add(b) & self.masc;
         match (a, b) {
             (Some(Const(a)), Some(Const(b))) => Some(Const(m(a, b))),
-            (Some(Const(t)), None) | (None, Some(Const(t))) if t > 0xffff => Some(Punto(t)),
+            (Some(Const(t)), None) | (None, Some(Const(t))) if t > 0xfff => Some(Punto(t)),
             (Some(Punto(t)), Some(Const(k))) | (Some(Const(k)), Some(Punto(t))) => Some(Punto(m(t, k))),
             (Some(Carga { tabla, ancho, signo }), Some(Const(base))) | (Some(Const(base)), Some(Carga { tabla, ancho, signo })) => Some(Destino { tabla, ancho, signo, desp: 0, base }),
             (Some(Destino { tabla, ancho, signo, desp, base }), Some(Const(k))) | (Some(Const(k)), Some(Destino { tabla, ancho, signo, desp, base })) => Some(Destino { tabla, ancho, signo, desp, base: m(base, k) }),

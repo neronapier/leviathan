@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod analisis;
+mod arm32;
 mod cadenas;
 mod carga;
 pub mod depuracion;
@@ -26,6 +27,7 @@ mod swift;
 mod valores;
 
 pub use analisis::{desensamblar_arm64, TextoArm64};
+pub use arm32::texto as desensamblar_arm32;
 pub use modelo::*;
 pub use riscv::texto as desensamblar_riscv;
 pub use valores::Texto;

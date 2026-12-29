@@ -38,7 +38,7 @@ enum Orden {
         /// Escribir además, junto al C, las funciones en JSON, la evidencia en CSV y el grafo de llamadas en DOT.
         #[arg(long)]
         exportar: bool,
-        /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64 o riscv32.
+        /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64, riscv32, arm32 o thumb.
         #[arg(long, value_name = "PROCESADOR")]
         bruto: Option<bruto::Maquina>,
         /// Dirección del primer byte, en hexadecimal.

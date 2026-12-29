@@ -193,6 +193,8 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
         // Los bits 1 y 2 de las marcas dicen qué reales van en registros: ninguno, `float`, `double` o más.
         (Some(243), true) => (Arquitectura::Riscv64, if marcas & 6 == 4 { Abi::Lp64d } else if marcas & 6 == 0 { Abi::Lp64 } else { return Err("RISC-V con un convenio de coma flotante no admitido".into()) }),
         (Some(243), false) => (Arquitectura::Riscv32, if marcas & 6 == 4 { Abi::Ilp32d } else if marcas & 6 == 0 { Abi::Ilp32 } else { return Err("RISC-V con un convenio de coma flotante no admitido".into()) }),
+        // Marca del enlazador de que los reales van en registros de VFP.
+        (Some(40), false) => (Arquitectura::Arm32, if marcas & 0x400 != 0 { Abi::Aapcs32 } else { Abi::Aapcs32Suave }),
         (m, _) => return Err(format!("ELF de arquitectura no admitida (e_machine {})", m.unwrap_or(0))),
     };
     if e.o.mayor {
@@ -232,8 +234,22 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
         let largo = r.fin() - dir;
         c.eh_frame.push((dir, largo));
     }
+    if c.bin.arquitectura == Arquitectura::Arm32 {
+        exidx(c, &e);
+    }
     secciones_dwarf(c, b);
     Ok(())
+}
+
+/// Tabla de excepciones de ARM: una entrada por función, en orden, con su dirección relativa.
+fn exidx(c: &mut Carga, e: &Elf) {
+    for s in e.segs.iter().filter(|s| s.tipo == 0x7000_0001) {
+        for i in 0..(s.tam / 8).min(1 << 20) {
+            let p = s.dir.wrapping_add(8 * i);
+            let Some(w) = c.bin.u32(p).filter(|w| w >> 31 == 0) else { break };
+            c.sin_modo.push(p.wrapping_add_signed(i64::from((w << 1) as i32 >> 1)) & 0xffff_fffe);
+        }
+    }
 }
 
 /// `.eh_frame_hdr`: solo interesa el puntero a `.eh_frame`; la tabla de búsqueda repite sus FDE.
@@ -289,13 +305,15 @@ fn anotar_simbolo(c: &mut Carga, s: &Sim, dinamico: bool) {
     if s.seccion == 0 || s.seccion == 0xfff1 || matches!(tipo, 3 | 4 | 6) || s.nombre.is_empty() || s.nombre.starts_with('$') {
         return;
     }
+    // En ARM, el bit 0 de una función dice que es de Thumb.
+    let inicio = if c.bin.arquitectura == Arquitectura::Arm32 { s.valor & !1 } else { s.valor };
     let es_codigo = c.bin.es_codigo(s.valor);
     let es_funcion = es_codigo && (matches!(tipo, 2 | 10) || (tipo == 0 && s.info >> 4 == 1 && s.nombre == "_start"));
     if es_funcion {
         if es_trozo(&s.nombre) {
-            c.fragmentos.push(Fragmento { dir: s.valor, fin: s.valor.checked_add(s.tam).filter(|_| s.tam > 0), padre: None });
+            c.fragmentos.push(Fragmento { dir: s.valor, fin: inicio.checked_add(s.tam).filter(|_| s.tam > 0), padre: None });
         } else {
-            let fin = s.valor.checked_add(s.tam).filter(|_| s.tam > 0);
+            let fin = inicio.checked_add(s.tam).filter(|_| s.tam > 0);
             c.semilla(s.valor, fin, if dinamico { Origen::Exportacion } else { Origen::Simbolo });
         }
     }
@@ -468,17 +486,17 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     use Que::*;
     let que = match (m, tipo) {
         (_, 0) => return,
-        (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) => Relativa,
+        (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) | (Arm32, 23) => Relativa,
         (X86_64, 1) => Simbolo { con_sumando: true, ranura: false },
-        (X86, 1) => Simbolo { con_sumando: true, ranura: false },
+        (X86, 1) | (Arm32, 2) => Simbolo { con_sumando: true, ranura: false },
         (Arm64, 257) => Simbolo { con_sumando: true, ranura: false },
         (Riscv64, 2) | (Riscv32, 1) => Simbolo { con_sumando: true, ranura: false },
         (Riscv64 | Riscv32, 5) => Simbolo { con_sumando: true, ranura: true },
         (X86_64 | X86, 6 | 7) => Simbolo { con_sumando: false, ranura: true },
-        (Arm64, 1025 | 1026) => Simbolo { con_sumando: false, ranura: true },
-        (X86_64 | X86, 5) | (Arm64, 1024) | (Riscv64 | Riscv32, 4) => Copia,
-        (X86_64, 37) | (X86, 42) | (Arm64, 1032) | (Riscv64 | Riscv32, 58) => Resolutor,
-        (X86_64, 16..=18 | 36) | (X86, 14 | 35..=37 | 41) | (Arm64, 1028..=1031) | (Riscv64 | Riscv32, 6..=12) => Tls,
+        (Arm64, 1025 | 1026) | (Arm32, 21 | 22) => Simbolo { con_sumando: false, ranura: true },
+        (X86_64 | X86, 5) | (Arm64, 1024) | (Riscv64 | Riscv32, 4) | (Arm32, 20) => Copia,
+        (X86_64, 37) | (X86, 42) | (Arm64, 1032) | (Riscv64 | Riscv32, 58) | (Arm32, 160) => Resolutor,
+        (X86_64, 16..=18 | 36) | (X86, 14 | 35..=37 | 41) | (Arm64, 1028..=1031) | (Riscv64 | Riscv32, 6..=12) | (Arm32, 13 | 17..=19) => Tls,
         _ => Otra,
     };
     match que {

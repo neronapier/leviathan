@@ -14,5 +14,7 @@ pub fn convenio(a: Abi) -> &'static Convenio {
         Abi::Lp64 => &LP64,
         Abi::Ilp32d => &ILP32D,
         Abi::Ilp32 => &ILP32,
+        Abi::Aapcs32 => &AAPCS32,
+        Abi::Aapcs32Suave => &AAPCS32_SUAVE,
     }
 }

@@ -28,6 +28,8 @@ pub enum Arquitectura {
     Arm64,
     Riscv64,
     Riscv32,
+    /// A32 y Thumb: el bit 0 de una dirección de función dice cuál.
+    Arm32,
 }
 
 impl Arquitectura {
@@ -36,14 +38,14 @@ impl Arquitectura {
         match self {
             Self::X86_64 | Self::X86 => 1,
             Self::Arm64 => 4,
-            Self::Riscv64 | Self::Riscv32 => 2,
+            Self::Riscv64 | Self::Riscv32 | Self::Arm32 => 2,
         }
     }
     pub(crate) fn es_x86(self) -> bool {
         matches!(self, Self::X86_64 | Self::X86)
     }
     pub fn bytes_puntero(self) -> usize {
-        if matches!(self, Self::X86 | Self::Riscv32) { 4 } else { 8 }
+        if matches!(self, Self::X86 | Self::Riscv32 | Self::Arm32) { 4 } else { 8 }
     }
 }
 
@@ -70,6 +72,10 @@ pub enum Abi {
     /// RISC-V de 32 bits, con y sin argumentos en coma flotante.
     Ilp32d,
     Ilp32,
+    /// AAPCS de 32 bits con los reales en registros de VFP (`hf`).
+    Aapcs32,
+    /// AAPCS de 32 bits con los reales en registros enteros.
+    Aapcs32Suave,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

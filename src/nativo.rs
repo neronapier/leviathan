@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, Result};
 use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
 use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato, Texto};
-use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, X86};
+use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, X86};
 use lev_nucleo::c::{FuncionC, Ty};
 use lev_nucleo::func::{Canario, Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
 use lev_nucleo::generar::{generar, Nombres};
@@ -50,6 +50,8 @@ pub(crate) fn convenio(a: Abi) -> &'static Convenio {
         Abi::Lp64 => &LP64,
         Abi::Ilp32d => &ILP32D,
         Abi::Ilp32 => &ILP32,
+        Abi::Aapcs32 => &AAPCS32,
+        Abi::Aapcs32Suave => &AAPCS32_SUAVE,
     }
 }
 /// Traduce un prototipo de C al convenio de llamada. `None` si algún valor viaja de una forma que
@@ -63,6 +65,7 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
     // `long double` solo es un `double` corriente en Windows y en ARM64 de Apple.
     let doble = conv.comunes || std::ptr::eq(conv, &ARM64_WIN) || std::ptr::eq(conv, &APPLE64);
     let (mut e, mut f, mut pila) = (0u8, 0u8, conv.pila0);
+    let mut sueltos = 0;
     let mut params = vec![];
     for (n, (_, t)) in p.parametros.iter().enumerate() {
         let flot = match t.clase {
@@ -83,6 +86,14 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         if conv.ptr == 32 && !conv.arq.es_x86() && w > 32 && (flot.is_none() || f as usize >= conv.flotantes.len()) {
             return None;
         }
+        // Los reales de ARM van en registros de 32 bits, y los `double`, en los pares: aún no se sabe expresar un `float` en
+        // la mitad alta de un par, ni en la baja si otro ocupa la alta.
+        if conv.arq == Arq::Arm32 && flot == Some(32) && !conv.flotantes.is_empty() && !p.variadica {
+            if sueltos > 0 {
+                return None;
+            }
+            sueltos += 1;
+        }
         let lugar = if conv.comunes {
             // Cada posición tiene su registro, sea entero o flotante.
             match (n, flot) {
@@ -90,7 +101,7 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
                 (0..4, None) => Lugar::Entero(n as u8),
                 _ => Lugar::Pila(8 + 8 * n as i64),
             }
-        } else if flot.is_some() && (f as usize) < conv.flotantes.len() {
+        } else if flot.is_some() && (f as usize) < conv.flotantes.len() && !(conv.arq == Arq::Arm32 && p.variadica) {
             f += 1;
             Lugar::Flotante(f - 1)
         } else if (flot.is_none() || conv.var_entera) && (e as usize) < conv.fijos {
@@ -149,7 +160,12 @@ impl Prog {
             f
         }).collect();
         let indice = |f: fn(&lev_binario::Importacion) -> Option<u64>| bin.importaciones.iter().enumerate().filter_map(|(k, i)| Some((f(i)?, k))).collect::<FxHashMap<_, _>>();
-        let trampolines = indice(|i| i.trampolin);
+        let mut trampolines = indice(|i| i.trampolin);
+        if bin.arquitectura == Arquitectura::Arm32 {
+            // Delante de una entrada de la PLT puede haber `bx pc; nop`, para llegar desde Thumb con un salto.
+            let thumb: Vec<_> = trampolines.iter().filter(|(d, _)| bin.leer(d.wrapping_sub(4)) == Some([0x78, 0x47, 0xc0, 0x46])).map(|(d, k)| (d - 3, *k)).collect();
+            trampolines.extend(thumb);
+        }
         importadas.iter().for_each(|n| { unico(n, 0); });
         let nombres = bin.funciones.iter().filter(|f| !trampolines.contains_key(&f.dir))
             .map(|f| (f.dir, unico(&f.nombre.clone().unwrap_or_else(|| format!("fun_{:x}", f.dir)), f.dir))).collect();
@@ -181,6 +197,8 @@ impl Prog {
 }
 impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> {
+        // En ARM el bit 0 solo dice que es código de Thumb.
+        let d = if self.bin.arquitectura == Arquitectura::Arm32 { d & !1 } else { d };
         self.bin.region(d).filter(|r| r.x).and_then(|r| r.datos.get((d - r.dir) as usize..)).filter(|b| !b.is_empty())
     }
     fn es_funcion(&self, d: u64) -> bool {
@@ -270,7 +288,23 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
     fmt.options_mut().set_hex_suffix("");
     fmt.options_mut().set_space_after_operand_separator(true);
     let mut cabezas: BTreeSet<u64> = [f.dir].into();
-    let v = f.instrucciones.iter().map(|(d, i)| {
+    let v = f.instrucciones.iter().flat_map(|(d, i)| {
+        if p.bin.arquitectura == Arquitectura::Arm32 {
+            // Un bloque IT se traduce de una vez, pero son varias instrucciones.
+            let (mut v, mut k) = (vec![], 0);
+            let b = p.codigo(*d).unwrap_or(&[]);
+            while k < i.len() {
+                let resto = b.get(k..i.len().min(b.len())).unwrap_or(&[]);
+                let (t, n) = lev_binario::desensamblar_arm32(d + k as u64, resto);
+                if t.termina_bloque {
+                    cabezas.insert(d + (k + n) as u64);
+                    cabezas.extend(t.destino);
+                }
+                v.push(Instruccion { dir: d + k as u64, bytes: resto.iter().take(n).map(|b| format!("{b:02x}")).collect(), nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) });
+                k += n;
+            }
+            return v;
+        }
         let bytes = p.codigo(*d).map_or(String::new(), |c| c.iter().take(i.len()).map(|b| format!("{b:02x}")).collect());
         let i = match i {
             Instr::X86(i) => i,
@@ -280,7 +314,7 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
                     cabezas.insert(i.sigue());
                     cabezas.extend(t.destino);
                 }
-                return Instruccion { dir: *d, bytes, nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) };
+                return vec![Instruccion { dir: *d, bytes, nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) }];
             }
         };
         let (mut nem, mut ops) = (String::new(), String::new());
@@ -292,7 +326,7 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
             cabezas.insert(i.next_ip());
             cabezas.extend(destino);
         }
-        Instruccion { dir: *d, bytes, nem: nem.to_uppercase(), ops, destino: destino.map(hexa) }
+        vec![Instruccion { dir: *d, bytes, nem: nem.to_uppercase(), ops, destino: destino.map(hexa) }]
     }).collect();
     (v, cabezas.into_iter().map(hexa).collect())
 }
@@ -497,7 +531,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let b = &p.bin;
     let programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
-        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits" }.into(),
+        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits" }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
         externas: b.importaciones.iter().zip(&p.importadas).map(|(i, n)| Simbolo { nombre: n.clone(), dir: i.trampolin.or(i.ranura).unwrap_or(0) }).collect(),
         cadenas: b.cadenas.iter().map(|c| Cadena { dir: c.dir, texto: c.texto.clone(), usos: usos.remove(&c.dir).unwrap_or_default() }).collect(),

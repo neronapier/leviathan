@@ -1036,6 +1036,9 @@ impl<'c, 'a> Original<'c, 'a> {
                     0x2f => w >> 31 == 1,
                     _ => false,
                 },
+                // Toda instrucción condicional que no salta, los bloques IT, SEL y VSEL.
+                Arq::Arm32 if d & 1 == 0 => *w >> 28 < 14 && w >> 25 & 7 != 5 || w & 0x0ff0_00f0 == 0x0680_00b0 || w >> 23 == 0x1fc && w >> 9 & 7 == 5,
+                Arq::Arm32 => *w >> 8 == 0xbf || w & 0xfff0_f0f0 == 0xfaa0_f080 || w >> 23 == 0x1fc && w >> 9 & 7 == 5,
                 _ => false,
             },
         };
@@ -2377,6 +2380,19 @@ fn constantes(i: &Instr, arq: Arq) -> Vec<u64> {
                 _ => {}
             }
         }
+        // Inmediatos de las operaciones con datos y MOVW.
+        Instr::Fija(d, w, 4) if arq == Arq::Arm32 && d & 1 == 0 => {
+            if w >> 25 & 7 == 1 { pon(if w >> 23 & 3 == 2 && w >> 20 & 1 == 0 { (w >> 4 & 0xf000 | w & 0xfff) as u64 } else { (w & 0xff).rotate_right(2 * (w >> 8 & 15)) as u64 }) }
+        }
+        Instr::Fija(_, w, n) if arq == Arq::Arm32 => match (n, w >> 27) {
+            (2, 4..=7) => pon((w & 0xff) as u64),
+            (2, 3) if w >> 10 & 1 == 1 => pon((w >> 6 & 7) as u64),
+            (4, 0x1e) if w >> 15 & 1 == 0 => {
+                let i = w >> 15 & 0x800 | w >> 4 & 0x700 | w & 0xff;
+                pon(if w >> 25 & 1 == 1 { if w >> 22 & 1 == 1 { (w >> 4 & 0xf000 | i) as u64 } else { i as u64 } } else { crate::arm32::expande(i) as u64 });
+            }
+            _ => {}
+        },
         Instr::Fija(_, w, 4) if arq == Arq::Arm64 => {
             if w >> 23 & 0x3f == 0x22 { pon((w >> 10 & 0xfff) as u64) }
             if w >> 23 & 0x3f == 0x25 { pon((w >> 5 & 0xffff) as u64) }

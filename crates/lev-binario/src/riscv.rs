@@ -150,7 +150,7 @@ fn campos(p: u32) -> Campos {
 const VOLATILES: u32 = 0xf003_fce2;
 
 pub(crate) fn paso(cx: &Contexto, b: &[u8], dir: u64, x64: bool, r: &mut Registros, tablas: &mut Vec<Tabla>) -> Paso {
-    let invalida = Paso { largo: 2, flujo: Flujo::Invalida, cita: None, pila: Pila::Igual, rara: false };
+    let invalida = Paso { largo: 2, flujo: Flujo::Invalida, cita: None, pila: Pila::Igual, rara: false, ..Default::default() };
     let Some(bajo) = crate::lectura::u16(b, 0) else { return invalida };
     let n = largo(bajo.into());
     let w = if n == 4 {
@@ -165,7 +165,7 @@ pub(crate) fn paso(cx: &Contexto, b: &[u8], dir: u64, x64: bool, r: &mut Registr
             _ => return invalida,
         }
     };
-    let mut x = Paso { largo: n, flujo: Flujo::Sigue, cita: None, pila: Pila::Igual, rara: false };
+    let mut x = Paso { largo: n, flujo: Flujo::Sigue, cita: None, pila: Pila::Igual, rara: false, ..Default::default() };
     let masc = if x64 { u64::MAX } else { 0xffff_ffff };
     let c = campos(w);
     let (rd, rs1, rs2) = (c.rd as usize, c.rs1 as usize, c.rs2 as usize);

@@ -112,6 +112,7 @@ impl Prog {
 }
 impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> {
+        let d = if self.conv.arq == Arq::Arm32 { d & !1 } else { d };
         self.secc.iter().find(|s| s.2 && d >= s.0 && d < s.0 + s.1.len() as u64).map(|s| &s.1[(d - s.0) as usize..])
     }
     fn es_funcion(&self, d: u64) -> bool {

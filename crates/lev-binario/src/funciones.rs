@@ -47,6 +47,7 @@ pub fn buscar(c: &mut Carga, exhaustivo: bool) {
     let hallados = m.trampolines();
     let sin_vuelta: Vec<u64> = hallados.iter().filter(|(_, r)| m.ranuras.get(r) == Some(&true)).map(|t| t.0).collect();
     m.no_retornan.extend(sin_vuelta);
+    m.elegir_modo();
     m.llamadas();
     if !exhaustivo {
         m.citas(false);
@@ -93,10 +94,19 @@ impl Motor<'_> {
         Contexto { bin: &self.c.bin, got: self.c.got, ranuras: &self.ranuras, no_retornan: &self.no_retornan, datos_citados: &self.datos_citados }
     }
 
+    /// En ARM las claves llevan en el bit 0 si la función es de Thumb.
+    fn arm(&self) -> bool {
+        self.c.bin.arquitectura == Arquitectura::Arm32
+    }
+    /// Dirección de los bytes de una función.
+    fn bytes(&self, dir: u64) -> u64 {
+        if self.arm() { dir & !1 } else { dir }
+    }
+
     fn admisible(&self, dir: u64) -> bool {
         let en = |v: &[(u64, u64)]| v.iter().any(|z| dir >= z.0 && dir < z.1);
         self.c.bin.es_codigo(dir)
-            && dir.is_multiple_of(self.c.bin.arquitectura.alineacion())
+            && if self.arm() { dir & 1 == 1 || dir.is_multiple_of(4) } else { dir.is_multiple_of(self.c.bin.arquitectura.alineacion()) }
             && !en(&self.c.trampolines)
             && !en(&self.c.no_codigo)
     }
@@ -105,14 +115,21 @@ impl Motor<'_> {
         if let Some(f) = self.f.get_mut(&dir) {
             f.origen = f.origen.min(origen);
             if f.fin.is_none() && fin.is_some() {
-                f.fin = fin;
+                f.fin = fin.map(|z| if self.c.bin.arquitectura == Arquitectura::Arm32 { z & !1 } else { z });
             }
             return false;
         }
         if !self.admisible(dir) || (!origen.es_seguro() && self.vetados.contains(&dir)) {
             return false;
         }
-        self.f.insert(dir, Fun { origen, fin, fragmento: false, sospechoso: false, padre: None, analisis: None, tope: 0 });
+        if self.arm() {
+            // En los mismos bytes no hay dos funciones: queda la que tenga mejor aval.
+            if self.f.get(&(dir ^ 1)).is_some_and(|f| f.origen <= origen) {
+                return false;
+            }
+            self.f.remove(&(dir ^ 1));
+        }
+        self.f.insert(dir, Fun { origen, fin: fin.map(|z| self.bytes(z)), fragmento: false, sospechoso: false, padre: None, analisis: None, tope: 0 });
         true
     }
 
@@ -138,6 +155,24 @@ impl Motor<'_> {
                     f.fragmento = true;
                     f.padre = f.padre.or(t.padre);
                 }
+            }
+        }
+    }
+
+    /// Inicios de los que falta el modo: vale aquel en que el código es coherente y, si lo es en los dos, el más común.
+    fn elegir_modo(&mut self) {
+        let dudosos: Vec<u64> = self.c.sin_modo.iter().copied().filter(|d| !self.f.contains_key(d) && !self.f.contains_key(&(d | 1))).collect();
+        let cx = self.contexto();
+        let vale = |d: u64| parece_inicio(cx.bin, d) && {
+            let a = analizar(&cx, d, u64::MAX, false, &[], 400);
+            !a.invalido && !a.descuadre && a.instrucciones > 0
+        };
+        let votos: Vec<(u64, bool, bool)> = dudosos.into_par_iter().map(|d| (d, vale(d), vale(d | 1))).collect();
+        let cuenta = |t: bool| votos.iter().filter(|v| v.1 != v.2 && v.2 == t).count() + self.f.keys().filter(|d| (*d & 1 == 1) == t).count();
+        let thumb = cuenta(true) > cuenta(false);
+        for (d, a, t) in votos {
+            if a || t {
+                self.agregar(d | u64::from(if a == t { thumb } else { t }), None, Origen::EhFrame);
             }
         }
     }
@@ -323,7 +358,7 @@ impl Motor<'_> {
         let mut v: Vec<(u64, u64)> = vec![];
         for (d, f) in &self.f {
             if let Some(z) = f.fin {
-                v.push((*d, z));
+                v.push((self.bytes(*d), z));
             }
             if let Some(a) = &f.analisis {
                 v.extend_from_slice(&a.bloques);
@@ -571,7 +606,23 @@ impl Motor<'_> {
                         continue;
                     }
                     // Tras una función hallada solo hay otra función: lo anterior no continúa.
-                    let a = if q > p || p == ultimo || parece_inicio(&self.c.bin, q) { analizar(&cx, q, fin, false, &[], tope) } else { Analisis::default() };
+                    let mut q = q;
+                    let a = if self.arm() {
+                        // Primero en el modo de lo que hay delante.
+                        let i = self.orden.partition_point(|d| *d <= q);
+                        let modo = v.last().or(i.checked_sub(1).map(|i| &self.orden[i])).map_or(0, |d| d & 1);
+                        let mut a = Analisis::default();
+                        for d in [q | modo, q | (modo ^ 1)] {
+                            if parece_inicio(&self.c.bin, d) {
+                                a = analizar(&cx, d, fin, false, &[], tope);
+                                if !a.invalido && !a.descuadre && a.instrucciones > 0 {
+                                    q = d;
+                                    break;
+                                }
+                            }
+                        }
+                        a
+                    } else if q > p || p == ultimo || parece_inicio(&self.c.bin, q) { analizar(&cx, q, fin, false, &[], tope) } else { Analisis::default() };
                     // Un salto al interior de otra función delata un bloque suyo que no se supo alcanzar.
                     let ajeno = a.saltos.iter().any(|s| !self.f.contains_key(&s.0) && (tramo(&cubierto, s.0).is_some() || (s.0 >= ini && s.0 < q && v.binary_search(&s.0).is_err())));
                     let termina = a.retorna || a.indirecto || !a.saltos.is_empty() || !a.llamadas.is_empty();
@@ -580,14 +631,17 @@ impl Motor<'_> {
                         v.push(q);
                         tope = 20_000;
                         propios.extend_from_slice(&a.bloques);
+                        if self.arm() {
+                            propios.extend_from_slice(&a.tablas);
+                        }
                         propios.retain(|t| t.1 > z);
-                        p = z.max(q + 1);
+                        p = if self.arm() { z.max(self.bytes(q) + 2) } else { z.max(q + 1) };
                         ultimo = p;
                         continue;
                     }
                     tope = (tope / 2).max(300);
                     if fija > 1 {
-                        p = z.max(q + fija);
+                        p = self.bytes(z.max(q + fija));
                     } else {
                         p = z.max(q + 1).next_multiple_of(16);
                     }
@@ -662,7 +716,7 @@ impl Motor<'_> {
         for (i, d) in self.orden.iter().enumerate() {
             let f = &self.f[d];
             let sig = self.orden.get(i + 1).copied().unwrap_or(u64::MAX);
-            let fin = f.fin.or_else(|| f.analisis.as_ref().and_then(Analisis::fin).map(|z| z.min(sig)).filter(|z| z > d));
+            let fin = f.fin.or_else(|| f.analisis.as_ref().and_then(Analisis::fin).map(|z| z.min(self.bytes(sig))).filter(|z| z > d));
             if f.fragmento {
                 // Un trozo puede saltar desde otro trozo: se sube hasta la función.
                 let mut padre = f.padre;

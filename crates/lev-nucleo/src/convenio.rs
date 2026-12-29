@@ -4,7 +4,7 @@ use crate::ir::*;
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32 }
+pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32, Arm32 }
 impl Arq {
     pub fn es_x86(self) -> bool {
         matches!(self, Arq::X64 | Arq::X86)
@@ -172,6 +172,23 @@ pub static LP64: Convenio = Convenio { flotantes: &[], flot: None, volatiles: &V
 pub static ILP32D: Convenio = Convenio { arq: Arq::Riscv32, ptr: 32, hueco: 4, corto: Corto::Ceros, ..LP64D };
 pub static ILP32: Convenio = Convenio { arq: Arq::Riscv32, ptr: 32, hueco: 4, corto: Corto::Ceros, ..LP64 };
 
+// ARM de 32 bits: r0-r3, r12, lr, d0-d7, d16-d31, las banderas, GE y las de FPSCR. Las direcciones de función llevan en el
+// bit 0 si son de Thumb.
+const RESTO_ARM32: [Reg; 12] = une::<4, 8, 12>(BANDERAS_ARM, une::<4, 4, 8>(seguidos(176, 1), seguidos(186, 1)));
+const VOL_ARM32: [Reg; 42] = une::<6, 36, 42>([Reg(64), Reg(65), Reg(66), Reg(67), Reg(76), Reg(78)], une::<24, 12, 36>(une::<8, 16, 24>(seguidos(96, 1), seguidos(112, 1)), RESTO_ARM32));
+const GUARDA_ARM32: [Reg; 17] = une::<9, 8, 17>([Reg(68), Reg(69), Reg(70), Reg(71), Reg(72), Reg(73), Reg(74), Reg(75), Reg(78)], seguidos(104, 1));
+/// Con los reales en registros de VFP (`hf`).
+pub static AAPCS32: Convenio = Convenio {
+    arq: Arq::Arm32, ptr: 32,
+    enteros: &seguidos::<4>(64, 1), fijos: 4, flotantes: &seguidos::<8>(96, 1),
+    ent: Reg(64), seg: Reg(65), flot: Some(Reg(96)), sp: Reg(77), enlace: Some(Reg(78)),
+    volatiles: &VOL_ARM32, guardados: &GUARDA_ARM32,
+    ret_pila: 0, pila0: 0, hueco: 4, comunes: false, al: false, var_pila: false, canario: None,
+    corto: Corto::Ceros, encajado: false, var_entera: true, hilo: None,
+};
+/// Con los reales en registros enteros.
+pub static AAPCS32_SUAVE: Convenio = Convenio { flotantes: &[], flot: None, ..AAPCS32 };
+
 impl Convenio {
     /// Registro (o variable de pila) en que llega un parámetro.
     pub fn registro(&self, l: Lugar) -> Reg {
@@ -198,15 +215,17 @@ impl Convenio {
     }
     /// ¿Es un registro de uso general? Los de ARM64 y RISC-V comparten números con los YMM.
     pub fn es_general(&self, r: Reg) -> bool {
-        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0) }
+        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0), Arq::Arm32 => (64..79).contains(&r.0) }
     }
 }
 
+/// NOP de Thumb. Con ella se guardan también los de 16 bits, que en RISC-V son otra cosa.
+const NOP_THUMB: u32 = 0xf3af_8000;
 /// Instrucción descodificada.
 #[derive(Clone, Copy, Debug)]
 pub enum Instr {
     X86(Instruction),
-    /// Dirección, palabra y bytes que ocupa.
+    /// Dirección, palabra y bytes que ocupa. De un bloque IT de Thumb, solo la primera instrucción.
     Fija(u64, u32, u8),
 }
 impl Instr {
@@ -227,7 +246,7 @@ impl Instr {
                     _ => false,
                 },
             // Los valores no se confunden entre arquitecturas: los de una no existen en las otras.
-            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13, 4) | (1, 2)),
+            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13 | 0xe1a0_0000 | 0xe320_f000 | NOP_THUMB, 4) | (1 | NOP_THUMB, 2)),
         }
     }
     /// ¿Es de las que usan la pila por definición (`push`, `call`...)?
@@ -292,6 +311,22 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
             let ps = traducir(g, d, p, if arq == Arq::Riscv64 { Xlen::X64 } else { Xlen::X32 }).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
             Ok((ps, Instr::Fija(d, p, n)))
         }
+        Arq::Arm32 => {
+            use crate::arm32::{largo, traducir};
+            let n = largo(d, cod).ok_or_else(|| NoEsCodigo(format!("instrucción inválida en 0x{d:x}")))?;
+            let ps = traducir(g, d, cod).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
+            let bajo = |k: usize| cod.get(k..k + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]) as u32);
+            let p = if d & 1 == 0 {
+                bajo(2) << 16 | bajo(0)
+            } else if n == 2 {
+                if matches!(bajo(0), 0xbf00 | 0x46c0) { NOP_THUMB } else { bajo(0) }
+            } else if bajo(0) >> 11 >= 0x1d {
+                bajo(0) << 16 | bajo(2)
+            } else {
+                bajo(0)
+            };
+            Ok((ps, Instr::Fija(d, p, n)))
+        }
     }
 }
 /// El código independiente de la posición de 32 bits averigua su dirección con `call` a la instrucción
@@ -333,7 +368,7 @@ mod pruebas {
     }
     #[test]
     fn volatiles_y_guardados_no_se_cruzan() {
-        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32].into_iter().enumerate() {
+        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE].into_iter().enumerate() {
             let v = Regs::de(c.volatiles);
             let mut vistos = Regs::default();
             for r in c.volatiles {

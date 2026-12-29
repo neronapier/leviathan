@@ -742,3 +742,14 @@ pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8]) -> R<Vec<Paso>> {
     }
     Ok(pasos)
 }
+/// Inmediato de doce bits de las operaciones de Thumb-2.
+pub(crate) fn expande(i: u32) -> u32 {
+    let b = i & 0xff;
+    match i >> 8 {
+        0 => b,
+        1 => b << 16 | b,
+        2 => b << 24 | b << 8,
+        3 => b * 0x0101_0101,
+        _ => (0x80 | b).rotate_right(i >> 7),
+    }
+}

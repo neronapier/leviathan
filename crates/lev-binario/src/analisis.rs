@@ -59,8 +59,9 @@ impl Analisis {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Flujo {
+    #[default]
     Sigue,
     Salto(u64),
     Condicional(u64),
@@ -80,27 +81,35 @@ pub(crate) enum Tabla {
     Absoluta { dir: u64, limite: Option<u32> },
     /// Entero de `ancho` bytes, desplazado y sumado a `base`.
     Relativa { dir: u64, ancho: u8, signo: bool, desp: u8, base: u64, limite: Option<u32> },
+    /// Un salto de cuatro bytes por caso, en el propio código.
+    Codigo { dir: u64, limite: Option<u32> },
 }
 
 impl Tabla {
     fn dir(&self) -> u64 {
         match *self {
-            Tabla::Absoluta { dir, .. } | Tabla::Relativa { dir, .. } => dir,
+            Tabla::Absoluta { dir, .. } | Tabla::Relativa { dir, .. } | Tabla::Codigo { dir, .. } => dir,
         }
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Paso {
     pub largo: u32,
     pub flujo: Flujo,
     pub cita: Option<u64>,
     pub pila: Pila,
     pub rara: bool,
+    /// Puede no hacerse: lleva una condición que no es la de un salto.
+    pub quiza: bool,
+    /// Dato entre el código que lee: (dirección, bytes).
+    pub dato: Option<(u64, u64)>,
 }
 
 /// Efecto sobre el puntero de pila.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Pila {
+    #[default]
     Igual,
     /// Bytes que se reservan (positivo) o se liberan.
     Mueve(i64),
@@ -135,7 +144,7 @@ impl Bits {
 enum Maquina<'a> {
     X86 { d: Decoder<'a>, i: Instruction, bits64: bool, e: Box<Estado> },
     Arm { r: Box<[Option<Valor>; 32]>, cmp: Option<u32>, b: &'a [u8], ini: u64, pos: usize },
-    Otra { r: Box<Registros>, b: &'a [u8], ini: u64 },
+    Otra { r: Box<Registros>, b: &'a [u8], ini: u64, thumb: bool },
 }
 
 /// Lo que se recuerda en x86 para reconocer las tablas de salto.
@@ -195,13 +204,17 @@ pub fn datos_citados(bin: &Binario) -> Vec<u64> {
 /// se repasan los huecos a los que no lleva ningún camino. `raices` son entradas adicionales (bloques `catch`).
 pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64], maximo: u32) -> Analisis {
     let mut a = Analisis::default();
+    // En ARM el modo es el bit 0 de la dirección; dentro de la función no cambia y se trabaja sin él.
+    let bit = u64::from(cx.bin.arquitectura == Arquitectura::Arm32);
+    let modo = ini & bit;
+    let (ini, tope) = (ini & !bit, tope & !bit);
     let Some(r) = cx.bin.region(ini) else { return a };
     let tope = tope.min(r.dir + r.datos.len() as u64);
     if ini >= tope {
         return a;
     }
     let bytes = &r.datos[(ini - r.dir) as usize..(tope - r.dir) as usize];
-    let mut m = Maquina::nueva(cx.bin, bytes, ini);
+    let mut m = Maquina::nueva(cx.bin, bytes, ini, modo == 1);
     let mut vistos = Bits::default();
     // Cada entrada lleva los bytes de pila ocupados al llegar, si se conocen.
     let mut pendientes: Vec<(u64, Option<i64>, u32)> = raices.iter().filter(|d| **d > ini && **d < tope).rev().map(|d| (*d, None, 0)).collect();
@@ -213,8 +226,10 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
     let llamada_limpia = cx.bin.abi == Abi::Win32;
     let mut tablas: Vec<Tabla> = vec![];
     let mut resueltas = 0;
-    let mut hay_indirecto = false;
+    let (mut hay_indirecto, mut con_tabla) = (false, false);
     let mut indirecto_en = 0;
+    // Bytes de pila ocupados en los saltos indirectos, si son los mismos en todos.
+    let mut alturas: Option<i64> = None;
     let maximo = maximo.min(TOPE_INSTRUCCIONES);
     loop {
         while let Some((dir, mut altura, mut cruce)) = pendientes.pop() {
@@ -255,7 +270,8 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                 };
                 a.descuadre |= altura.is_some_and(|a| a < 0);
                 let con_marco = altura.is_some_and(|a| a != 0);
-                let dentro = |d: u64| d >= ini && d < tope;
+                let dentro = |d: u64| d & bit == modo && d & !bit >= ini && d & !bit < tope;
+                a.tablas.extend(x.dato.map(|(d, n)| (d, d + n)).filter(|d| d.0 >= ini && d.0 < tope));
                 let mut acaba = true;
                 let mut vuelve = |cruce: u32, a: Option<u64>| {
                     let n = cruces[cruce as usize].2 + u32::from(a.is_some());
@@ -287,17 +303,18 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                     Flujo::LlamadaRanura(d) => acaba = cx.ranuras.get(&d) == Some(&true) || cx.no_retornan.contains(&d),
                     Flujo::Condicional(d) => {
                         acaba = false;
-                        if dentro(d) { pendientes.push((d, altura, cruce)) } else { a.saltos.push((d, con_marco)); vuelve(cruce, Some(d)); }
+                        if dentro(d) { pendientes.push((d & !bit, altura, cruce)) } else { a.saltos.push((d, con_marco)); vuelve(cruce, Some(d)); }
                     }
                     Flujo::Salto(d) => {
-                        let cola = !cerrado && !con_marco && dentro(d) && d > p && maximo > SONDEO && parece_cola(cx, ini, d, tope);
-                        if dentro(d) && !cola { pendientes.push((d, altura, cruce)) } else { a.saltos.push((d, con_marco)); vuelve(cruce, Some(d)); }
+                        let cola = !cerrado && !con_marco && dentro(d) && d & !bit > p && maximo > SONDEO && parece_cola(cx, ini, d, tope);
+                        if dentro(d) && !cola { pendientes.push((d & !bit, altura, cruce)) } else { a.saltos.push((d, con_marco)); vuelve(cruce, Some(d)); }
                     }
                     Flujo::SaltoRanura(d) => {
                         let forma = match cx.bin.arquitectura {
                             Arquitectura::X86_64 | Arquitectura::X86 => a.instrucciones <= 2,
                             Arquitectura::Arm64 => trampolin_arm(cx.bin, ini) == Some(d),
                             Arquitectura::Riscv64 | Arquitectura::Riscv32 => a.instrucciones == 3 && crate::riscv::es_plt(cx.bin, ini),
+                            Arquitectura::Arm32 => a.instrucciones <= 4 && modo == 0 && crate::arm32::es_plt(cx.bin, ini),
                         };
                         if forma {
                             a.trampolin = cx.ranuras.contains_key(&d).then_some(d);
@@ -308,6 +325,7 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                         }
                     }
                     Flujo::SaltoIndirecto => {
+                        alturas = if hay_indirecto && alturas != altura { None } else { altura };
                         hay_indirecto = true;
                         indirecto_en = cruce;
                     }
@@ -319,6 +337,7 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                     Flujo::Fin | Flujo::Invalida => {}
                 }
                 p = sig;
+                acaba &= !x.quiza;
                 if acaba {
                     break;
                 }
@@ -337,7 +356,12 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
             let nuevas: Vec<Tabla> = tablas[resueltas..].to_vec();
             resueltas = tablas.len();
             for t in nuevas {
+                let antes = pendientes.len() + a.tablas.len();
                 leer_tabla(cx, t, ini, tope, cerrado, &limites, indirecto_en, &mut pendientes, &mut a);
+                if matches!(m, Maquina::Otra { .. }) {
+                    pendientes.iter_mut().for_each(|p| p.1 = p.1.or(alturas));
+                }
+                con_tabla |= pendientes.len() + a.tablas.len() > antes;
             }
             if !pendientes.is_empty() {
                 continue;
@@ -352,7 +376,7 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
         fundir(&mut a.bloques);
     }
     // Un salto indirecto sin tabla puede ser de cola.
-    if hay_indirecto && a.tablas.is_empty() {
+    if hay_indirecto && !con_tabla {
         a.indirecto = true;
         let n = cruces[indirecto_en as usize].2;
         if vuelta.is_none_or(|v| n < v.0) {
@@ -434,6 +458,10 @@ fn parece_cola(cx: &Contexto, ini: u64, destino: u64, tope: u64) -> bool {
 
 /// Alineada, o precedida de relleno o de una instrucción que no continúa.
 pub fn parece_inicio(bin: &Binario, dir: u64) -> bool {
+    if bin.arquitectura == Arquitectura::Arm32 {
+        // Ninguna función empieza con una instrucción condicional, y en A32 casi cualquier dato lo parece.
+        return if dir & 1 == 1 { bin.u16(dir & !1).is_some_and(|h| h != 0 && h >> 8 != 0xbf) } else { dir.is_multiple_of(4) && bin.u32(dir).is_some_and(|w| w >> 28 == 14) };
+    }
     if !bin.arquitectura.es_x86() {
         return dir.is_multiple_of(bin.arquitectura.alineacion());
     }
@@ -474,12 +502,22 @@ fn leer_tabla(cx: &Contexto, t: Tabla, ini: u64, tope: u64, cerrado: bool, limit
     let sig = siguiente(limites).min(siguiente(cx.datos_citados));
     let ancho = match t {
         Tabla::Absoluta { .. } => cx.bin.arquitectura.bytes_puntero() as u64,
+        Tabla::Codigo { limite, .. } => {
+            let n = u64::from(limite.unwrap_or(0).min(1 << 12)) + 1;
+            destinos.extend((0..n).map(|k| dir + 4 * k).take_while(|d| *d < tope).map(|d| (d, None, cruce)));
+            return;
+        }
         Tabla::Relativa { ancho, .. } => ancho.into(),
     };
     let fija = cx.bin.arquitectura.alineacion();
+    let pegada = matches!(t, Tabla::Relativa { base, .. } if base == dir) && cx.bin.arquitectura == Arquitectura::Arm32;
     let maximo = match t {
+        // Tabla de ARM en el propio código: acaba donde empieza el primero de sus casos. La comprobación de límites puede
+        // ser sobre otro valor.
+        Tabla::Relativa { ancho: 2 | 4, .. } if pegada => 1 << 16,
         // En x86 la cota se deduce de instrucciones cercanas: con el final declarado no hace falta arriesgarse.
         Tabla::Absoluta { limite: Some(n), .. } | Tabla::Relativa { limite: Some(n), .. } if fija > 1 || !cerrado => n.min(1 << 16),
+        Tabla::Relativa { .. } if pegada => 1 << 16,
         // Con entradas de uno o dos bytes casi cualquier valor parece válido.
         Tabla::Relativa { ancho: 1 | 2, .. } => return,
         _ => 1 << 16,
@@ -490,11 +528,12 @@ fn leer_tabla(cx: &Contexto, t: Tabla, ini: u64, tope: u64, cerrado: bool, limit
     let mut fuera = vec![];
     let mut p = dir;
     for _ in 0..maximo {
-        if p >= sig {
+        if p >= sig || pegada && destinos[antes..].iter().any(|d| d.0 >= dir && d.0 <= p) {
             break;
         }
         let d = match t {
             Tabla::Absoluta { .. } => cx.bin.puntero(p),
+            Tabla::Codigo { .. } => None,
             Tabla::Relativa { ancho, signo, desp, base, .. } => {
                 let v = match ancho {
                     1 => cx.bin.leer::<1>(p).map(|b| if signo { b[0] as i8 as u64 } else { b[0].into() }),
@@ -504,13 +543,21 @@ fn leer_tabla(cx: &Contexto, t: Tabla, ini: u64, tope: u64, cerrado: bool, limit
                 v.map(|v| base.wrapping_add(v << desp) & if cx.bin.arquitectura.bytes_puntero() == 4 { 0xffff_ffff } else { u64::MAX })
             }
         };
-        match d {
+        match d.map(|d| if cx.bin.arquitectura == Arquitectura::Arm32 { d & !1 } else { d }) {
             Some(d) if d >= ini && d < tope && d.is_multiple_of(fija) => destinos.push((d, None, cruce)),
             // Con el número de casos conocido, un destino algo más allá del límite delata que el límite es falso.
             Some(d) if acotada && d > ini && d - ini < 1 << 16 && cx.bin.es_codigo(d) => fuera.push(d),
             _ => break,
         }
         p += ancho;
+    }
+    if let (true, Tabla::Relativa { limite: Some(n), .. }) = (pegada, t) {
+        // Si no acaba justo donde empieza un caso, es que se ha leído de más.
+        let primero = destinos[antes..].iter().map(|d| d.0).filter(|d| *d > dir).min();
+        if primero.is_none_or(|d| d < p || d > p + 3) && destinos.len() - antes > n as usize {
+            destinos.truncate(antes + n as usize);
+            p = dir + u64::from(n) * ancho;
+        }
     }
     if destinos.len() - antes + fuera.len() < 2 {
         destinos.truncate(antes);
@@ -522,10 +569,10 @@ fn leer_tabla(cx: &Contexto, t: Tabla, ini: u64, tope: u64, cerrado: bool, limit
 }
 
 impl<'a> Maquina<'a> {
-    fn nueva(bin: &Binario, b: &'a [u8], ini: u64) -> Self {
+    fn nueva(bin: &Binario, b: &'a [u8], ini: u64, thumb: bool) -> Self {
         match bin.arquitectura {
             Arquitectura::Arm64 => Maquina::Arm { r: Box::new([None; 32]), cmp: None, b, ini, pos: 0 },
-            a if !a.es_x86() => Maquina::Otra { r: Box::new(Registros::nuevo(8 * a.bytes_puntero() as u8)), b, ini },
+            a if !a.es_x86() => Maquina::Otra { r: Box::new(Registros::nuevo(8 * a.bytes_puntero() as u8)), b, ini, thumb },
             a => {
                 let bits64 = a == Arquitectura::X86_64;
                 Maquina::X86 { d: Decoder::with_ip(if bits64 { 64 } else { 32 }, b, ini, DecoderOptions::NONE), i: Instruction::default(), bits64, e: Box::default() }
@@ -560,7 +607,7 @@ impl<'a> Maquina<'a> {
         match self {
             Maquina::X86 { d, i, bits64, e } => {
                 if d.position() + 1 < d.max_position() && cx.bin.leer::<4>(dir) == Some([0; 4]) {
-                    return Paso { largo: 1, flujo: Flujo::Invalida, cita: None, pila: Pila::Igual, rara: false };
+                    return Paso { largo: 1, flujo: Flujo::Invalida, cita: None, pila: Pila::Igual, rara: false, ..Default::default() };
                 }
                 d.decode_out(i);
                 paso_x86(cx, i, *bits64, e, tablas)
@@ -570,11 +617,14 @@ impl<'a> Maquina<'a> {
                 *pos += 4;
                 match w {
                     Some(w) => paso_arm(w, dir, r, cmp, tablas),
-                    None => Paso { largo: 4, flujo: Flujo::Invalida, cita: None, pila: Pila::Igual, rara: false },
+                    None => Paso { largo: 4, flujo: Flujo::Invalida, cita: None, pila: Pila::Igual, rara: false, ..Default::default() },
                 }
             }
-            Maquina::Otra { r, b, ini } => {
+            Maquina::Otra { r, b, ini, thumb } => {
                 let b = b.get((dir - *ini) as usize..).unwrap_or(&[]);
+                if cx.bin.arquitectura == Arquitectura::Arm32 {
+                    return crate::arm32::paso(cx, b, dir, *thumb, r, tablas);
+                }
                 crate::riscv::paso(cx, b, dir, cx.bin.arquitectura == Arquitectura::Riscv64, r, tablas)
             }
         }
@@ -585,6 +635,14 @@ impl<'a> Maquina<'a> {
 pub fn saltar_relleno(bin: &Binario, dir: u64) -> u64 {
     let Some(b) = bin.desde(dir) else { return dir };
     let mut p = 0;
+    if bin.arquitectura == Arquitectura::Arm32 {
+        loop {
+            match crate::arm32::relleno(b.get(p..).unwrap_or(&[]), dir + p as u64) {
+                0 => return dir + p as u64,
+                n => p += n,
+            }
+        }
+    }
     if matches!(bin.arquitectura, Arquitectura::Riscv64 | Arquitectura::Riscv32) {
         // `nop`, comprimido o no, y ceros.
         loop {
@@ -632,7 +690,7 @@ pub fn saltar_relleno(bin: &Binario, dir: u64) -> u64 {
 }
 
 fn paso_x86(cx: &Contexto, i: &Instruction, bits64: bool, e: &mut Estado, tablas: &mut Vec<Tabla>) -> Paso {
-    let mut x = Paso { largo: i.len() as u32, flujo: Flujo::Sigue, cita: None, pila: Pila::Igual, rara: false };
+    let mut x = Paso { largo: i.len() as u32, flujo: Flujo::Sigue, cita: None, pila: Pila::Igual, rara: false, ..Default::default() };
     if i.is_invalid() {
         x.flujo = Flujo::Invalida;
         return x;
@@ -813,7 +871,7 @@ fn tabla_x86(cx: &Contexto, i: &Instruction, bits64: bool, e: &Estado, tablas: &
 }
 
 fn paso_arm(w: u32, dir: u64, r: &mut [Option<Valor>; 32], cmp: &mut Option<u32>, tablas: &mut Vec<Tabla>) -> Paso {
-    let mut x = Paso { largo: 4, flujo: Flujo::Sigue, cita: None, pila: Pila::Igual, rara: false };
+    let mut x = Paso { largo: 4, flujo: Flujo::Sigue, cita: None, pila: Pila::Igual, rara: false, ..Default::default() };
     let mut i = InsArm::default();
     if InstDecoder::default().decode_into(&mut i, &mut U8Reader::new(&w.to_le_bytes())).is_err() {
         // El decodificador no cubre todas las extensiones: solo es inválido lo que la arquitectura no asigna.
