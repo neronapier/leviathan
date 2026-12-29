@@ -649,3 +649,18 @@ fn el_valor_que_vigila_la_pila_es_siempre_el_mismo() {
     let c = texto(&p, 0).1;
     assert!(c.contains(" = 0; /* valor que vigila la pila */"), "{c}");
 }
+/// x86 de 32 bits: `(*t)(fd, p[esp+4], n)` con `fd` y `n` recibidos en EAX y EDX. Nada más que esa llamada los usa, y no son relleno:
+/// detrás de EAX hay otro argumento. Se perdían, y quien la llamaba salía en N2 pasando ceros (`seekAndWriteFd` de sqlite).
+#[test]
+fn un_registro_en_la_pila_con_otro_detras_es_un_argumento() {
+    let p = x86(&[
+        &|a, _| {
+            a.sub(esp, 12).unwrap(); a.push(edx).unwrap(); a.push(eax).unwrap(); a.push(dword_ptr(esp + 24)).unwrap(); a.push(eax).unwrap();
+            a.call(dword_ptr(0x50_0000)).unwrap(); a.add(esp, 28).unwrap(); a.ret().unwrap()
+        },
+        &|a, f| { a.mov(eax, dword_ptr(esp + 4)).unwrap(); a.mov(edx, 9).unwrap(); a.push(5).unwrap(); a.call(f[0]).unwrap(); a.add(esp, 4).unwrap(); a.ret().unwrap() },
+    ]);
+    let n = construir(&p, p.dirs[0]).unwrap().b.iter().flat_map(|b| &b.ef).find_map(|e| if let Ef::Llamar { args, .. } = &e.1 { Some(args.len()) } else { None });
+    let (f, c) = texto(&p, 0);
+    assert!(n == Some(4) && f.parametros().len() == 3, "{c}");
+}

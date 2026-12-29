@@ -2653,17 +2653,29 @@ impl Func {
             }
         }
         if liso { return false }
+        // Lo que hay hasta un hueco sin escribir. Un registro que no se sabe si es parámetro también se mete para alinear, y entonces
+        // queda detrás de los argumentos: con otro valor detrás, o con otro registro igual de dudoso al lado, sí se pasa.
+        let mut sitios: Vec<(i64, u8, Option<Reg>)> = vec![];
         for _ in 0..64 {
-            let (hay, todos, v) = self.escrito_en_la_pila(b, k, q, &|r| !conv.enteros.contains(&r) || propios.contains(&r));
+            let (hay, todos, v) = self.escrito_en_la_pila(b, k, q, &|_| true);
             if !todos {
                 // Por algún camino hay más de los que se recuperan.
                 if hay { self.salientes.insert(q); self.dudas.insert(PIERDE_ARGUMENTOS.into()); } else { self.copiados.insert(q); }
                 break;
             }
             let w = if v.iter().all(|x| x.0 == q && x.1 == 64) { 64 } else { 32 };
-            pone(self, q, w);
+            let dudoso = v.first().and_then(|x| self.entrada(x.2)).filter(|r| conv.enteros.contains(r) && !propios.contains(r) && v.iter().all(|x| self.entrada(x.2) == Some(*r)));
+            sitios.push((q, w, dudoso));
             q += w as i64 / 8;
         }
+        if let Some(r @ Some(_)) = sitios.last().map(|x| x.2) {
+            let n = sitios.iter().rposition(|x| x.2 != r).map_or(0, |n| n + 1);
+            if n == 0 || sitios[n - 1].2.is_none() {
+                self.copiados.insert(sitios[n].0);
+                sitios.truncate(n);
+            }
+        }
+        for (q, w, _) in sitios { pone(self, q, w) }
         false
     }
     /// Un `alloca` o una matriz de tamaño variable bajan la pila lo que se decide en ejecución, y el C no reserva ese sitio. Se ve
