@@ -12,12 +12,14 @@ pub struct Peticion {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Hueco {
-    /// Lo que va escrito delante.
+    /// Lo que va escrito delante. Con `de`, `{}` es lo que se puso en aquel hueco.
     pub antes: String,
     pub clase: Clase,
     /// Trozos de palabra que puede ocupar.
     pub tope: usize,
-    /// Solo se rellena si el nombre anterior llegó a esta confianza.
+    /// Explica lo que se puso en ese hueco, anterior: solo se rellena si llegó a la confianza `si`.
+    #[serde(default)]
+    pub de: Option<usize>,
     #[serde(default)]
     pub si: f32,
 }

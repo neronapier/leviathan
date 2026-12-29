@@ -2,7 +2,7 @@
 //! izquierda, desensamblado al centro, código decompilado a la derecha y detalle abajo.
 mod codigo;
 mod correcciones;
-pub(crate) mod datos;
+pub mod datos;
 mod grafo;
 mod paneles;
 pub mod tema;

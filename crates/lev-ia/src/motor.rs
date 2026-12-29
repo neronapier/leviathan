@@ -157,22 +157,22 @@ impl Motor {
             }
         }
         let mut r: Vec<Relleno> = vec![];
-        let mut nombre = 1.0;
         for h in &p.huecos {
-            if nombre < h.si { r.push(Relleno::default()); continue }
-            ids.extend(self.partir(&inofensivo(&h.antes))?);
+            let de = h.de.and_then(|k| r.get(k));
+            if h.de.is_some() && de.is_none_or(|x| x.confianza < h.si || x.texto.starts_with("unknown")) { r.push(Relleno::default()); continue }
+            let antes = de.map_or(h.antes.clone(), |x| h.antes.replace("{}", &x.texto));
+            ids.extend(self.partir(&inofensivo(&antes))?);
             if self.pos + ids.len() + h.tope >= CABE { bail!("la función no cabe en lo que lee el modelo") }
             let e = self.leer(&std::mem::take(&mut ids))?;
             let (x, usados) = self.hueco(h, e)?;
             // Lo último escrito aún no se ha leído.
             ids = usados;
-            if h.clase == Clase::Nombre { nombre = x.confianza }
             r.push(x);
         }
         Ok(r)
     }
     fn hueco(&mut self, h: &Hueco, mut e: Vec<f32>) -> Result<(Relleno, Vec<u32>)> {
-        let (mut dichos, mut conf, mut pend) = (vec![], 1f64, vec![]);
+        let (mut dichos, mut conf, mut pend, mut cortado) = (vec![], 1f64, vec![], false);
         while dichos.len() < h.tope {
             let vacio = dichos.is_empty();
             let vale = |u: &Uso| match h.clase {
@@ -184,10 +184,11 @@ impl Motor {
             if self.uso[i].acaba || h.clase == Clase::Nombre && !vacio && !self.uso[i].sigue_nombre { break }
             dichos.push(i as u32);
             pend = vec![i as u32];
-            if dichos.len() == h.tope { break }
+            if dichos.len() == h.tope { cortado = true; break }
             e = self.leer(&std::mem::take(&mut pend))?;
         }
-        let texto = self.trozos.decode(&dichos, false).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut texto = self.trozos.decode(&dichos, false).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if cortado && h.clase == Clase::Texto { texto.push('…') }
         // Un texto largo siempre es improbable entero: de él vale la media.
         if h.clase == Clase::Texto { conf = conf.powf(1.0 / (dichos.len() + 1) as f64) }
         Ok((Relleno { texto: texto.trim().to_string(), confianza: conf as f32 }, pend))

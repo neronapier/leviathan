@@ -19,10 +19,16 @@ pub struct Notas {
     /// Instrucciones de las líneas donde estaba cada local. Su nombre original cambia al corregir una firma; esto, apenas.
     pub sitios: BTreeMap<String, BTreeMap<String, BTreeSet<u64>>>,
     pub comentarios: BTreeMap<String, String>,
+    /// Función -> resumen propuesto por una IA que el usuario aceptó, y con qué modelo.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub resumenes: BTreeMap<String, (String, String)>,
+    /// Función -> nombres de `locales` que propuso una IA.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ia: BTreeMap<String, BTreeSet<String>>,
 }
 impl Notas {
     pub fn vacias(&self) -> bool {
-        self.simbolos.is_empty() && self.locales.is_empty() && self.comentarios.is_empty()
+        self.simbolos.is_empty() && self.locales.is_empty() && self.comentarios.is_empty() && self.resumenes.is_empty()
     }
 }
 pub fn clave(d: u64) -> String {
@@ -300,6 +306,33 @@ impl Vista {
         m
     }
 
+    /// Parámetros y variables de una función, con el nombre que se ve.
+    pub fn locales(&self, i: usize) -> Vec<String> {
+        let Some(f) = self.programa().and_then(|p| p.funciones.get(i)) else { return vec![] };
+        let m = self.cambios(f);
+        let mut v: Vec<String> = f.c.as_deref().map(declaradas).into_iter().flatten().map(|n| m.get(n).cloned().unwrap_or_else(|| n.into())).collect();
+        v.sort();
+        v
+    }
+    /// El C con los nombres que se ven y sin comentarios del analista.
+    pub fn codigo(&self, i: usize) -> Vec<String> {
+        let Some(f) = self.programa().and_then(|p| p.funciones.get(i)) else { return vec![] };
+        let m = self.cambios(f);
+        f.c.as_deref().unwrap_or_default().trim().lines().map(|l| sustituir(l, &m)).collect()
+    }
+    /// El resumen aceptado de una función. Vacío, se quita.
+    pub fn resumir(&mut self, d: u64, texto: &str, modelo: &str) -> Result<(), String> {
+        let t = crate::ia::una_linea(texto, 240);
+        if t.is_empty() { self.notas.resumenes.remove(&clave(d)); } else { self.notas.resumenes.insert(clave(d), (t, modelo.into())); }
+        self.guardar()
+    }
+    /// Como `renombrar`, con un nombre que propuso una IA.
+    pub fn renombrar_por_ia(&mut self, o: &Objetivo, nuevo: &str) -> Result<(), String> {
+        self.renombrar(o, nuevo)?;
+        if let Objetivo::Local(d, _) = o { self.notas.ia.entry(clave(*d)).or_default().insert(nuevo.into()); }
+        self.guardar()
+    }
+
     pub fn abrir(&self, i: usize) -> Abierta {
         let Some(f) = self.programa().and_then(|p| p.funciones.get(i)) else {
             return Abierta::nueva(vec![], vec![]);
@@ -324,6 +357,10 @@ impl Vista {
         if lineas.first().is_some_and(|l| l.is_empty()) {
             lineas.remove(0);
             dirs.remove(0);
+        }
+        if let Some((r, _)) = self.notas.resumenes.get(&clave(f.dir)) {
+            lineas.insert(0, format!("// Resumen propuesto por la IA: {}", crate::ia::una_linea(r, 240)));
+            dirs.insert(0, vec![]);
         }
         Abierta::nueva(lineas, dirs)
     }
@@ -386,6 +423,12 @@ impl Vista {
             mapa.remove(&k);
         } else {
             mapa.insert(k, nuevo.into());
+        }
+        // Uno que pone el usuario no es de la IA, y los que ya no están tampoco.
+        if let Objetivo::Local(f, _) = o {
+            let puestos: BTreeSet<&String> = self.notas.locales.get(&clave(*f)).into_iter().flat_map(|m| m.values()).collect();
+            if let Some(s) = self.notas.ia.get_mut(&clave(*f)) { s.retain(|n| n != nuevo && puestos.contains(n)) }
+            self.notas.ia.retain(|_, s| !s.is_empty());
         }
         self.guardar()
     }
