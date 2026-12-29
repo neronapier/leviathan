@@ -593,6 +593,13 @@ fn lineas(origen: Vec<(usize, u64)>) -> Vec<Linea> {
     origen.into_iter().for_each(|(n, d)| l.entry(n).or_default().push(hexa(d)));
     l.into_iter().map(|(n, dirs)| Linea { n, dirs }).collect()
 }
+/// La función con lo que el programa hace dudar de su convenio. Toda comprobación parte de aquí: si a una le faltara la duda,
+/// un C con tipos podría llegar a un nivel que al C sin tipos se le niega.
+fn construir_con_duda(p: &Prog, d: u64) -> Result<Func, String> {
+    let mut f = construir_seguro(p, d)?;
+    if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
+    Ok(f)
+}
 /// Lo que se ejecutó del original al comprobar el C sin tipos, y en qué se apoya: sirve para comprobar otro C de la misma
 /// función sin repetirlo. Falta si aquel resultado se recordaba.
 type Ejecutado = Option<(Func, Grabacion)>;
@@ -601,13 +608,11 @@ fn evidencia(p: &Prog, d: u64, c: &FuncionC, nombre: &str, op: &Opciones) -> (Re
     let mut hecho = None;
     let clave = Sha256::digest(codifica(0, c)).into();
     let (r, e) = p.memoria.recordar(Paso::Comparar, d, clave, p, |p| {
-        let mut f = construir_seguro(p, d)?;
+        let mut f = construir_con_duda(p, d)?;
         if op.saturar { saturada(&mut f)? }
-        let duda = p.duda_de(d).filter(|x| f.dudas.insert((*x).into()));
         let (r, g) = catch_unwind(AssertUnwindSafe(|| comparar_grabando(p, &f, c, op.entradas as u64))).map_err(|_| "fallo interno al generar o comparar")?;
         let mut inf = Informe::nuevo(nombre.into(), d, Ok(r), op);
         if op.demostrar { inf.demostrada(demostrar(p, &f, c)) }
-        if let Some(x) = duda { f.dudas.remove(x); }
         hecho = Some((f, g));
         Ok(inf)
     });
@@ -669,7 +674,7 @@ fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, (hecho, e): (&Ejec
                 p.hereda(e);
                 return Some(demostrada(informe(comparar_otro(p, f, &n, g)), f));
             }
-            let mut f = construir_seguro(p, d).ok()?;
+            let mut f = construir_con_duda(p, d).ok()?;
             if op.saturar { saturada(&mut f).ok()? }
             Some(demostrada(informe(comparar(p, d, &f, &n, op.entradas as u64)), &f))
         })).ok()?
@@ -696,8 +701,7 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let mut mat = m::Funcion { dir: d, nombre: p.funcion(d), estado: m::EstadoTexto::Parcial, ..Default::default() };
     let mut citados = BTreeSet::new();
     let mut arbol = None;
-    let r = construir_seguro(p, d).and_then(|mut f| {
-        if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
+    let r = construir_con_duda(p, d).and_then(|mut f| {
         // Va antes que todo lo demás: el C, las referencias y el verificador ven la misma función.
         if op.saturar {
             saturada(&mut f)?;
