@@ -40,7 +40,7 @@ pub struct Registros {
     pub gp: Option<u64>,
     /// Dirección de la GOT calculada por la función, en un registro cualquiera (SPARC).
     pub got: Option<u64>,
-    /// `gp`, `got` y las páginas de la GOT guardados en el marco; `None` si el hueco también guarda otra cosa.
+    /// Direcciones guardadas en el marco (`gp`, `got`, páginas de la GOT y tablas); `None` si el hueco también guarda otra cosa.
     marco: Vec<(i64, Option<Valor>)>,
     /// `fp` es una copia de `sp`.
     pub fp: bool,
@@ -103,7 +103,7 @@ impl Registros {
     }
     /// Guarda un registro en el marco.
     pub fn guarda(&mut self, k: i64, n: usize) {
-        let v = self.val(n).filter(|v| matches!(v, Const(x) if self.gp == Some(*x) || self.got == Some(*x) || *x > 0xffff && x & 0xffff == 0) || *v == Pagina0);
+        let v = self.val(n).filter(|v| matches!(v, Const(x) if self.gp == Some(*x) || self.got == Some(*x) || *x > 0xffff) || *v == Pagina0);
         if let Some(m) = self.marco.iter_mut().find(|m| m.0 == k) {
             m.1 = m.1.filter(|x| Some(*x) == v);
         } else if self.marco.len() < 256 {

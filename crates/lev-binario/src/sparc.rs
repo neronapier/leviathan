@@ -428,6 +428,22 @@ mod pruebas {
         assert!(matches!(tablas[..], [Tabla::Relativa { dir: 0x5000, ancho: 4, signo: true, base: 0x5000, .. }]), "{tablas:x?}");
     }
 
+    /// Lo que se guarda en el marco es la dirección de la propia tabla.
+    #[test]
+    fn tabla_guardada_en_el_marco() {
+        // save; %l7 = 0x404000 + 0x1008; %l2 = %l7 - 8; stx %l2, [%fp + 1999]; ldx [%fp + 1999], %g3; ldsw [%g3 + %g2], %g2; jmp %g3 + %g2
+        let mut cod = vec![0x9de3_bf50u32, 0x2f00_1010, 0x4000_003e, 0xae05_e000, 0xa405_fff8, 0xe477_a7cf, 0xc65f_a7cf, 0xc440_c002, 0x81c0_c002, 0x0100_0000];
+        cod.resize(0x40, 0);
+        cod.extend([0x81c3_e008, 0xae03_c017]);
+        let datos: Vec<u8> = cod.iter().flat_map(|p| p.to_be_bytes()).collect();
+        let region = crate::modelo::Region { nombre: ".text".into(), dir: 0x1000, tam: datos.len() as u64, datos, r: true, w: false, x: true };
+        let bin = Binario { arquitectura: crate::modelo::Arquitectura::Sparc64, mayor: true, regiones: vec![region], ..Default::default() };
+        let cx = Contexto { bin: &bin, got: None, ranuras: &Default::default(), no_retornan: &Default::default(), datos_citados: &[] };
+        let (mut r, mut tablas, mut d) = (Registros::nuevo(64), vec![], 0x1000);
+        while d < 0x1028 { d += u64::from(paso(&cx, d, &mut r, &mut tablas).largo) }
+        assert!(matches!(tablas[..], [Tabla::Relativa { dir: 0x40_5000, ancho: 4, signo: true, base: 0x40_5000, .. }]), "{tablas:x?}");
+    }
+
     /// La tabla está en los datos, detrás de otras funciones: lo que hay entre medias no es de esta.
     #[test]
     fn el_repaso_no_pasa_del_final() {
