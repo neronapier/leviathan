@@ -49,6 +49,10 @@ required-features = ["ampliado"]
 name = "oraculo_sparc"
 required-features = ["ampliado"]
 
+[[test]]
+name = "oraculo_m68k"
+required-features = ["ampliado"]
+
 [dev-dependencies]
 # Cargador de la aplicación: con él la prueba de ida y vuelta admite PE, Mach-O y las demás arquitecturas.
 lev-binario = { path = "../lev-binario" }

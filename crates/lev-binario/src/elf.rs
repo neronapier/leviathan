@@ -200,9 +200,13 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
         // Las dos últimas marcas dicen la versión del convenio; sin ellas, la primera se reconoce por sus descriptores.
         (Some(21), true) if marcas & 3 != 1 && !(marcas & 3 == 0 && e.secs.iter().any(|s| s.nombre == ".opd")) => (Arquitectura::Ppc64, Abi::Ppc64 { mayor: e.o.mayor }),
         (Some(21), true) => return Err("PowerPC de 64 bits con el convenio ELFv1: no admitido".into()),
+        // V8 y V8+, que usa instrucciones de V9 en programas de 32 bits.
+        (Some(2 | 18), false) if e.o.mayor => (Arquitectura::Sparc32, Abi::Sparc32),
+        (Some(43), true) if e.o.mayor => (Arquitectura::Sparc64, Abi::Sparc64),
+        (Some(4), false) if e.o.mayor => (Arquitectura::M68k, Abi::M68k),
         (m, _) => return Err(format!("ELF de arquitectura no admitida (e_machine {})", m.unwrap_or(0))),
     };
-    if e.o.mayor && !c.bin.arquitectura.es_mips() && !c.bin.arquitectura.es_ppc() {
+    if e.o.mayor && !c.bin.arquitectura.es_mips() && !c.bin.arquitectura.es_ppc() && !c.bin.arquitectura.es_sparc() && c.bin.arquitectura != Arquitectura::M68k {
         return Err("ELF big endian: arquitectura no admitida".into());
     }
     c.bin.mayor = e.o.mayor;
@@ -360,6 +364,7 @@ fn dinamico(c: &mut Carga, e: &Elf) {
     // MIPS: entradas locales de la GOT, número de símbolos y primero de los que tienen entrada propia.
     let (mut locales, mut simbolos, mut primero) = (0, 0, 0);
     let mips = c.bin.arquitectura.es_mips();
+    let sparc = c.bin.arquitectura.es_sparc();
     let (mut relr, mut relrsz, mut gnu_hash, mut versym, mut verneed, mut verneednum) = (0, 0, 0, 0, 0, 0);
     for t in tabla.chunks_exact(paso) {
         let (k, x) = if e.es64 {
@@ -401,7 +406,7 @@ fn dinamico(c: &mut Carga, e: &Elf) {
             Some(if e.es64 {
                 let i = o.u64(r, 8)?;
                 // En MIPS de 64 bits son tres tipos de un byte después del símbolo, en el orden del archivo.
-                let (tipo, s) = if mips { (r[15].into(), o.u32(r, 8)? as usize) } else { ((i & 0xffff_ffff) as u32, (i >> 32) as usize) };
+                let (tipo, s) = if mips { (r[15].into(), o.u32(r, 8)? as usize) } else if sparc { ((i & 0xff) as u32, (i >> 32) as usize) } else { ((i & 0xffff_ffff) as u32, (i >> 32) as usize) };
                 (o.u64(r, 0)?, tipo, s, o.u64(r, 16))
             } else {
                 let i = o.u32(r, 4)?;
@@ -543,8 +548,17 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
         Otra,
     }
     use Que::*;
+    if m.es_sparc() && tipo == 21 {
+        return plt_sparc(c, dir, s, biblioteca);
+    }
     let que = match (m, tipo) {
         (_, 0) => return,
+        (Sparc32 | Sparc64 | M68k, 22) => Relativa,
+        (Sparc32, 3 | 23) | (Sparc64, 32 | 54) | (M68k, 1) => Simbolo { con_sumando: true, ranura: false },
+        (Sparc32 | Sparc64, 20) | (M68k, 20 | 21) => Simbolo { con_sumando: false, ranura: true },
+        (Sparc32 | Sparc64 | M68k, 19) => Copia,
+        (Sparc32 | Sparc64, 249) => Resolutor,
+        (Sparc32 | Sparc64, 74..=79) | (M68k, 40..=42) => Tls,
         (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) | (Arm32, 23) | (Ppc32 | Ppc64, 22) => Relativa,
         (Mips32 | Mips64, 3) => if s.is_some() { Simbolo { con_sumando: true, ranura: false } } else { Relativa },
         (Mips32 | Mips64, 51 | 127) => Simbolo { con_sumando: false, ranura: true },
@@ -601,6 +615,21 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
         }
         Tls => {}
         Otra => c.nota(format!("reubicación dinámica de tipo {tipo} sin aplicar")),
+    }
+}
+
+/// En SPARC no hay ranura: el cargador escribe el salto en la propia entrada de la PLT.
+fn plt_sparc(c: &mut Carga, dir: u64, s: Option<&Sim>, biblioteca: &dyn Fn(&Sim) -> String) {
+    let Some(s) = s else { return };
+    if s.seccion == 0 {
+        let b = biblioteca(s);
+        return c.importacion(s.nombre.clone(), b, None, Some(dir));
+    }
+    // sethi %hi(v), %g1; jmp %g1+%lo(v); nop
+    if let Ok(v) = u32::try_from(s.valor) {
+        for (k, w) in [0x0300_0000 | v >> 10, 0x81c0_6000 | v & 0x3ff, 0x0100_0000].into_iter().enumerate() {
+            c.escribir(dir.wrapping_add(4 * k as u64), &w.to_be_bytes());
+        }
     }
 }
 

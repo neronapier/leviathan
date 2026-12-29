@@ -335,6 +335,8 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                             Arquitectura::Arm32 => a.instrucciones <= 4 && modo == 0 && crate::arm32::es_plt(cx.bin, ini),
                             Arquitectura::Mips32 | Arquitectura::Mips64 => a.instrucciones <= 4 && crate::mips::es_plt(cx.bin, ini),
                             Arquitectura::Ppc32 | Arquitectura::Ppc64 => a.instrucciones <= 5 && crate::ppc::es_plt(cx.bin, ini),
+                            Arquitectura::Sparc32 | Arquitectura::Sparc64 => false,
+                            Arquitectura::M68k => a.instrucciones == 1 && crate::m68k::es_plt(cx.bin, ini),
                         };
                         if forma {
                             a.trampolin = cx.ranuras.contains_key(&d).then_some(d);
@@ -482,6 +484,9 @@ pub fn parece_inicio(bin: &Binario, dir: u64) -> bool {
         // Ninguna función empieza con una instrucción condicional, y en A32 casi cualquier dato lo parece.
         return if dir & 1 == 1 { bin.u16(dir & !1).is_some_and(|h| h != 0 && h >> 8 != 0xbf) } else { dir.is_multiple_of(4) && bin.u32(dir).is_some_and(|w| w >> 28 == 14) };
     }
+    if bin.arquitectura == Arquitectura::M68k {
+        return crate::m68k::parece_inicio(bin, dir);
+    }
     if !bin.arquitectura.es_x86() {
         return dir.is_multiple_of(bin.arquitectura.alineacion());
     }
@@ -622,7 +627,7 @@ impl<'a> Maquina<'a> {
                 dir.is_multiple_of(4)
             }
             Maquina::Otra { r, .. } => {
-                r.olvida();
+                r.llega(dir);
                 true
             }
         }
@@ -655,6 +660,12 @@ impl<'a> Maquina<'a> {
                 }
                 if cx.bin.arquitectura.es_ppc() {
                     return crate::ppc::paso(cx, dir, r, tablas);
+                }
+                if cx.bin.arquitectura.es_sparc() {
+                    return crate::sparc::paso(cx, dir, r, tablas);
+                }
+                if cx.bin.arquitectura == Arquitectura::M68k {
+                    return crate::m68k::paso(cx, b, dir, r, tablas);
                 }
                 crate::riscv::paso(cx, b, dir, cx.bin.arquitectura == Arquitectura::Riscv64, r, tablas)
             }
@@ -690,6 +701,15 @@ pub fn saltar_relleno(bin: &Binario, dir: u64) -> u64 {
             p += 4;
         }
         return dir + p as u64;
+    }
+    if bin.arquitectura.es_sparc() || bin.arquitectura == Arquitectura::M68k {
+        let relleno = if bin.arquitectura == Arquitectura::M68k { crate::m68k::relleno } else { crate::sparc::relleno };
+        loop {
+            match relleno(b.get(p..).unwrap_or(&[])) {
+                0 => return dir + p as u64,
+                n => p += n,
+            }
+        }
     }
     if bin.arquitectura.es_ppc() {
         while let Some(0x6000_0000 | 0) = bin.orden().u32(b, p) {

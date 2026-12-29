@@ -9,7 +9,7 @@
 //! banderas N, Z, C y V son SF, ZF, CF y OF; GE y las banderas de FPSCR, `ge` y `fcc`.
 //!
 //! Supuestos: FPSCR = 0 salvo sus banderas (al más cercano, sin aplastar subnormales en VFP; NEON sí los
-//! aplasta), sin observar Q ni las banderas acumuladas (leerlas se rechaza), sin fijar la carga útil de los
+//! aplasta), sin observar Q (leerlo se rechaza) ni las banderas acumuladas, salvo con VMRS y VMSR (`ir::estado_fp`), sin fijar la carga útil de los
 //! NaN, un solo hilo, y alineación donde la exige la instrucción (si no, el procesador falla). Lo que el
 //! manual llama UNPREDICTABLE se rechaza.
 use crate::arm64::{NoSoportada, Redondeo, T};

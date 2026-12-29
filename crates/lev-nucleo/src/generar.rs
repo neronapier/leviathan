@@ -551,7 +551,7 @@ impl Gen<'_> {
     }
     /// La dirección de un acceso a memoria.
     fn lugar(&self, id: Id) -> E {
-        match self.f.g.constante(id).and_then(|c| Some((c, self.nom.dato_en_memoria(c)?))) {
+        match self.f.g.constante(id).and_then(|c| Some((c, if c == crate::ir::estado_fp(self.f.conv.ptr) { crate::c::ESTADO_FP.into() } else { self.nom.dato_en_memoria(c)? }))) {
             Some((c, n)) => E::Dato(c, n),
             None => self.a(id, Ty::N(64)),
         }

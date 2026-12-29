@@ -4,7 +4,7 @@
 //! la alta a cero. Un f32 se guarda con los 32 bits altos a uno; leer otra cosa da el NaN canónico.
 //!
 //! Supuestos, los de los demás traductores: redondeo dinámico al más cercano (frm = 0), sin observar
-//! `fflags` (tocar `fcsr` se rechaza), un solo hilo, y sin fijar la carga útil del NaN que da una operación
+//! `fflags` salvo con las instrucciones que leen o cambian `fcsr` (`ir::estado_fp`), un solo hilo, y sin fijar la carga útil del NaN que da una operación
 //! aritmética. LR, SC y las AMO suponen direcciones alineadas: si no lo están, el procesador falla.
 use crate::arm64::{NoSoportada, Redondeo, T};
 use crate::ir::*;
@@ -296,7 +296,32 @@ impl V<'_> {
                 if matches!(self.p, 0x0010_0073 | 0xc000_1073) {
                     return Ok(Fin::Trampa);
                 }
-                return self.no(if self.p == 0x73 { "llamada al sistema" } else { "registro o instrucción de sistema" });
+                self.exige(self.p != 0x73, "llamada al sistema")?;
+                // fflags, frm y fcsr: dónde empiezan en fcsr y sus bits.
+                let (n, bits) = match self.p >> 20 {
+                    1 => (0, 0x1f),
+                    2 => (5, 7),
+                    3 => (0, 0xff),
+                    _ => return self.no("registro o instrucción de sistema"),
+                };
+                self.exige(f3 & 3 != 0, "registro o instrucción de sistema")?;
+                let todo = self.lee_estado(w);
+                let v = self.opk(B::Shr, todo, n);
+                let v = self.opk(B::And, v, bits);
+                let x = if f3 & 4 != 0 { self.k(rs1 as u64, 32) } else { self.lee(rs1, 32) };
+                let nuevo = match f3 & 3 {
+                    1 => x,
+                    2 => self.op(B::Or, v, x),
+                    _ => { let x = self.g.no(x); self.op(B::And, v, x) }
+                };
+                // Poner o quitar ningún bit solo lee.
+                if f3 & 3 == 1 || rs1 != 0 {
+                    let (x, resto) = (self.opk(B::And, nuevo, bits), self.opk(B::And, todo, 0xff & !(bits << n)));
+                    let x = self.opk(B::Shl, x, n);
+                    let x = self.op(B::Or, x, resto);
+                    self.pon_estado(w, x);
+                }
+                self.escribe_ext(rd, v, U::Zext, w);
             }
             0x2f => self.atomica(f3, f7 >> 2, rs1, rs2, rd)?,
             0x43 | 0x47 | 0x4b | 0x4f => {

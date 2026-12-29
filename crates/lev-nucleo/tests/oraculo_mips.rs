@@ -46,6 +46,18 @@ fn de_real(r: &Regs, i: u8, m: Modo) -> u64 {
 }
 
 /// Un salto acaba al llegar a la primera instrucción de fuera.
+/// Sitio de los registros de prueba con el estado de coma flotante, y sus bits que se comparan.
+const ESTADO: usize = Reg::TOTAL - 1;
+const BITS: u64 = 0x0101_f07f;
+/// ¿Lee o cambia el estado de coma flotante?
+fn de_estado(c: &[u32]) -> bool {
+    c.len() == 1 && c[0] >> 26 == 0x11 && matches!(c[0] >> 21 & 31, 2 | 6)
+}
+fn estado_inicial(r: &Regs, ptr: u8, mayor: bool) -> impl Iterator<Item = (u64, u8)> {
+    let v = r[ESTADO] as u32;
+    let b = if mayor { v.to_be_bytes() } else { v.to_le_bytes() };
+    (0..4).map(move |i| (estado_fp(ptr) + i as u64, b[i]))
+}
 fn oraculo(c: &[u32], m: Modo, regs: &Regs) -> Res {
     let modo = if m.x64 { Mode::MIPS64 } else { Mode::MIPS32 } | if m.mayor { Mode::BIG_ENDIAN } else { Mode::LITTLE_ENDIAN };
     let mut u = Unicorn::new_with_data(Arch::MIPS, modo, (Vec::<(u64, usize)>::new(), None)).unwrap();
@@ -64,7 +76,7 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs) -> Res {
     u.reg_write(V::CP0_STATUS, st | 1 << 29 | (m.fr as u64) << 26 | (m.x64 as u64) * 0xe0).unwrap();
     let cc = |i: u32| if i == 0 { 23 } else { 24 + i };
     let fs = u.reg_read(V::FCSR).unwrap();
-    u.reg_write(V::FCSR, (0..8).fold(fs, |a, i| a | regs[mips::fcc(i).0 as usize] << cc(i))).unwrap();
+    u.reg_write(V::FCSR, (0..8).fold(if de_estado(c) { fs & 0xc_0000 | regs[ESTADO] } else { fs }, |a, i| a | regs[mips::fcc(i).0 as usize] << cc(i))).unwrap();
     for i in 0..32 {
         u.reg_write(V::ZERO as i32 + i as i32, regs[Reg::x(i).0 as usize]).unwrap();
         u.reg_write(V::F0 as i32 + i as i32, de_real(regs, i, m)).unwrap();
@@ -97,11 +109,17 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs) -> Res {
         u.mem_read(d, &mut b).ok()?;
         mm.extend(b.into_iter().enumerate().map(|(i, x)| (d + i as u64, x)));
     }
+    if de_estado(c) {
+        let mut r = [0; Reg::TOTAL];
+        r[ESTADO] = fs & 0x0103_ffff;
+        mm.extend(estado_inicial(&r, if m.x64 { 64 } else { 32 }, m.mayor));
+    }
     Some((s, pc, mm))
 }
 
 fn propio(c: &[u32], m: Modo, r0: &Regs, ind: u64) -> Res {
     let (mut r, mut mem) = (*r0, Mem(BTreeMap::new(), m.mayor));
+    if de_estado(c) { mem.0.extend(estado_inicial(r0, if m.x64 { 64 } else { 32 }, m.mayor)) }
     let mut g = Grafo::default();
     let pasos = mips::traducir(&mut g, IP, &bytes(c, m), m).unwrap();
     let mut k = 0;
@@ -134,6 +152,11 @@ fn compara(c: &[u32], m: Modo, r0: &Regs) -> Option<String> {
     if c.len() == 2 && p.as_ref().is_some_and(|x| (IP..IP + 8).contains(&x.1) || x.1 & 3 != 0) {
         return None;
     }
+    // Poner a la vez una causa y su habilitación, o la causa «no implementada», es una excepción: aquí se supone que no hay.
+    if de_estado(c) && c[0] >> 21 & 31 == 6 {
+        let v = p.as_ref().map_or(0, |x| (0..4).rev().fold(0, |a, i| a << 8 | x.2[&(estado_fp(if m.x64 { 64 } else { 32 }) + if m.mayor { 3 - i } else { i })] as u32));
+        if v >> 12 & (v >> 7 | 0x20) & 0x3f != 0 { return None }
+    }
     match (p, p1, oraculo(c, m, r0)) {
         (None, _, None) => None,
         (Some((r, pc, mm)), Some((r1, ..)), Some((q, qpc, qm))) => {
@@ -163,6 +186,7 @@ fn registros(c: &[u32], m: Modo, s: u64) -> Regs {
     const F: [f64; 22] = [0.0, -0.0, 1.0, -1.5, 3e9, f64::INFINITY, f64::NEG_INFINITY, 1e300, 0.5, 2.5, -0.5, 0.49999999999999994,
         2147483648.0, -2147483648.0, 2147483647.5, 9223372036854775808.0, -9223372036854775808.0, -2147483649.0, 1e-310, f64::NAN, -2.5, 16777217.0];
     let mut r = [0u64; Reg::TOTAL];
+    r[ESTADO] = mez(s ^ 5) & BITS & !3;
     let w = if m.x64 { u64::MAX } else { 0xffff_ffff };
     // Las operaciones de 32 bits exigen registros con el signo extendido.
     let general = |z: u64| {
@@ -379,4 +403,23 @@ fn cualquier_palabra() {
             let _ = mips::traducir(&mut Grafo::default(), dir, &b, m);
         }
     }
+}
+
+/// CFC1 y CTC1 sobre FCSR y sus vistas.
+#[test]
+fn estado_de_coma_flotante() {
+    let mut vistas = 0;
+    for i in 0..6000u64 {
+        let z = mez(i) as u32;
+        let p = 0x4440_0000 | (z >> 5 & 1) << 23 | (z & 31) << 16 | [25, 26, 28, 31][z as usize >> 8 & 3] << 11;
+        let m = MODOS[i as usize % MODOS.len()];
+        let mut r = registros(&[p], m, mez(i ^ 0x55));
+        // Lo que las vistas mandan escribir con ceros; el emulador, si no, no hace nada.
+        r[Reg::x((z & 31) as u8).0 as usize] &= [0xff, 0x0003_f07c, 0x0f87, u64::MAX][z as usize >> 8 & 3];
+        // Sin habilitar trampas, casi siempre.
+        if i % 8 != 0 { r[Reg::x((z & 31) as u8).0 as usize] &= !0xf80 }
+        assert_eq!(compara(&[p], m, &r), None, "{p:08x} {m:?}");
+        vistas += oraculo(&[p], m, &r).is_some() as u32;
+    }
+    assert!(vistas > 5000, "{vistas}");
 }

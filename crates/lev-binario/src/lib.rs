@@ -26,6 +26,8 @@ mod pdb;
 mod pe;
 pub mod prototipos;
 mod riscv;
+mod m68k;
+mod sparc;
 mod swift;
 mod valores;
 
@@ -35,6 +37,8 @@ pub use mips::texto as desensamblar_mips;
 pub use ppc::texto as desensamblar_ppc;
 pub use modelo::*;
 pub use riscv::texto as desensamblar_riscv;
+pub use m68k::texto as desensamblar_m68k;
+pub use sparc::texto as desensamblar_sparc;
 pub use valores::Texto;
 
 use carga::Carga;

@@ -1,6 +1,9 @@
 //! Coma flotante escalar. Un registro real contiene siempre un f64, también tras operar en simple.
 use super::*;
 
+/// OX, UX, ZX, XX y las causas de operación no válida.
+const EXCEPCIONES: u64 = 0x1ff8_0700;
+
 impl V<'_> {
     pub(super) fn f(&mut self, n: u32) -> Id { self.t.g.reg(vsr(n, 0)) }
     /// Escribe un real (o un entero en un registro real); la otra mitad del vector queda sin definir.
@@ -76,6 +79,75 @@ impl V<'_> {
         let (s, a) = (self.opk(B::And, s, m), self.opk(B::And, a, m - 1));
         self.op(B::Or, s, a)
     }
+    /// Lee o cambia el FPSCR. FEX y VX no se guardan: resumen otros bits.
+    fn estado(&mut self, x: u32, b: Id) -> R<()> {
+        self.exige(!self.b(0), "registra el estado de coma flotante")?;
+        let (w, bt) = (self.w, 1u64 << (31 - self.rt()));
+        let v = self.lee_estado(w);
+        let nuevo = match x {
+            583 => {
+                self.exige(self.ra() == 0 && self.rb() == 0, "variante de mffs")?;
+                let v = self.resumen(v);
+                let v = self.un(U::Zext, v, 64);
+                self.pon_f(self.rt(), v);
+                return Ok(());
+            }
+            711 => {
+                self.exige(!self.b(16), "mitad alta del FPSCR")?;
+                let campos = if self.b(25) { 0xff } else { self.c(24, 17) as u64 };
+                let m = (0..8).filter(|i| campos >> i & 1 != 0).fold(0, |m, i| m | 0xf << (4 * i));
+                let b = self.un(U::Trunc, b, 32);
+                let (b, v) = (self.opk(B::And, b, m), self.opk(B::And, v, !m & 0xffff_ffff));
+                self.op(B::Or, b, v)
+            }
+            134 => {
+                self.exige(self.ra() == 0 && !self.b(11) && self.rt() & 3 == 0, "campo reservado o mitad alta del FPSCR")?;
+                let n = 28 - self.rt();
+                let v = self.opk(B::And, v, !(0xf << n) & 0xffff_ffff);
+                self.opk(B::Or, v, (self.c(15, 12) as u64) << n)
+            }
+            64 => {
+                self.exige(self.rt() & 3 == 0 && self.ra() & 3 == 0 && self.rb() == 0, "campo reservado")?;
+                let n = 28 - self.ra() as u64;
+                let r = self.resumen(v);
+                let r = self.opk(B::Shr, r, n);
+                let c = [3, 2, 1, 0].map(|i| { let x = self.opk(B::Shr, r, i); self.un(U::Trunc, x, 1) });
+                self.campo(self.rt() >> 2, c);
+                self.opk(B::And, v, !(0xf << n & (0x8000_0000 | EXCEPCIONES)) & 0xffff_ffff)
+            }
+            _ => {
+                self.exige(self.ra() == 0 && self.rb() == 0, "campo reservado")?;
+                if x == 70 {
+                    self.opk(B::And, v, !bt & 0xffff_ffff)
+                } else {
+                    // Una excepción nueva pone también FX.
+                    let ya = self.opk(B::And, v, bt);
+                    let ya = self.opk(B::Eq, ya, 0);
+                    let con = self.opk(B::Or, v, bt);
+                    let fx = self.opk(B::Or, con, 0x8000_0000);
+                    if bt & EXCEPCIONES != 0 { self.g.si(ya, fx, con) } else { con }
+                }
+            }
+        };
+        // El bit 52 está reservado: se lee cero.
+        let v = self.opk(B::And, nuevo, 0x9fff_f7ff);
+        self.pon_estado(w, v);
+        Ok(())
+    }
+    /// El FPSCR con VX (alguna operación no válida) y FEX (alguna excepción habilitada).
+    fn resumen(&mut self, v: Id) -> Id {
+        let v = self.opk(B::And, v, 0x9fff_ffff);
+        let vx = self.opk(B::And, v, 0x01f8_0700);
+        let (con, cero) = (self.opk(B::Or, v, 0x2000_0000), self.k(0, 32));
+        let no = self.op(B::Eq, vx, cero);
+        let v = self.g.si(no, v, con);
+        let e = self.opk(B::Shr, v, 22);
+        let e = self.op(B::And, e, v);
+        let e = self.opk(B::And, e, 0xf8);
+        let no = self.op(B::Eq, e, cero);
+        let con = self.opk(B::Or, v, 0x4000_0000);
+        self.g.si(no, v, con)
+    }
     pub(super) fn reales(&mut self, d: bool) -> R<()> {
         let (t, ra, rb, rc) = (self.rt(), self.ra(), self.rb(), self.c(10, 6));
         let (a, b, c) = (self.f(ra), self.f(rb), self.f(rc));
@@ -104,7 +176,7 @@ impl V<'_> {
             return Ok(());
         }
         if d && matches!(x, 38 | 64 | 70 | 134 | 583 | 711) {
-            return self.no("estado de coma flotante");
+            return self.estado(x, b);
         }
         self.exige(!self.b(0), "registra el estado de coma flotante")?;
         let v = match (xo, x) {
