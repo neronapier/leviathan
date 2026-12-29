@@ -319,7 +319,7 @@ impl Binario {
             return self.gp.map(|v| (2, v)).into_iter().chain(calcula.then_some((12, dir))).collect();
         }
         if self.arquitectura == Arquitectura::Ppc32 {
-            return vec![];
+            return self.gp.filter(|_| crate::ppc::plt_con_base(self, dir)).map(|v| (30, v)).into_iter().collect();
         }
         // En RISC-V, `gp` es x3. En MIPS es x28, y el código independiente de la posición lo calcula con t9 (x25), que por
         // convenio trae la dirección de la función.

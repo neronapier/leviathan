@@ -633,9 +633,11 @@ impl Motor<'_> {
                     } else if q > p || p == ultimo || parece_inicio(&self.c.bin, q) { analizar(&cx, q, fin, false, &[], tope) } else { Analisis::default() };
                     // Un salto al interior de otra función delata un bloque suyo que no se supo alcanzar.
                     let ajeno = a.saltos.iter().any(|s| !self.f.contains_key(&s.0) && (tramo(&cubierto, s.0).is_some() || (s.0 >= ini && s.0 < q && v.binary_search(&s.0).is_err())));
+                    // La PLT perezosa de PowerPC es una fila de saltos sueltos, uno por función importada.
+                    let perezosa = self.c.bin.arquitectura.es_ppc() && self.c.bin.u32(q).is_some_and(|w| w >> 26 == 18 && w & 1 == 0);
                     let termina = a.retorna || a.indirecto || !a.saltos.is_empty() || !a.llamadas.is_empty();
                     let z = a.fin_contiguo(q);
-                    if !a.invalido && !a.descuadre && !ajeno && termina && a.instrucciones > 0 && self.admisible(q) {
+                    if !a.invalido && !a.descuadre && !ajeno && termina && a.instrucciones > 0 && !perezosa && self.admisible(q) {
                         v.push(q);
                         tope = 20_000;
                         propios.extend_from_slice(&a.bloques);

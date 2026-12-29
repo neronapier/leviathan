@@ -558,6 +558,7 @@ fn leer_tabla(cx: &Contexto, t: Tabla, ini: u64, tope: u64, cerrado: bool, limit
                 let v = match ancho {
                     1 => cx.bin.leer::<1>(p).map(|b| if signo { b[0] as i8 as u64 } else { b[0].into() }),
                     2 => cx.bin.u16(p).map(|v| if signo { v as i16 as u64 } else { v.into() }),
+                    8 => cx.bin.u64(p),
                     _ => cx.bin.u32(p).map(|v| if signo { v as i32 as u64 } else { v.into() }),
                 };
                 v.map(|v| base.wrapping_add(v << desp) & if cx.bin.arquitectura.bytes_puntero() == 4 { 0xffff_ffff } else { u64::MAX })

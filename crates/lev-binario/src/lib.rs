@@ -128,6 +128,9 @@ fn completar(c: &mut Carga, pdb: Option<&[u8]>) {
     if c.bin.arquitectura == Arquitectura::Ppc64 {
         c.bin.gp = ppc::toc(&c.bin);
     }
+    if c.bin.arquitectura == Arquitectura::Ppc32 {
+        c.bin.gp = ppc::base_plt(&c.bin);
+    }
     funciones::buscar(c, exhaustivo);
 
     let s = &mut c.bin.simbolos;

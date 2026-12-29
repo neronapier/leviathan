@@ -65,6 +65,42 @@ fn plt(bin: &Binario, d: u64) -> Option<(usize, i64)> {
     let (r, alto, k) = match w(0) >> 16 { 0x3d7e => (30, bajo(w(0)) << 16, 1), 0x3d60 => (0, bajo(w(0)) << 16, 1), _ => (30, 0, 0) };
     (w(k) >> 16 == if k == 1 { 0x816b } else { 0x817e } && w(k + 1) == 0x7d69_03a6 && w(k + 2) == 0x4e80_0420).then(|| (r, alto + bajo(w(k))))
 }
+/// Lo que vale r30 en los trozos de PLT de código independiente de la posición de 32 bits: la única base con la que todos
+/// leen una ranura de importación.
+pub(crate) fn base_plt(bin: &Binario) -> Option<u64> {
+    let ranuras: std::collections::BTreeSet<u64> = bin.importaciones.iter().filter_map(|i| i.ranura).collect();
+    let mut ks: Vec<i64> = vec![];
+    for r in bin.regiones.iter().filter(|r| r.x) {
+        let mut d = r.dir.next_multiple_of(4);
+        while d.saturating_add(16) <= r.dir.saturating_add(r.datos.len() as u64) {
+            if let Some((30, k)) = plt(bin, d) {
+                ks.push(k);
+                d += 12;
+            }
+            d += 4;
+        }
+    }
+    ks.sort_unstable();
+    ks.dedup();
+    let (k0, kz) = (*ks.first()?, *ks.last()?);
+    // Una función propia que se puede sustituir también pasa por aquí: su ranura ya apunta a código.
+    let sirve = |b: u64, k: i64| {
+        let d = b.wrapping_add_signed(k) & 0xffff_ffff;
+        ranuras.contains(&d) || bin.puntero(d).is_some_and(|p| bin.es_codigo(p))
+    };
+    let mut bases = std::collections::BTreeSet::new();
+    for (r, k) in ranuras.iter().flat_map(|r| ks.iter().map(move |k| (r, *k))).take(1 << 20) {
+        let b = r.wrapping_add_signed(-k) & 0xffff_ffff;
+        if sirve(b, k0) && sirve(b, kz) && !bases.contains(&b) && ks.iter().all(|k| sirve(b, *k)) {
+            bases.insert(b);
+        }
+    }
+    bases.first().copied().filter(|_| bases.len() == 1)
+}
+/// ¿Es un trozo de PLT que cuenta con r30?
+pub(crate) fn plt_con_base(bin: &Binario, d: u64) -> bool {
+    matches!(plt(bin, d), Some((30, _)))
+}
 pub(crate) fn es_plt(bin: &Binario, d: u64) -> bool {
     plt(bin, d).is_some()
 }
