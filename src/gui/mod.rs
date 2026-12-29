@@ -65,8 +65,9 @@ enum Dialogo {
 enum Aviso {
     Abrir(PathBuf),
     AbrirBruto(PathBuf),
-    Exportar(PathBuf),
-    ExportarProyecto(PathBuf),
+    /// Qué documento, por su carpeta, y adónde: mientras se elegía el sitio se pudo pasar a otro.
+    Exportar(PathBuf, PathBuf),
+    ExportarCarpeta(PathBuf, PathBuf),
     ExportarGrafo(PathBuf),
     Listo(correcciones::Origen, Result<Abierto>),
 }
@@ -121,6 +122,7 @@ pub struct App {
     cola: Vec<(PathBuf, Option<Bruto>, Option<u64>)>,
     /// Los nombres que se están poniendo en programas que no son nativos.
     puestos: Vec<correcciones::Puesto>,
+    elegir_ruta: ElegirRuta,
     /// Lo último fue una tecla, no el ratón.
     teclado: bool,
     /// Por la carpeta de cada documento.
@@ -129,6 +131,24 @@ pub struct App {
     rx: Receiver<Aviso>,
     base: PathBuf,
     pref: Preferencias,
+}
+
+/// Una ruta que hay que preguntar. Las que se escriben llevan el nombre propuesto.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pedido { Abrir, AbrirBruto, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String) }
+type ElegirRuta = std::sync::Arc<dyn Fn(Pedido) -> Option<PathBuf> + Send + Sync>;
+/// El diálogo del sistema.
+fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
+    let d = |t: &str| rfd::FileDialog::new().set_title(t);
+    match p {
+        Pedido::Abrir => d("Abrir programa").pick_file(),
+        Pedido::AbrirBruto => d("Abrir código máquina sin formato").pick_file(),
+        Pedido::AbrirCarpeta => d("Abrir la carpeta de un programa o un juego").pick_folder(),
+        Pedido::CarpetaDestino => d("Carpeta donde exportar el código").pick_folder(),
+        Pedido::Programa(n) => crate::exportar::FORMATOS.iter().fold(d("Exportar programa").set_file_name(n).add_filter("Código C", &["c"]), |d, (e, t)| d.add_filter(*t, &[*e])).save_file(),
+        // El último es el del nombre propuesto: va el primero.
+        Pedido::Grafo(n) => lev_comun::grafo::Formato::TODOS.iter().rev().fold(d("Exportar grafo").set_file_name(n), |d, f| d.add_filter(f.descripcion(), &[f.extension()])).save_file(),
+    }
 }
 
 pub fn abrir(archivo: Option<PathBuf>) -> Result<()> {
@@ -194,7 +214,7 @@ impl App {
         let (tx, rx) = channel();
         let pref = std::fs::read(base.join("preferencias.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self {
-            puestos: vec![], teclado: false, vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
+            puestos: vec![], teclado: false, elegir_ruta: std::sync::Arc::new(dialogo_del_sistema), vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
             ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, mapa: Default::default(), en_grafo: false, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
             busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], origenes: Default::default(), tx, rx, base, pref,
         }
@@ -217,6 +237,10 @@ impl App {
     }
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+    /// Cómo se llama el programa que se ve.
+    pub fn documento(&self) -> Option<String> {
+        Some(self.vista()?.doc.nombre.clone())
     }
     /// Cuántos archivos tiene el programa que se ve.
     pub fn archivos(&self) -> usize {
@@ -279,24 +303,18 @@ impl App {
             match a {
                 Aviso::Abrir(p) => self.analizar(p, ctx),
                 Aviso::AbrirBruto(ruta) => self.preguntar_bruto(ruta),
-                Aviso::Exportar(p) => {
-                    let Some(v) = self.vista() else { continue };
-                    match std::fs::write(&p, v.exportar_como(p.extension().and_then(|e| e.to_str()).unwrap_or("c"))) {
-                        Ok(()) => self.consola.push((false, format!("Exportado a {}", p.display()))),
-                        Err(e) => self.error = Some(format!("No se pudo exportar a {}: {e}", p.display())),
-                    }
+                Aviso::Exportar(de, p) => {
+                    let r = self.de_carpeta(&de).and_then(|v| persistencia::escribir_entero(&p, v.exportar_como(p.extension().and_then(|e| e.to_str()).unwrap_or("c")).as_bytes()).map_err(|e| format!("{e:#}")));
+                    self.exportado("", &p.clone(), r.map(|()| p));
                 }
-                Aviso::ExportarProyecto(p) => {
-                    let Some((de, nombre)) = self.vista().and_then(|v| v.carpeta_exportable()) else { continue };
-                    match copiar_nueva(&de, &p, &nombre) {
-                        Ok(d) => (self.detalle, _) = (Detalle::Consola, self.consola.push((false, format!("Exportado a {}", d.display())))),
-                        Err(e) => self.error = Some(format!("No se pudo exportar a {}: {e}", p.display())),
-                    }
+                Aviso::ExportarCarpeta(de, p) => {
+                    let r = self.de_carpeta(&de).and_then(|v| v.carpeta_exportable().ok_or_else(|| "no tiene código que exportar".into())).and_then(|(de, nombre)| copiar_nueva(&de, &p, &nombre).map_err(|e| e.to_string()));
+                    self.exportado("", &p, r);
                 }
-                Aviso::ExportarGrafo(p) => match self.exportar_grafo(&p) {
-                    Ok(()) => self.consola.push((false, format!("Grafo exportado a {}", p.display()))),
-                    Err(e) => self.error = Some(format!("No se pudo exportar el grafo a {}: {e}", p.display())),
-                },
+                Aviso::ExportarGrafo(p) => {
+                    let r = self.exportar_grafo(&p);
+                    self.exportado("el grafo ", &p.clone(), r.map(|()| p));
+                }
                 Aviso::Listo(origen, r) => {
                     let Some(tarea) = self.tarea.take() else { continue };
                     let (t, cancelado) = (tarea.inicio.elapsed().as_secs_f32(), tarea.ctl.cancelar.load(Relaxed));
@@ -537,70 +555,56 @@ impl App {
         self.hallazgos = self.vista().filter(|_| !self.busqueda.is_empty()).map(|v| v.buscar(&self.busqueda, 1000));
     }
 
-    fn pedir_archivo(&self, ctx: &egui::Context) {
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+    /// Pregunta una ruta sin parar la ventana. Lo que se hace con ella llega después, como cualquier otro aviso.
+    fn pedir_ruta(&self, ctx: &egui::Context, p: Pedido, aviso: impl FnOnce(PathBuf) -> Aviso + Send + 'static) {
+        let (tx, ctx, elegir) = (self.tx.clone(), ctx.clone(), self.elegir_ruta.clone());
         std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().set_title("Abrir programa").pick_file() {
-                let _ = tx.send(Aviso::Abrir(p));
+            if let Some(p) = elegir(p) {
+                let _ = tx.send(aviso(p));
                 ctx.request_repaint();
             }
         });
+    }
+    /// Quién elige las rutas, en lugar del diálogo del sistema.
+    pub fn con_rutas(mut self, f: impl Fn(Pedido) -> Option<PathBuf> + Send + Sync + 'static) -> App {
+        self.elegir_ruta = std::sync::Arc::new(f);
+        self
+    }
+    fn de_carpeta(&self, dir: &Path) -> Result<&Vista, String> {
+        self.vistas.iter().find(|v| v.doc.dir == dir).ok_or_else(|| "el programa ya se había cerrado".into())
+    }
+    /// Dice cómo acabó una exportación, donde se vea.
+    fn exportado(&mut self, que: &str, a: &Path, r: Result<PathBuf, String>) {
+        match r {
+            Ok(d) => {
+                self.consola.push((false, format!("Se ha exportado {que}a {}", d.display())));
+                (self.detalle, self.error) = (Detalle::Consola, None);
+            }
+            Err(e) => self.error = Some(format!("No se pudo exportar {que}a {}: {e}", a.display())),
+        }
+    }
+    fn pedir_archivo(&self, ctx: &egui::Context) {
+        self.pedir_ruta(ctx, Pedido::Abrir, Aviso::Abrir);
     }
     /// Pregunta qué procesador es y dónde se carga.
     pub fn preguntar_bruto(&mut self, ruta: PathBuf) {
         self.preguntar(Dialogo::Bruto { ruta, maquina: Maquina::X86_64, base: "0x0".into(), error: None });
     }
     fn pedir_bruto(&self, ctx: &egui::Context) {
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().set_title("Abrir código máquina sin formato").pick_file() {
-                let _ = tx.send(Aviso::AbrirBruto(p));
-                ctx.request_repaint();
-            }
-        });
+        self.pedir_ruta(ctx, Pedido::AbrirBruto, Aviso::AbrirBruto);
     }
     fn pedir_carpeta(&self, ctx: &egui::Context) {
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().set_title("Abrir la carpeta de un programa o un juego").pick_folder() {
-                let _ = tx.send(Aviso::Abrir(p));
-                ctx.request_repaint();
-            }
-        });
+        self.pedir_ruta(ctx, Pedido::AbrirCarpeta, Aviso::Abrir);
     }
     fn pedir_exportar(&self, ctx: &egui::Context) {
-        if self.vista().is_some_and(|v| v.carpeta_exportable().is_some()) {
-            let (tx, ctx) = (self.tx.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                if let Some(p) = rfd::FileDialog::new().set_title("Carpeta donde exportar el código").pick_folder() {
-                    let _ = tx.send(Aviso::ExportarProyecto(p));
-                    ctx.request_repaint();
-                }
-            });
-            return;
-        }
-        let Some(v) = self.vista().filter(|v| v.programa().is_some()) else { return };
-        let (tx, ctx, n) = (self.tx.clone(), ctx.clone(), format!("{}.c", v.doc.nombre));
-        std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_title("Exportar programa").set_file_name(n).add_filter("Código C", &["c"]);
-            if let Some(p) = crate::exportar::FORMATOS.iter().fold(d, |d, (e, t)| d.add_filter(*t, &[*e])).save_file() {
-                let _ = tx.send(Aviso::Exportar(p));
-                ctx.request_repaint();
-            }
-        });
+        let Some(v) = self.vista() else { return };
+        let de = v.doc.dir.clone();
+        if v.carpeta_exportable().is_some() { return self.pedir_ruta(ctx, Pedido::CarpetaDestino, |p| Aviso::ExportarCarpeta(de, p)) }
+        if v.programa().is_some() { self.pedir_ruta(ctx, Pedido::Programa(format!("{}.c", v.doc.nombre)), |p| Aviso::Exportar(de, p)) }
     }
-
     fn pedir_exportar_grafo(&self, ctx: &egui::Context) {
         let Some(v) = self.vista() else { return };
-        let (tx, ctx, n) = (self.tx.clone(), ctx.clone(), format!("{}.graphml", v.doc.nombre));
-        std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_title("Exportar grafo").set_file_name(n);
-            // El último es el del nombre propuesto: va el primero.
-            if let Some(p) = lev_comun::grafo::Formato::TODOS.iter().rev().fold(d, |d, f| d.add_filter(f.descripcion(), &[f.extension()])).save_file() {
-                let _ = tx.send(Aviso::ExportarGrafo(p));
-                ctx.request_repaint();
-            }
-        });
+        self.pedir_ruta(ctx, Pedido::Grafo(format!("{}.graphml", v.doc.nombre)), Aviso::ExportarGrafo);
     }
 
     fn pedir_renombrar(&mut self) {
@@ -748,6 +752,7 @@ impl App {
         for p in ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>()) {
             self.analizar(p, &ctx);
         }
+        let vienen = ctx.input(|i| i.raw.hovered_files.len());
         self.atajos(&ctx);
         if self.tarea.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -761,6 +766,7 @@ impl App {
             self.trabajo(ui);
         }
         self.dialogos(&ctx);
+        if vienen > 0 { paneles::soltar(&ctx, vienen) }
         if self.teclado && let Some(r) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).filter(|r| r.interact_rect.is_positive()) {
             let q = if ctx.global_style().visuals.dark_mode { &tema::OSCURO } else { &tema::CLARO };
             let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("foco")));

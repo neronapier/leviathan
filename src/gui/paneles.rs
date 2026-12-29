@@ -73,6 +73,19 @@ pub(super) fn lista(ui: &mut Ui, id: &str, n: usize, ir: Option<usize>, sel: Opt
     visto = (o.state.clamped_offset().y, o.inner_rect.height());
     ui.data_mut(|d| d.insert_temp(base, (k, visto)));
 }
+/// En Wayland, winit 0.30 no avisa de lo que se suelta: mejor no prometerlo.
+fn se_puede_soltar() -> bool {
+    !cfg!(target_os = "linux") || ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"].iter().all(|v| std::env::var_os(v).is_none_or(|x| x.is_empty()))
+}
+/// Mientras se arrastra algo por encima: que se sepa que se puede soltar, y qué pasará.
+pub(super) fn soltar(ctx: &egui::Context, n: usize) {
+    let q = if ctx.global_style().visuals.dark_mode { &tema::OSCURO } else { &tema::CLARO };
+    let r = ctx.content_rect();
+    let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("soltar")));
+    p.rect_filled(r, 0.0, q.hoja.gamma_multiply(0.9));
+    p.rect_stroke(r.shrink(12.0), 6.0, Stroke::new(2.0, q.acento), egui::StrokeKind::Inside);
+    p.text(r.center(), egui::Align2::CENTER_CENTER, if n == 1 { "Suelta para abrirlo".into() } else { format!("Suelta para abrir los {n}") }, egui::FontId::proportional(20.0), q.texto);
+}
 /// El sitio de una fila que no está en una lista.
 fn suelta(ui: &mut Ui) -> egui::Response {
     ui.allocate_exact_size(Vec2::new(ui.available_width(), ALTO), Sense::click()).1
@@ -345,7 +358,7 @@ impl App {
             tema::emblema(ui.painter(), e.center(), 112.0, q);
             ui.add_space(8.0);
             ui.label(RichText::new("Leviathan").font(media(34.0)));
-            ui.label(RichText::new("Suelta aquí un programa o un paquete. El formato se reconoce por el contenido, no por la extensión.").color(q.tenue));
+            ui.label(RichText::new(if se_puede_soltar() { "Suelta aquí un programa o un paquete. El formato se reconoce por el contenido, no por la extensión." } else { "Abre un programa o un paquete. El formato se reconoce por el contenido, no por la extensión." }).color(q.tenue));
             ui.add_space(12.0);
             let boton = Button::new(RichText::new("Abrir programa").font(media(14.0)).color(q.sobre_acento)).fill(q.acento);
             if ui.add_sized([140.0, 32.0], boton).clicked() {

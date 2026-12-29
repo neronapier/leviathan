@@ -702,3 +702,89 @@ fn lista_larga_con_teclado() {
     h.run_steps(3);
     assert_ne!(h.state().elegido().2, uno, "Fin lleva a la última");
 }
+
+#[derive(Debug)]
+struct Soltado(PathBuf);
+impl eframe::egui::DroppedFile for Soltado {
+    fn path(&self) -> &std::path::Path { &self.0 }
+    fn bytes(&self) -> Result<Vec<u8>, String> { std::fs::read(&self.0).map_err(|e| e.to_string()) }
+}
+
+/// Soltar un archivo lo abre, y exportar lleva a la carpeta elegida lo que se ve, con sus nombres: solo falta el diálogo del
+/// sistema, que lo sustituye la prueba.
+#[test]
+fn soltar_y_exportar() {
+    use eframe::egui::{Key, Modifiers as M};
+    use leviathan::gui::Pedido;
+    use std::sync::{Arc, Mutex};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let exe = d.path().join("cuentas");
+    assert!(std::process::Command::new("gcc").args(["-O1", "-w", "-o"]).arg(&exe).arg(capturable("tests/persistencia/cuentas.c")).arg("-lm").status().expect("hace falta gcc").success());
+    let lua = d.path().join("tienda.luac");
+    std::fs::copy(capturable("tests/bytecode/inventario-5.4.luac"), &lua).unwrap();
+    // Lo que contestará el diálogo, y lo que se le ha preguntado.
+    let (respuesta, pedidos) = (Arc::new(Mutex::new(None::<PathBuf>)), Arc::new(Mutex::new(vec![])));
+    let mut h = ventana(d.path().join("datos"), [960.0, 600.0]);
+    let (r, p) = (respuesta.clone(), pedidos.clone());
+    let app = std::mem::replace(h.state_mut(), App::nueva(d.path().join("nada")));
+    *h.state_mut() = app.con_rutas(move |x| { p.lock().unwrap().push(x); r.lock().unwrap().clone() });
+    h.run_steps(4);
+    // Mientras se arrastra se dice que se puede soltar.
+    h.input_mut().hovered_files = vec![Default::default(); 2];
+    h.run_steps(1);
+    capturar(&mut h, "arrastrando");
+    h.input_mut().hovered_files.clear();
+    h.input_mut().dropped_files = vec![Arc::new(Soltado(lua)), Arc::new(Soltado(exe))];
+    h.run_steps(1);
+    h.input_mut().dropped_files.clear();
+    esperar(&mut h);
+    assert_eq!(h.state().error(), None);
+    let nombre = |h: &Harness<App>| h.state().documento().unwrap_or_default();
+    let exporta = |h: &mut Harness<App>, a: Option<PathBuf>| {
+        let n = pedidos.lock().unwrap().len();
+        *respuesta.lock().unwrap() = a;
+        h.key_press_modifiers(M::COMMAND, Key::E);
+        h.run_steps(2);
+        for _ in 0..200 {
+            if pedidos.lock().unwrap().len() > n { break }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.run_steps(3);
+        pedidos.lock().unwrap().last().cloned().unwrap()
+    };
+    let ir_a = |h: &mut Harness<App>, n: &str| for t in [Key::PageUp, Key::PageDown] {
+        for _ in 0..6 {
+            if nombre(h) == n { return }
+            h.key_press_modifiers(M::COMMAND, t);
+            h.run_steps(2);
+        }
+    };
+    let destino = d.path().join("destino");
+    std::fs::create_dir(&destino).unwrap();
+    // El nativo, a un archivo.
+    ir_a(&mut h, "cuentas");
+    assert_eq!(nombre(&h), "cuentas");
+    let c = destino.join("salida.c");
+    assert_eq!(exporta(&mut h, Some(c.clone())), Pedido::Programa("cuentas.c".into()));
+    assert!(std::fs::read_to_string(&c).unwrap().contains("ingresar("));
+    h.get_by_label_contains("Se ha exportado a");
+    // El de Lua, a una carpeta; y otra vez, sin pisar la primera.
+    ir_a(&mut h, "tienda.luac");
+    for n in ["tienda.luac-fuentes", "tienda.luac-fuentes_2"] {
+        assert_eq!(exporta(&mut h, Some(destino.clone())), Pedido::CarpetaDestino);
+        assert!(std::fs::read_to_string(destino.join(n).join("principal.lua")).unwrap().contains("ordenadas"), "{n}");
+    }
+    // El proyecto.
+    h.key_press_modifiers(M::COMMAND, Key::PageDown);
+    h.run_steps(2);
+    let que = nombre(&h);
+    exporta(&mut h, Some(destino.clone()));
+    assert!(destino.join("proyecto/INFORME.md").is_file(), "{que}");
+    // Si se cancela no pasa nada, y si no se puede escribir se dice.
+    let antes = std::fs::read_dir(&destino).unwrap().count();
+    exporta(&mut h, None);
+    assert_eq!((h.state().error(), std::fs::read_dir(&destino).unwrap().count()), (None, antes));
+    exporta(&mut h, Some(c.join("dentro_de_un_archivo")));
+    assert!(h.state().error().is_some_and(|e| e.starts_with("No se pudo exportar a")), "{:?}", h.state().error());
+}
