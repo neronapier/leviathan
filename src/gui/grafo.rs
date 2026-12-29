@@ -229,6 +229,12 @@ impl App {
         };
         self.apuntar(l.clone());
         self.llegar(l);
+        // Queda elegido: así lo siguiente (renombrarlo, ver quién lo usa) se hace sin volver a buscarlo en la línea.
+        let suyo = x.nombre.rsplit(|c: char| !super::codigo::es_ident(c)).next().unwrap_or_default();
+        let esta = |l: &String| l.split(|c: char| !super::codigo::es_ident(c)).any(|w| w == suyo);
+        if self.archivo.is_some() && !suyo.is_empty() && self.linea.and_then(|i| self.abierta.as_ref()?.lineas.get(i)).is_some_and(esta) {
+            self.palabra = Some(suyo.into());
+        }
     }
 
     /// El documento abierto de un programa del grafo.

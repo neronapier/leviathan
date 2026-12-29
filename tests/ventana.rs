@@ -453,6 +453,16 @@ fn sin_raton() {
         if let Some(t) = dice { h.get_by_label_contains(t); }
     }
     assert!(elegida(&h).0.contains("function ordenadas("));
+    // Lo que se busca por su nombre queda elegido: se puede renombrar sin más.
+    h.key_press(Key::G);
+    h.run_steps(3);
+    escribir(&mut h, "ordenadas");
+    h.run_steps(2);
+    h.key_press(Key::L);
+    h.run_steps(3);
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Button, "Renombrar");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
     // El proyecto es otro programa: sus archivos se recorren con las flechas desde la lista.
     h.key_press_modifiers(M::COMMAND, Key::PageDown);
     h.run_steps(3);
