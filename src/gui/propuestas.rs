@@ -339,7 +339,7 @@ impl App {
                 if ui.radio(self.pref.ia_espanol == es, t).clicked() { self.pref.ia_espanol = es; self.guardar_pref(); ui.close() }
             }
             ui.separator();
-            for (r, t, a) in [(Razona::Segun, "Razonar más con una función sola", "Con todas, razona poco"), (Razona::Poco, "Razonar poco siempre", "Lo más rápido"), (Razona::Medio, "Razonar más siempre", "Se equivoca algo menos y tarda el triple")] {
+            for (r, t, a) in [(Razona::Segun, "Razonar más con una función sola", "Con todas, razona poco"), (Razona::Poco, "Razonar poco siempre", "Lo más rápido"), (Razona::Medio, "Razonar más siempre", "Puede acertar algo más; tarda más del doble")] {
                 if ui.radio(self.pref.ia_razona == r, t).on_hover_text(a).clicked() { self.pref.ia_razona = r; self.guardar_pref(); ui.close() }
             }
         }).response.on_hover_text("Opciones de la IA");

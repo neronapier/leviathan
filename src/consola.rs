@@ -242,7 +242,7 @@ pub struct Ia {
     /// Idioma de los nombres. Los motivos y los resúmenes van en español.
     #[arg(long, value_enum, default_value = "ingles")]
     nombres_en: ia::Idioma,
-    /// Cuánto razona antes de contestar: «segun» es medio para una función y poco para muchas. Con medio se equivoca algo menos y tarda el triple.
+    /// Cuánto razona antes de contestar: «segun» es medio para una función y poco para muchas. Con medio tarda más del doble y apenas acierta más.
     #[arg(long, value_enum, default_value = "segun")]
     razona: ia::Razona,
     /// Acepta esta propuesta, por la identidad con que se muestra. Se puede repetir.

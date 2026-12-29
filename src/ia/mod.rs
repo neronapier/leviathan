@@ -150,7 +150,7 @@ pub enum Idioma {
     Ingles,
     Espanol,
 }
-/// Cuánto razona antes de contestar. Con más se equivoca algo menos y tarda el triple.
+/// Cuánto razona antes de contestar. Con más tarda más del doble y, medido, apenas acierta más.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, clap::ValueEnum)]
 pub enum Razona {
     /// Más si se pregunta por una función; menos si es por muchas.
@@ -365,6 +365,9 @@ fn sirve(n: &str) -> bool {
     if ["fun_", "campo_", "dato_", "estructura_", "param_", "registro_"].iter().any(|p| n.starts_with(p)) { return false }
     // `get_unknown_at_offset_24`: rellena en vez de callar.
     let bajo = n.to_lowercase();
+    let hexa = |c: char| c.is_ascii_hexdigit();
+    // `wrapper_for_fun_3c30` tampoco.
+    if ["fun_", "dato_"].iter().any(|p| bajo.match_indices(p).any(|(k, _)| bajo[k + p.len()..].split('_').next().is_some_and(|w| w.len() >= 3 && w.chars().all(hexa) && w.contains(|c: char| c.is_ascii_digit())))) { return false }
     if bajo == "main" || bajo.contains("unknown") || ["estructura_", "campo_", "offset_", "field_", "struct_"].iter().any(|p| bajo.match_indices(p).any(|(k, _)| bajo[k + p.len()..].starts_with(|c: char| c.is_ascii_digit()))) { return false }
     let mut sueltas = String::new();
     let mut antes = ' ';
@@ -398,7 +401,12 @@ pub fn trabajar(a: &Ajustes, encargos: &[Encargo], proceso: &mut Option<Proceso>
             None => proceso.insert(Proceso::arrancar(a, cancelar)?),
         };
         if k == 0 { di(Suceso::Listo(p.listo.clone())) }
-        match p.pedir(&e.peticion(&sabidas), cancelar) {
+        let q = e.peticion(&sabidas);
+        let mut r = p.pedir(&q, cancelar);
+        let (esfuerzo, pensar) = Razona::Poco.nivel(false);
+        // A veces razona sin parar hasta quedarse sin sitio: con menos, contesta.
+        if matches!(r, Err(Fallo::Pregunta(_))) && q.esfuerzo != esfuerzo { r = p.pedir(&Peticion { esfuerzo, pensar, ..q }, cancelar) }
+        match r {
             Ok(r) => {
                 seguidos = 0;
                 let de = e.leer(&p.listo.modelo, &r);

@@ -196,7 +196,7 @@ impl Servidor {
         let mut b = json!({
             "messages": [{ "role": "system", "content": p.sistema }, { "role": "user", "content": p.texto }],
             "response_format": { "type": "json_schema", "json_schema": { "name": "respuesta", "strict": true, "schema": esquema } },
-            "max_tokens": tope.saturating_add(p.pensar), "temperature": p.temperatura, "seed": 0, "stream": false,
+            "max_tokens": tope.saturating_add(p.pensar), "temperature": p.temperatura, "seed": 0, "stream": false, "cache_prompt": false,
         });
         if !self.nombre.is_empty() { b["model"] = self.nombre.as_str().into() }
         if !p.esfuerzo.is_empty() { b["reasoning_effort"] = p.esfuerzo.as_str().into() }
