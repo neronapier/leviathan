@@ -3002,6 +3002,11 @@ impl Func {
         };
         let real = |s: &Self, i: Id| if s.conv.real_alto() { s.mitad_alta(i) } else if s.conv.encajado { encajado(&s.g, i).is_some() } else { corto(s, i) };
         let mitad = self.conv.ptr == 32;
+        // Una estructura devuelta por dirección: vuelve con ella en EAX y la retira de la pila. EDX es un resto.
+        let estructura = self.conv.arq == Arq::X86 && self.limpia == 4 && !rs.is_empty() && rs.iter().all(|x| {
+            let i = if let Nodo::Un(U::Zext, y) = self.g.n(x.0) { y } else { x.0 };
+            self.entrada(i) == Some(Reg((PARAM + 1) as u8))
+        });
         self.ret = if exigido == Some(Ret::Nada) {
             Ret::Nada
         } else if par_doble {
@@ -3009,7 +3014,7 @@ impl Func {
         } else if flotante {
             // Un `float` ocupa la mitad baja y deja ceros encima.
             Ret::Flotante(if rs.iter().all(|x| real(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
-        } else if exigido == Some(Ret::Par) && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
+        } else if exigido == Some(Ret::Par) && !estructura && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
             if mitad { Ret::Entero(64) } else { Ret::Par }
         } else if en || matches!(exigido, Some(Ret::Entero(_))) && (rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) || cabe(&pe, Some(self.conv.ent))) {
             // Con que en un camino los bits altos sean lo que dejó una llamada, quien llama no puede contar con ellos.

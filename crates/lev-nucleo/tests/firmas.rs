@@ -295,3 +295,20 @@ fn el_real_de_una_desconocida_que_se_usa_se_devuelve() {
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Real80, "{c}");
 }
+/// Una estructura devuelta por dirección (`ret 4`): EAX es esa dirección, y EDX un resto aunque quien llama lo lea.
+#[test]
+fn quien_devuelve_una_estructura_no_devuelve_edx() {
+    let p = x86(&[
+        &|a, _| {
+            a.push(ebx).unwrap(); a.mov(ebx, dword_ptr(esp + 8)).unwrap(); a.call(ecx).unwrap();
+            a.mov(dword_ptr(ebx), eax).unwrap(); a.mov(dword_ptr(ebx + 4), edx).unwrap();
+            a.mov(eax, ebx).unwrap(); a.pop(ebx).unwrap(); a.ret_1(4).unwrap()
+        },
+        &|a, f| {
+            a.push(0x50_0000).unwrap(); a.call(f[0]).unwrap();
+            a.mov(dword_ptr(0x50_0010), eax).unwrap(); a.mov(dword_ptr(0x50_0014), edx).unwrap(); a.ret().unwrap()
+        },
+    ]);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Entero(32), "{c}");
+}
