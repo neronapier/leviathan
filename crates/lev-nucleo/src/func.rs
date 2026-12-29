@@ -937,11 +937,12 @@ impl Func {
         self.rehacer(&sub);
     }
 
-    /// Reconstruye el grafo aplicando sustituciones de hojas, y descarta lo que no se usa.
-    fn rehacer(&mut self, sub: &FxHashMap<Nodo, Id>) {
+    /// Reconstruye el grafo aplicando sustituciones de hojas, y descarta lo que no se usa. Devuelve las hojas que no ha
+    /// sustituido porque acababan dependiendo de sí mismas.
+    fn rehacer(&mut self, sub: &FxHashMap<Nodo, Id>) -> Vec<Nodo> {
         let viejo = std::mem::take(&mut self.g);
         let nuevo = viejo.vacio();
-        let mut c = Copia { viejo, nuevo, sub, memo: FxHashMap::default(), phis: vec![] };
+        let mut c = Copia { viejo, nuevo, sub, memo: FxHashMap::default(), phis: vec![], abiertos: FxHashSet::default(), ciclos: vec![] };
         for b in &mut self.b {
             for (_, e) in &mut b.ef {
                 e.raices().into_iter().for_each(|r| *r = c.copia(*r));
@@ -959,6 +960,11 @@ impl Func {
         }
         self.phis = hechas;
         self.g = c.nuevo;
+        // Una phi se queda como estaba; de cualquier otra hoja falta su valor.
+        if c.ciclos.iter().any(|x| !matches!(x, Nodo::Phi(_))) {
+            self.dudas.insert("un valor se define a partir de sí mismo".into());
+        }
+        c.ciclos
     }
 
     /// Rehace los predecesores tras quitar aristas, sin descuadrar las phi.
@@ -980,9 +986,11 @@ impl Func {
 
     /// Aplica hasta el final las simplificaciones que no dependen de la pila.
     fn simplificar(&mut self, e: &dyn Entorno) {
+        let mut ciclos: FxHashSet<Nodo> = FxHashSet::default();
         loop {
             let mut sub: FxHashMap<Nodo, Id> = FxHashMap::default();
             self.copias(&mut sub);
+            sub.retain(|x, _| !ciclos.contains(x));
             let mut poda = false;
             let mut tarde = vec![];
             let mut leidas: FxHashMap<Id, Id> = FxHashMap::default();
@@ -1053,13 +1061,17 @@ impl Func {
             }
             let quitadas = self.quitar_muertos();
             if sub.is_empty() && !poda && !quitadas && self.estrechar(&mut sub) {
-                self.rehacer(&sub);
+                sub.retain(|x, _| !ciclos.contains(x));
+                if sub.is_empty() {
+                    return;
+                }
+                ciclos.extend(self.rehacer(&sub));
                 continue;
             }
             if sub.is_empty() && !poda && !quitadas {
                 return;
             }
-            self.rehacer(&sub);
+            ciclos.extend(self.rehacer(&sub));
         }
     }
     /// Phi que siempre valen lo mismo que otro valor, aunque formen ciclos entre ellas.
@@ -2602,6 +2614,10 @@ struct Copia<'a> {
     sub: &'a FxHashMap<Nodo, Id>,
     memo: FxHashMap<Id, Id>,
     phis: Vec<u32>,
+    /// Nodos a medio copiar.
+    abiertos: FxHashSet<Id>,
+    /// Hojas cuya sustitución depende de ellas mismas (la phi de un bucle al que no se llega): se dejan sin sustituir.
+    ciclos: Vec<Nodo>,
 }
 impl Copia<'_> {
     fn copia(&mut self, raiz: Id) -> Id {
@@ -2612,14 +2628,23 @@ impl Copia<'_> {
                 continue;
             }
             let nodo = self.viejo.n(i);
-            if let Some(s) = self.sub.get(&nodo).copied().filter(|s| *s != i) {
-                match self.memo.get(&s).copied() {
-                    Some(v) => { self.memo.insert(i, v); }
-                    None => pila.push(s),
-                }
+            self.abiertos.insert(i);
+            let otro = self.sub.get(&nodo).copied().filter(|s| *s != i);
+            if let Some(v) = otro.and_then(|s| self.memo.get(&s).copied()) {
+                self.memo.insert(i, v);
                 continue;
             }
-            let falta: Vec<Id> = hijos(nodo).into_iter().filter(|h| !self.memo.contains_key(h)).collect();
+            let falta: Vec<Id> = otro.map_or_else(|| hijos(nodo).into_iter().filter(|h| !self.memo.contains_key(h)).collect(), |s| vec![s]);
+            if falta.iter().any(|h| self.abiertos.contains(h)) {
+                // Un ciclo pasa siempre por alguna sustitución: la última se deshace.
+                let Some(k) = pila.iter().rev().copied().find(|k| self.abiertos.contains(k) && !self.memo.contains_key(k) && self.sub.get(&self.viejo.n(*k)).is_some_and(|s| s != k)) else { unreachable!("ciclo sin sustituciones") };
+                let hoja = self.viejo.n(k);
+                let v = self.nuevo.crudo(hoja, self.viejo.w(k));
+                if let Nodo::Phi(p) = hoja { self.phis.push(p) }
+                self.ciclos.push(hoja);
+                self.memo.insert(k, v);
+                continue;
+            }
             if !falta.is_empty() {
                 pila.extend(falta);
                 continue;
