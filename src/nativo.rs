@@ -437,6 +437,8 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         if let Some(i) = importada { return if p.protos[*i].as_ref().is_some_and(|f| !f.variadica) { Param::Entero } else { Param::Libre } }
         match a { Dest::Func(d, _) => declaradas.get(d), _ => None }.map_or(Param::Libre, |v| v.get(k).cloned().flatten().map_or(Param::Entero, Param::Puntero))
     };
+    // La firma con que la llaman las demás vale también para la que no se da por buena.
+    let definiciones: Vec<String> = hechas.iter().map(|h| h.6.as_ref().map_or(String::new(), |c| c.definicion())).collect();
     hechas.par_iter_mut().for_each(|h| if let Some(c) = h.6.take() {
         let (texto, origen) = c.escribir_con_origen(&firmas);
         (h.0.c, h.0.lineas) = (Some(texto), lineas(origen));
@@ -455,9 +457,10 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     if usa_tipos { cabecera += &format!("\n{}", lev_proyecto::declarar_tipos(&tipos, true)) }
     cabecera += "\n/* Funciones del programa */\n";
     let mut fs = vec![];
-    for ((mut f, i, usa, proto, ..), mut mat) in hechas.into_iter().zip(mats) {
+    for (((mut f, i, usa, proto, ..), mut mat), definicion) in hechas.into_iter().zip(mats).zip(definiciones) {
         f.c = f.c.map(|c| material::aclarar(&c, &glob));
         mat.texto = f.c.clone().unwrap_or_default();
+        if !definicion.is_empty() { mat.firma = definicion }
         fs.push(mat);
         for c in usa.into_iter().collect::<BTreeSet<_>>() {
             usos.entry(c).or_default().push(hexa(f.dir));

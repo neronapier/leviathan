@@ -9,7 +9,6 @@ use std::process::{Command, Stdio};
 const PENDIENTES: &[(&str, &str)] = &[
     ("estructuras", "una estructura devuelta en xmm0:xmm1 pierde la segunda mitad"),
     ("hilo", "variables por hilo (fs:) y setjmp"),
-    ("mates", "resultado flotante de una llamada por puntero"),
     ("variables", "función variádica propia: argumentos que viajan en la pila"),
 ];
 

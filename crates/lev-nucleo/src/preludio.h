@@ -1,5 +1,5 @@
 /* Tipos y ayudas del código recuperado por Leviathan.
-   Compilar con: -std=gnu17 -fwrapv -fno-strict-aliasing -Wno-int-conversion */
+   Compilar con: -std=gnu17 -fwrapv -fno-strict-aliasing */
 #ifndef LEVIATHAN_PRELUDIO
 #define LEVIATHAN_PRELUDIO
 #include <stdbool.h>

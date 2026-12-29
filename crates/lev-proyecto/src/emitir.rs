@@ -133,10 +133,15 @@ pub fn unidad(i: &Indice, mods: &mut [Modulo], nombres: &[String], tr: &Traducci
     let cab: Vec<Option<String>> = (0..nm).map(|m| (compila[m] && mods[m].funciones.iter().filter_map(|d| i.pos.get(d)).any(|k| fuera[*k as usize] || exp.contains(&i.f[*k as usize].dir))).then(|| rutas.unica(&format!("{raiz}include/{}.h", mods[m].nombre)))).collect();
     let datos_h = (0..dat.len()).any(|k| casa[k] == nm).then(|| rutas.unica(&format!("{raiz}include/datos.h")));
     let corta = |r: &str| r.rsplit('/').next().unwrap_or(r).to_string();
+    // Quien la llama ya cuenta con su firma, aunque el cuerpo no se dé por bueno.
+    let sin_recuperar = |k: u32| {
+        let (f, e) = (i.f[k as usize], &esc[k as usize]);
+        if f.firma.is_empty() { format!("int64_t {}()", e.nombre) } else { renombrar(&f.firma, |n| tr.de(Some(k), n)) }
+    };
     let proto = |k: u32| match &esc[k as usize].cuerpo {
         Cuerpo::Definicion { proto, .. } => format!("{proto};"),
         // Sin firma conocida: declaración sin parámetros, que en C17 admite cualquier llamada.
-        Cuerpo::Comentario(_) => format!("int64_t {}(); /* firma desconocida */", esc[k as usize].nombre),
+        Cuerpo::Comentario(_) => format!("{};{}", sin_recuperar(k), if i.f[k as usize].firma.is_empty() { " /* firma desconocida */" } else { "" }),
     };
     let incluye = |s: &mut String, m: usize| {
         for o in &usa[m] {
@@ -200,7 +205,7 @@ pub fn unidad(i: &Indice, mods: &mut [Modulo], nombres: &[String], tr: &Traducci
                 Cuerpo::Comentario(t) => {
                     s.push_str(&comentar(t));
                     st.push((f.dir, ini, s.len() as u32, true));
-                    if compila[m] && es_nombre(&e.nombre) { let _ = writeln!(s, "int64_t {}() {{ __builtin_trap(); /* no recuperada: véase el comentario */ }}", e.nombre); }
+                    if compila[m] && es_nombre(&e.nombre) { let _ = writeln!(s, "{} {{ __builtin_trap(); /* no recuperada: véase el comentario */ }}", sin_recuperar(k)); }
                     s.push('\n');
                 }
             }

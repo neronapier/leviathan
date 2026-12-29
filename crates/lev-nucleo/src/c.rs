@@ -407,6 +407,12 @@ impl FuncionC {
         let ps = if self.variadica { String::new() } else if ps.is_empty() { "void".into() } else { ps.join(", ") };
         format!("{} {}({ps});", self.tipo_ret(), self.nombre)
     }
+    /// La primera línea de su definición, con los parámetros por su nombre. Una variádica no dice cuántos recibe.
+    pub fn definicion(&self) -> String {
+        let ps: Vec<_> = self.params.iter().map(|(n, t)| format!("{}{n}", self.declarado(n, *t))).collect();
+        let ps = if self.variadica { String::new() } else if ps.is_empty() { "void".into() } else { ps.join(", ") };
+        format!("{} {}({ps})", self.tipo_ret(), self.nombre)
+    }
     fn tipo_ret(&self) -> &'static str {
         if self.par { "par64" } else if self.largo { "long double" } else { self.ret.map_or("void", |t| t.nombre()) }
     }
@@ -495,17 +501,31 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
             }
         }
         match x {
-            S::Asigna(v, t, e, _) => {
+            S::Asigna(v, _, e, _) => {
                 let _ = writeln!(s, "{sg}{};", asigna(v, e, cx));
             }
             S::Guarda(t, d, e, _) => { let _ = writeln!(s, "{sg}{} = {};", lugar(*t, d, 0), if matches!(d, E::Campo { t: None, .. }) && t.bits() == 64 && !matches!(t, Ty::F(_)) { a_puntero(e, "void *") } else { esc(e, 0) }); }
             S::Llama { r, r2, a, args, ret, .. } => {
                 let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
                 let doble = if largo { "long double" } else { "par64" };
+                // Lo que se recoge no es lo que la función declara: se lee del registro en que está, sin convertir su valor.
+                let otro = {
+                    use crate::func::Ret;
+                    match (r, ret) {
+                        _ if r2.is_some() => !matches!((ret, largo), (Ret::Par, false) | (Ret::Real80, true)),
+                        (Some((_, Ty::F(_))), Ret::Flotante(_)) => false,
+                        (Some((_, Ty::F(_))), _) => true,
+                        (Some(_), ret) => matches!(ret, Ret::Nada | Ret::Flotante(_) | Ret::Real80),
+                        (None, _) => false,
+                    }
+                };
                 let f = match a {
-                    // Se usa el segundo registro aunque la función no declare devolverlo.
-                    Dest::Func(_, n) | Dest::Ranura(_, n) if r2.is_some() && !matches!((ret, largo), (crate::func::Ret::Par, false) | (crate::func::Ret::Real80, true)) => format!("(({doble} (*)()){n})"),
-                    Dest::Func(_, n) | Dest::Ranura(_, n) if r.is_some() && *ret == crate::func::Ret::Nada => format!("((funcion *){n})"),
+                    Dest::Func(_, n) | Dest::Ranura(_, n) if otro => {
+                        let ret = if r2.is_some() { doble } else if matches!(r, Some((_, Ty::F(_)))) { "double" } else { "uint64_t" };
+                        // Sin prototipo, un `float` viajaría como `double`.
+                        let ps = if args.iter().any(|x| tipo(x) == Ty::F(32)) { args.iter().map(|x| tipo(x).nombre()).collect::<Vec<_>>().join(", ") } else { String::new() };
+                        if ret == "uint64_t" && ps.is_empty() { format!("((funcion *){n})") } else { format!("(({ret} (*)({ps})){n})") }
+                    }
                     Dest::Func(_, n) | Dest::Ranura(_, n) => n.clone(),
                     // Con flotantes hace falta el tipo completo: sin él, C los pasaría y recogería de otra forma.
                     Dest::Puntero(e) if matches!(r, Some((_, Ty::F(_)))) || r2.is_some() || args.iter().any(|x| matches!(tipo(x), Ty::F(_))) => {
@@ -561,7 +581,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 for x in [i, p] {
                     if let S::Asigna(_, _, _, d) = &**x && *d != 0 { sitios.push((s.len(), *d)); }
                 }
-                let t = |x: &S| if let S::Asigna(v, t, e, _) = x { asigna(v, e, cx) } else { String::new() };
+                let t = |x: &S| if let S::Asigna(v, _, e, _) = x { asigna(v, e, cx) } else { String::new() };
                 let _ = writeln!(s, "{sg}for ({};{}; {}) {{", t(i), if matches!(c, E::Num(1, _)) { String::new() } else { format!(" {}", esc(c, 0)) }, t(p));
                 bloque(s, b, n + 1, sitios, cx);
                 let _ = writeln!(s, "{sg}}}");

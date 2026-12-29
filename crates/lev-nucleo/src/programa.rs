@@ -25,6 +25,10 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
     }));
     let mut llamadores: FxHashMap<u64, FxHashSet<u64>> = FxHashMap::default();
     let mut votos: FxHashMap<u64, Vec<(u64, Ret)>> = FxHashMap::default();
+    // Funciones cuyo retorno ya se decidió por votación.
+    let mut votadas: FxHashSet<u64> = FxHashSet::default();
+    // Funciones que en todas sus salidas dejan un valor propio en el segundo registro.
+    let mut fijan: FxHashSet<u64> = FxHashSet::default();
     let mut pend: Vec<u64> = dirs.to_vec();
     for ronda in 1..=RONDAS {
         let res: Vec<_> = pend.par_iter().map(|&d| {
@@ -33,14 +37,15 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                 Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
                 _ => None,
             }).collect();
-            (d, Some((f.firma(nombre(d)), llama, f.retornos_usados)))
+            (d, Some((f.firma(nombre(d)), llama, f.retornos_usados, f.fija_segundo)))
         }).collect();
         let mut sig: FxHashSet<u64> = FxHashSet::default();
         let mut rehacer: FxHashSet<u64> = FxHashSet::default();
         let mut cambian: Vec<u64> = vec![];
         let mut fs = firmas.write().unwrap();
         for (d, r) in res {
-            let nueva = r.map(|(mut f, llama, ret)| {
+            let nueva = r.map(|(mut f, llama, ret, segundo)| {
+                if segundo { fijan.insert(d); } else { fijan.remove(&d); }
                 llama.into_iter().for_each(|x| { llamadores.entry(x).or_default().insert(d); });
                 votos.insert(d, ret);
                 // Tras muchas rondas solo se admite crecer, para que siempre termine.
@@ -57,7 +62,8 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                         // Dejar de devolver es seguro: quien use el resultado lo votará, y entonces se exige.
                         (_, n @ (Ret::Par | Ret::Nada)) => n,
                         (_, n) if pedido => n,
-                        (a @ (Ret::Entero(_) | Ret::Flotante(_) | Ret::Real80), _) => {
+                        (a, b) if a == b => a,
+                        (a @ (Ret::Entero(_) | Ret::Flotante(_) | Ret::Real80 | Ret::Nada), _) => {
                             // La definición tiene que coincidir con lo que ven quienes llaman.
                             exigidos.write().unwrap().insert(d, a);
                             rehacer.insert(d);
@@ -83,9 +89,9 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
         if sig.is_empty() {
             // Con todo estable, manda el tipo de retorno que usan quienes llaman; una vez por función.
             let mut cuenta: FxHashMap<u64, (usize, usize, usize, usize)> = FxHashMap::default();
-            for (x, r) in votos.values().flatten() {
+            for (x, r) in votos.values().flatten().filter(|(x, r)| *r != Ret::Desconocido || fijan.contains(x)) {
                 let c = cuenta.entry(*x).or_default();
-                match r { Ret::Flotante(_) => c.0 += 1, Ret::Par => c.2 += 1, Ret::Real80 => c.3 += 1, _ => c.1 += 1 }
+                match r { Ret::Flotante(_) => c.0 += 1, Ret::Par | Ret::Desconocido => c.2 += 1, Ret::Real80 => c.3 += 1, _ => c.1 += 1 }
             }
             if std::env::var("LEV_DEPURA").is_ok() {
                 for (de, v) in &votos {
@@ -95,8 +101,9 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
             let mut ex = exigidos.write().unwrap();
             for (d, (f, n, p, s)) in cuenta {
                 let r = if s > 0 && s >= f.max(n).max(p) { Ret::Real80 } else if p > 0 && p >= f { Ret::Par } else if f >= n { Ret::Flotante(64) } else { Ret::Entero(64) };
-                // Se puede pasar de un registro a dos, nunca al revés.
-                if !ex.contains_key(&d) || r == Ret::Par && ex[&d] != Ret::Par {
+                // Se puede pasar de un registro a dos, nunca al revés. Lo fijado antes de votar era lo que se creía
+                // entonces: el uso que hacen quienes llaman manda sobre ello.
+                if votadas.insert(d) && ex.get(&d) != Some(&r) || !ex.contains_key(&d) || r == Ret::Par && ex[&d] != Ret::Par {
                     ex.insert(d, r);
                     sig.insert(d);
                 }
