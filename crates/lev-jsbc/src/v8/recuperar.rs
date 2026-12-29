@@ -340,7 +340,13 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     clases(ar, &mut cuerpo, &nombres)?;
     ir::propagar(&mut cuerpo);
     if finales {
+        fines(&mut cuerpo);
         for _ in 0..64 { if !fichas(&mut cuerpo)? { break } ir::poda(&mut cuerpo.bloques); asienta_suave(&mut cuerpo) }
+    }
+    // Abandonar una generadora con `return()` pasa por sus `finally`: sin recomponerlos no lo haría.
+    if f.clase.contains("Generator") {
+        let cede = |x: &Bloque| { let mut r = false; x.cada(&mut |e| r |= matches!(e, Ex::Yield(_) | Ex::YieldDe(_))); r };
+        if cuerpo.bloques.iter().any(|x| x.man.iter().any(|h| con_ficha(&cuerpo.bloques[*h as usize])) && cede(x)) { return Err("`finally` de una generadora en una forma desconocida".into()) }
     }
     estructura::copiar_retornos(&mut cuerpo.bloques);
     ir::poda(&mut cuerpo.bloques);
@@ -354,6 +360,8 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     if principal {
         programa(&mut l, &mut declara);
     }
+    // `x !== undefined ? x : d` es como V8 escribe un valor por defecto.
+    for s in &mut l { s.cambia(&mut |e| if let Ex::Cond(c, a, b) = e && let Ex::Bin(o @ Bin::NoIgE, x, u) = &mut **c && **u == Ex::Indef && x == a && matches!(**x, Ex::Param(_)) { *o = Bin::IgE; std::mem::swap(a, b) }) }
     pulir::pulir(&mut l, cuerpo.nvars);
     cierres(&mut l, &mut cuerpo.nvars)?;
     pulir::pulir(&mut l, cuerpo.nvars);
@@ -377,7 +385,29 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     Ok(Recuperada { cuerpo: l, ambitos: cuerpo.ambitos, alias, nombres, propia })
 }
 
-fn asienta_suave(c: &mut Cuerpo) { ir::separar(c); ir::propagar(c) }
+/// Tras recomponer un `finally` sus saltos ya no se ven en el grafo: separar variables las rompería.
+fn asienta_suave(c: &mut Cuerpo) { ir::propagar(c); fines(c) }
+
+/// Lo que decide cómo acaba un bloque, escrito en el propio final.
+fn fines(c: &mut Cuerpo) {
+    let mut usos: FxHashMap<Var, u32> = FxHashMap::default();
+    for x in &c.bloques { x.cada(&mut |e| if let Ex::Var(v) = e { *usos.entry(*v).or_default() += 1 }) }
+    for x in &mut c.bloques {
+        while let Some(Op::Pon(v, e)) = x.ops.last() && usos.get(v) == Some(&1) && matches!(e, Ex::Var(_) | Ex::Bin(Bin::IgE, ..)) && puro(e) {
+            let mut n = 0;
+            if let Some(f) = x.fin.ex() { f.cada(&mut |e| if *e == Ex::Var(*v) { n += 1 }) }
+            if n != 1 { break }
+            let (v, e) = (*v, e.clone());
+            if let Some(f) = x.fin.ex_mut() { f.cambia(&mut |h| if *h == Ex::Var(v) { *h = e.clone() }) }
+            x.ops.pop();
+        }
+    }
+}
+
+/// `finally` que ha quedado con su ficha.
+fn con_ficha(x: &Bloque) -> bool {
+    matches!(x.ops.first(), Some(Op::Pon(_, Ex::Capturada))) && matches!(x.fin, Fin::Salta(_)) && x.ops[1..].iter().all(|o| matches!(o, Op::Pon(_, Ex::Var(_) | Ex::Num(_) | Ex::Vacio))) && x.ops[1..].iter().any(|o| matches!(o, Op::Pon(_, Ex::Num(Real(n))) if *n == 0.0))
+}
 
 /// El programa no puede llevar `return`: su último valor es el de su última expresión.
 fn programa(l: &mut Vec<St>, declara: &mut Vec<St>) {
@@ -436,7 +466,9 @@ fn cierres(l: &mut Vec<St>, nvars: &mut u32) -> Result<(), String> {
             l[i].listas_mut(&mut |l| va(l, mal, n));
             let t = if let St::Intenta(_, None, Some(f)) = &l[i] && let [St::Ex(Ex::Ayuda(Ay::Cierra, t))] = &f[..] && t.len() == 1 { t[0].clone() } else { i += 1; continue };
             let St::Intenta(a, ..) = std::mem::replace(&mut l[i], St::Depura) else { continue };
-            if sale(&a, &mut vec![]) { *mal = true }
+            let mut cede = false;
+            for s in &a { s.todas(&mut |e| cede |= matches!(e, Ex::Yield(_) | Ex::YieldDe(_))) }
+            if cede || sale(&a, &mut vec![]) { *mal = true }
             // Con una excepción, lo que falle al cerrar se calla.
             l[i] = St::Intenta(a, Some((Some(*n), vec![St::Ex(Ex::Ayuda(Ay::Cierra, vec![t.clone(), Ex::num(1.0)])), St::Lanza(Ex::Var(*n))])), None);
             *n += 1;

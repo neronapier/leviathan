@@ -12,12 +12,16 @@ struct Macros { m: HashMap<String, (Option<Vec<String>>, String)>, cuerpo: Strin
 
 const DEFINIDAS: &[&str] = &["V8_INTL_SUPPORT", "V8_ENABLE_WEBASSEMBLY", "V8_ENABLE_MAGLEV", "V8_TARGET_ARCH_X64", "V8_HOST_ARCH_64_BIT", "V8_TARGET_ARCH_64_BIT", "V8_SFI_NEEDS_PADDING", "TAGGED_SIZE_8_BYTES"];
 
+/// Las opciones que cambian de una compilación a otra se deducen del propio binario.
+static REPARTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn definida(a: &str) -> bool { DEFINIDAS.contains(&a) || a == "V8_ENABLE_LEAPTIERING" && REPARTO.load(std::sync::atomic::Ordering::Relaxed) }
+
 fn condicion(c: &str) -> bool {
     c.split("||").any(|o| o.split("&&").all(|a| {
         let a = a.trim();
         let (no, a) = a.strip_prefix('!').map_or((false, a), |a| (true, a.trim()));
         let a = a.trim_start_matches("defined").trim_matches(|c: char| c == '(' || c == ')' || c.is_whitespace());
-        (DEFINIDAS.contains(&a) || a == "1") != no
+        (definida(a) || a == "1") != no
     }))
 }
 fn sin_comentarios(t: &str) -> String {
@@ -76,8 +80,8 @@ impl Macros {
             let (ord, resto) = d.split_at(d.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(d.len()));
             match ord {
                 "if" => { let c = condicion(resto); pila.push((c, c)) }
-                "ifdef" => { let c = DEFINIDAS.contains(&resto.trim()); pila.push((c, c)) }
-                "ifndef" => { let c = !DEFINIDAS.contains(&resto.trim()); pila.push((c, c)) }
+                "ifdef" => { let c = definida(resto.trim()); pila.push((c, c)) }
+                "ifndef" => { let c = !definida(resto.trim()); pila.push((c, c)) }
                 "elif" => if let Some(x) = pila.last_mut() { x.0 = !x.1 && condicion(resto); x.1 |= x.0 },
                 "else" => if let Some(x) = pila.last_mut() { x.0 = !x.1; x.1 = true },
                 "endif" => { pila.pop(); }
@@ -187,7 +191,7 @@ impl Torque {
                 let e = c.find(|x: char| !id(x) && x != '@').unwrap_or(c.len());
                 let (a, r) = c.split_at(e);
                 c = r.trim_start();
-                if c.starts_with('(') { let f = c.find(')').unwrap(); let k = DEFINIDAS.contains(&c[1..f].trim()); if a == "@if" { vale = k } else if a == "@ifnot" { vale = !k } c = c[f + 1..].trim_start() }
+                if c.starts_with('(') { let f = c.find(')').unwrap(); let k = definida(c[1..f].trim()); if a == "@if" { vale = k } else if a == "@ifnot" { vale = !k } c = c[f + 1..].trim_start() }
             }
             if !vale || c.is_empty() { continue }
             let c = c.trim_start_matches("const ").trim_start_matches("weak ");
@@ -210,6 +214,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let src = Path::new(&a[1]);
     let bin = std::fs::read(&a[2]).unwrap();
+    REPARTO.store(memchr::memmem::find(&bin, b"MarkLazyDeoptimized\0").is_some(), std::sync::atomic::Ordering::Relaxed);
     let mut s = String::new();
     let ver = std::fs::read_to_string(src.join("../include/v8-version.h")).unwrap();
     let num = |n: &str| ver.lines().find_map(|l| l.strip_prefix(&format!("#define {n} "))).unwrap().trim().to_string();

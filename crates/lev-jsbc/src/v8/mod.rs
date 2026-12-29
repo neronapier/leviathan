@@ -166,7 +166,7 @@ fn funcion(ar: &funciones::Archivo, i: usize) -> Fun {
     let flecha = k.contains("Arrow");
     let mut nat = Nat { flecha, asinc: k.contains("Async") || k == "kModuleWithTopLevelAwait", gen_: k.contains("Generator"), defecto: k.starts_with("kDefault"), ..Nat::default() };
     let mut r = Fun {
-        nombre: f.nombre.clone(), nparam: f.formales, estricta: f.estricta,
+        nombre: f.nombre.clone(), nparam: f.largo.min(f.formales), estricta: f.estricta,
         tipo: if k.contains("Constructor") { Tipo::Constructor } else if flecha || k.contains("Method") || k.contains("Getter") || k.contains("Setter") || k.contains("Initializer") { Tipo::Metodo } else { Tipo::Normal },
         cuerpo: Ok(vec![]), ambitos: vec![], cede: false, absorbe: false, asinc_gen: false, alias: FxHashMap::default(), defectos: FxHashMap::default(), nat: None,
     };

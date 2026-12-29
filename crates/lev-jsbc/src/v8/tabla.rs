@@ -85,7 +85,7 @@ impl Tabla {
                 "lectura" => if a == "suma" { t.suma = n(1) } else if let (Some(p), Some(d), Some(x)) = (n(0), n(1), c.get(2).and_then(|x| x.strip_prefix('"'))) { t.lectura.insert((p, d), escapes(x)); },
                 "constantes" => match a { "registro0" => t.registro0 = c.get(1).and_then(|x| x.parse().ok()).unwrap_or(0), _ => t.manejador = n(1).unwrap_or(0) },
                 "serie" => { t.serie.insert(a, n(1).unwrap_or(u32::MAX)); }
-                "raices" => t.raices.push((a, c.get(1).and_then(|x| x.strip_prefix('"')).map(escapes))),
+                "raices" => t.raices.push((a, c.get(1).and_then(|x| x.strip_prefix('"')).or((a == "empty_string").then_some("")).map(escapes))),
                 "operandos" => { tipos.insert(a, c.get(1).copied().unwrap_or("")); }
                 "instrucciones" => t.formas.push(Forma { nombre: a, ops: c.get(2).into_iter().flat_map(|o| o.split(',')).filter(|o| !o.is_empty()).map(|o| match tipos.get(o).copied() {
                     Some("s") if o == "Imm" => Operando::Con,

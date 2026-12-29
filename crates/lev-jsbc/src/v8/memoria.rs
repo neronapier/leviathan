@@ -212,7 +212,7 @@ impl Memoria {
     pub fn matriz(&self, v: Val) -> Option<Vec<Val>> {
         if self.raiz_de(v).starts_with("empty_") { return Some(vec![]) }
         let Val::Obj(o) = v else { return None };
-        if !self.clase(v).contains("array") { return None }
+        if !self.clase(v).contains("array") && self.clase(v) != "object_boilerplate_description" { return None }
         let n = usize::try_from(Self::smi(self.en(o, 8))?).ok()?;
         if n + 2 > self.palabras(o) { return None }
         Some((0..n).map(|i| self.en(o, 16 + i * 8)).collect())

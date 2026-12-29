@@ -98,8 +98,8 @@ fn funcion(m: &Memoria, o: u32) -> Result<Funcion, String> {
         c => Err(format!("código de tipo «{c}», desconocido")),
     };
     let formales = m.campo_n(o, S, "formal_parameter_count")?;
-    // Desde la 11 cuenta también a `this`.
-    let formales = if t.es(11, 0) { formales.saturating_sub(1) } else { formales };
+    // Cuenta también a `this`.
+    let formales = formales.saturating_sub(1);
     let largo = m.campo_n(o, S, "length")?;
     Ok(Funcion {
         obj: o, nombre, clase: t.enumerado("FunctionKind", t.bits("SharedFunctionInfoFlags", "function_kind", fl)), sintaxis: t.enumerado("FunctionSyntaxKind", t.bits("SharedFunctionInfoFlags", "function_syntax_kind", fl)),

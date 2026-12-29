@@ -1474,9 +1474,6 @@ TheHole
 WeakCollectionDelete
 WeakCollectionSet
 OrderedHashMapGrow
-FunctionLogNextExecution
-HealOptimizedCodeSlot
-CompileOptimized
 CompileOptimizedOSR
 CompileOptimizedOSRFromMaglev
 CompileOptimizedOSRFromMaglevInlined
@@ -1491,6 +1488,12 @@ ObserveNode
 ResolvePossiblyDirectEval
 VerifyType
 CheckTurboshaftTypeOf
+FunctionLogNextExecution
+OptimizeMaglevEager
+StartMaglevOptimizeJob
+OptimizeTurbofanEager
+StartTurbofanOptimizeJob
+MarkLazyDeoptimized
 DateCurrentTime
 ClearStepping
 CollectGarbage
