@@ -803,9 +803,9 @@ fn propuestas_de_la_ia() {
     let motor = fingida::motor(d.path());
     let respuesta = Arc::new(Mutex::new(fingida::modelo(d.path(), "buena")));
     let mut h = ventana(d.path().join("datos"), [1440.0, 900.0]);
-    let (r, carpeta) = (respuesta.clone(), d.path().to_path_buf());
+    let (r, programa) = (respuesta.clone(), motor.clone());
     let app = std::mem::replace(h.state_mut(), App::nueva(d.path().join("nada")));
-    *h.state_mut() = app.con_motor(motor).con_rutas(move |x| Some(match x { Pedido::Modelo => r.lock().unwrap().clone(), _ => carpeta.clone() }));
+    *h.state_mut() = app.con_motor(motor).con_rutas(move |x| Some(match x { Pedido::Modelo => r.lock().unwrap().clone(), _ => programa.clone() }));
     h.run_steps(4);
     let ctx = h.ctx.clone();
     h.state_mut().analizar(exe, &ctx);
@@ -826,14 +826,34 @@ fn propuestas_de_la_ia() {
     assert!(!h.state().ia_trabajando());
     h.get_by_label_contains("nada del programa sale de él");
     capturar(&mut h, "ia_sin_modelo");
-    h.get_by_label("Descargar uno…").click();
+    h.get_by_label("Configurar la IA…").click();
     h.run_steps(3);
-    h.get_by_label_contains("5.0 GB, de Autor, licencia Apache-2.0");
-    capturar(&mut h, "ia_descargar");
-    h.get_by_label("Descargar Uno en…").click();
+    // Con algo sin elegir no se guarda, y se dice qué falta.
+    h.get_by_label("Guardar").click();
     h.run_steps(2);
-    hasta(&mut h, "la descarga", &|h| h.query_by_label("Pedir para esta función").is_some());
-    assert!(d.path().join("uno.gguf").is_file());
+    h.get_by_label("Falta decir dónde está llama-server.");
+    let elegir = |h: &mut Harness<App>| for q in ["Elegir programa", "Elegir modelo"] {
+        h.get_by_label(q).click();
+        h.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        h.run_steps(3);
+    };
+    // Fuera de este equipo no se manda nada.
+    h.get_by_label("Usar uno que ya está abierto").click();
+    h.run_steps(2);
+    h.get_by_label("Dirección del que está abierto").focus();
+    h.run_steps(2);
+    h.get_by_label("Dirección del que está abierto").type_text("http://ejemplo.invalid:80");
+    h.run_steps(3);
+    h.get_by_label("Guardar").click();
+    h.run_steps(2);
+    h.get_by_label_contains("sin nombres de equipo");
+    capturar(&mut h, "ia_configurar_abierto");
+    elegir(&mut h);
+    capturar(&mut h, "ia_configurar");
+    h.get_by_label("Guardar").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Pedir para esta función").is_some());
     // Una función: se propone, y el código sigue como estaba.
     h.get_by_label("Pedir para esta función").click();
     h.run_steps(1);
@@ -901,9 +921,10 @@ fn propuestas_de_la_ia() {
         *respuesta.lock().unwrap() = fingida::modelo(d.path(), modo);
         h.get_by_label("Modelo e idioma de los nombres").click();
         h.run_steps(3);
-        h.get_by_label("Elegir otro modelo…").click();
-        h.run_steps(2);
-        std::thread::sleep(std::time::Duration::from_millis(200));
+        h.get_by_label("Configurar la IA…").click();
+        h.run_steps(3);
+        elegir(h);
+        h.get_by_label("Guardar").click();
         h.run_steps(3);
     };
     let antes = texto(&h);
@@ -911,6 +932,7 @@ fn propuestas_de_la_ia() {
     h.key_press(Key::P);
     h.run_steps(2);
     assert!(h.state().ia_trabajando(), "{:?}", h.state().error());
+    hasta(&mut h, "que se diga que va lento", &|h| h.query_by_label_contains("va lento").is_some());
     capturar(&mut h, "ia_trabajando");
     h.get_by_label("Cancelar").click();
     h.run_steps(1);

@@ -3,7 +3,7 @@
 //! El modelo se lleva en otro hilo, que habla con su proceso. Aquí solo llegan propuestas ya comprobadas, y ninguna se
 //! aplica sin que se acepte.
 use super::paneles::{cuantos, lista, vacio};
-use super::{tema, App, Aviso, Detalle, Dialogo, Pedido};
+use super::{tema, App, Detalle, Dialogo};
 use crate::ia::{self, contraste::Hechos, proceso::{self, Ajustes, Fallo}, Clase, DeFuncion, Encargo, Idioma, Propuestas, Suceso};
 use eframe::egui::{self, text::LayoutJob, Align, Button, Frame, Key, Layout, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as ic;
@@ -19,14 +19,12 @@ const DESCANSO: Duration = Duration::from_secs(120);
 
 struct Trabajo { ajustes: Ajustes, encargos: Vec<Encargo>, cancelar: Arc<AtomicBool> }
 pub(super) enum Noticia {
-    Listo(String),
+    Listo(proceso::Listo),
     Hecha(String, u64, DeFuncion),
     Fallo(String, String),
     Fin(Result<(), Fallo>),
-    Bajado(u64, u64),
-    Modelo(Result<PathBuf, Fallo>),
 }
-struct Marcha { cancelar: Arc<AtomicBool>, hechas: usize, total: usize, propuestas: usize, fallos: usize, inicio: Instant, salida: PathBuf, que: String, baja: Option<(u64, u64)> }
+struct Marcha { cancelar: Arc<AtomicBool>, hechas: usize, total: usize, propuestas: usize, fallos: usize, inicio: Instant, salida: PathBuf, que: String, cargado: bool, lento: bool }
 
 /// Una propuesta como se ve en la lista.
 #[derive(Clone)]
@@ -63,7 +61,7 @@ fn trabajador(rx: Receiver<Trabajo>, tx: Sender<Noticia>, ctx: egui::Context) {
         };
         let di = |n| { let _ = tx.send(n); ctx.request_repaint() };
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ia::trabajar(&t.ajustes, &t.encargos, &mut proceso, &t.cancelar, &mut |s| di(match s {
-            Suceso::Listo(l) => Noticia::Listo(format!("{} en {}", l.modelo, l.donde)),
+            Suceso::Listo(l) => Noticia::Listo(l),
             Suceso::Hecha { huella, dir, de } => Noticia::Hecha(huella, dir, de),
             Suceso::Fallo { nombre, motivo } => Noticia::Fallo(nombre, motivo),
         })))).unwrap_or_else(|_| Err(Fallo::Proceso("fallo interno al preguntar".into())));
@@ -105,7 +103,7 @@ impl App {
         self.cancelar_ia();
         self.guardar_propuestas();
         self.ia.hilo = None;
-        let fin = Instant::now() + Duration::from_secs(3);
+        let fin = Instant::now() + proceso::CIERRE + Duration::from_secs(1);
         let Some((tx, rx)) = self.ia.canal.take() else { return };
         // El hilo suelta su extremo cuando ya ha cerrado el proceso.
         drop(tx);
@@ -126,24 +124,25 @@ impl App {
         if self.ia_ocupada() { self.error = Some("La IA ya está leyendo otras funciones: espera a que acabe o cancélalo.".into()); return }
         let (Some((salida, _)), Some(v)) = (self.sitio_ia(), self.vista()) else { return };
         let Some(p) = v.programa() else { return };
-        let Some(modelo) = self.pref.ia_modelo.clone() else { return };
+        if !self.pref.ia.elegida() { return }
+        let con = self.pref.ia.clone();
         let idioma = if self.pref.ia_espanol { Idioma::Espanol } else { Idioma::Ingles };
         let cuales = if todas { ia::orden(p, &(0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect::<Vec<_>>()) } else { self.funcion.into_iter().collect() };
         let h = Hechos::de(v, &cuales);
-        let encargos: Vec<Encargo> = cuales.into_iter().filter_map(|i| ia::encargo(v, &h, i, idioma, ia::MINIMO)).collect();
+        let encargos: Vec<Encargo> = cuales.into_iter().filter_map(|i| ia::encargo(v, &h, i, idioma)).collect();
         if encargos.is_empty() {
             self.error = Some(if todas { "Todas las funciones con código tienen ya nombre." } else { "Esta función no se pudo decompilar: no hay código que leer." }.into());
             return;
         }
         let motor = match self.motor_ia() { Ok(m) => m, Err(e) => { self.error = Some(e); return } };
-        if let Err(e) = proceso::comprobar_modelo(&modelo) { self.error = Some(format!("No se puede usar el modelo elegido: {e}.")); return }
+        if let Err(e) = con.comprobar() { self.error = Some(format!("No se puede usar la IA: {e}. Cámbialo en «Configurar la IA…».")); return }
         self.error = None;
         let cancelar = Arc::new(AtomicBool::new(false));
         let que = if todas { "todas las funciones sin nombre".into() } else { encargos[0].nombre.clone() };
-        self.ia.marcha = Some(Marcha { cancelar: cancelar.clone(), hechas: 0, total: encargos.len(), propuestas: 0, fallos: 0, inicio: Instant::now(), salida, que, baja: None });
+        self.ia.marcha = Some(Marcha { cancelar: cancelar.clone(), hechas: 0, total: encargos.len(), propuestas: 0, fallos: 0, inicio: Instant::now(), salida, que, cargado: false, lento: false });
         self.ia.todas = todas;
         let tx = self.canal_ia();
-        let t = Trabajo { ajustes: Ajustes { motor, modelo, cpu: false }, encargos, cancelar };
+        let t = Trabajo { ajustes: Ajustes { motor, con, cpu: false }, encargos, cancelar };
         let hilo = self.ia.hilo.get_or_insert_with(|| {
             let (h, rx) = channel();
             let ctx = ctx.clone();
@@ -152,25 +151,15 @@ impl App {
         });
         if hilo.send(t).is_err() { (self.ia.hilo, self.ia.marcha) = (None, None) }
     }
-    pub(super) fn bajar_modelo(&mut self, id: String, carpeta: PathBuf, ctx: &egui::Context) {
-        let Some(motor) = self.motor_ia().ok().filter(|_| !self.ia_ocupada()) else { return };
-        let cancelar = Arc::new(AtomicBool::new(false));
-        self.ia.marcha = Some(Marcha { cancelar: cancelar.clone(), hechas: 0, total: 0, propuestas: 0, fallos: 0, inicio: Instant::now(), salida: PathBuf::new(), que: id.clone(), baja: Some((0, 0)) });
-        self.detalle = Detalle::Propuestas;
-        let (tx, ctx) = (self.canal_ia(), ctx.clone());
-        std::thread::spawn(move || {
-            let r = proceso::descargar(&motor, &id, &carpeta, &cancelar, &mut |h, t| { let _ = tx.send(Noticia::Bajado(h, t)); ctx.request_repaint() });
-            let _ = tx.send(Noticia::Modelo(r));
-            ctx.request_repaint();
-        });
-    }
-
     pub(super) fn recibir_ia(&mut self) {
         let mut v = vec![];
         if let Some((_, rx)) = &self.ia.canal { while let Ok(n) = rx.try_recv() { v.push(n) } }
         for n in v {
             match n {
-                Noticia::Listo(t) => self.consola.push((false, format!("IA: {t}"))),
+                Noticia::Listo(l) => {
+                    self.consola.push((false, format!("IA: {} en {}", l.modelo, l.donde)));
+                    if let Some(m) = &mut self.ia.marcha { (m.cargado, m.lento) = (true, l.donde.contains("procesador")) }
+                }
                 Noticia::Hecha(huella, dir, de) => {
                     let Some(m) = &mut self.ia.marcha else { continue };
                     m.hechas += 1;
@@ -195,30 +184,10 @@ impl App {
                         Ok(()) => self.consola.push((false, format!("IA: {} para {} en {t:.1} s{}", cuantos(m.propuestas, "propuesta", "propuestas"), cuantos(m.hechas, "función", "funciones"), if m.fallos > 0 { format!("; {} no se han podido leer", m.fallos) } else { String::new() }))),
                     }
                 }
-                Noticia::Bajado(h, t) => if let Some(m) = &mut self.ia.marcha { m.baja = Some((h, t)) },
-                Noticia::Modelo(r) => {
-                    self.ia.marcha = None;
-                    match r {
-                        Ok(p) => {
-                            self.consola.push((false, format!("Modelo guardado en {}", p.display())));
-                            self.elegido_modelo(p);
-                        }
-                        Err(Fallo::Cancelado) => self.consola.push((false, "Descarga cancelada".into())),
-                        Err(Fallo::Proceso(e) | Fallo::Pregunta(e)) => self.error = Some(format!("No se pudo descargar el modelo: {e}. Vuelve a intentarlo.")),
-                    }
-                }
             }
         }
     }
-    pub(super) fn elegido_modelo(&mut self, p: PathBuf) {
-        match proceso::comprobar_modelo(&p) {
-            Ok(()) => { (self.pref.ia_modelo, self.error) = (Some(p), None); self.guardar_pref() }
-            Err(e) => self.error = Some(format!("No se puede usar: {e}.")),
-        }
-    }
-    pub(super) fn ofrecer_modelos(&mut self) {
-        match self.motor_ia().and_then(|m| proceso::descargables(&m)) { Ok(v) => self.preguntar(Dialogo::Modelos(v)), Err(e) => self.error = Some(e) }
-    }
+    pub(super) fn configurar_ia(&mut self) { self.preguntar(Dialogo::Ia { con: self.pref.ia.clone(), error: None }) }
 
     fn responder_ia(&mut self, cuales: &[(u64, String)], acepta: bool, ctx: &egui::Context) {
         let Some((salida, huella)) = self.sitio_ia() else { return };
@@ -267,26 +236,22 @@ impl App {
             if let Some(m) = &self.ia.marcha {
                 let parado = m.cancelar.load(Relaxed);
                 ui.spinner();
-                let t = match m.baja {
-                    Some((_, 0)) => "Empezando la descarga".into(),
-                    Some((h, t)) => format!("Descargando el modelo: {:.1} de {:.1} GB", h as f64 / 1e9, t as f64 / 1e9),
-                    None if m.hechas == 0 => format!("Cargando el modelo y leyendo {}", m.que),
-                    None => format!("Leídas {} de {}, {}", m.hechas, cuantos(m.total, "función", "funciones"), cuantos(m.propuestas, "propuesta", "propuestas")),
-                };
+                let mut t = if !m.cargado { "Cargando el modelo".into() } else if m.hechas == 0 { format!("Leyendo {}", m.que) } else { format!("Leídas {} de {}, {}", m.hechas, cuantos(m.total, "función", "funciones"), cuantos(m.propuestas, "propuesta", "propuestas")) };
+                if m.lento { t += "; va lento, el modelo no cabe entero en la tarjeta" }
                 ui.scope(|ui| {
-                    ui.set_max_width((ui.available_width() - 330.0).max(120.0));
+                    ui.set_max_width((ui.available_width() - 150.0).max(120.0));
                     ui.add(egui::Label::new(&t).truncate()).on_hover_text(&t);
                 });
                 if ui.add_enabled(!parado, Button::new(if parado { "Cancelando…" } else { "Cancelar" })).on_hover_text("Esc").clicked() { m.cancelar.store(true, Relaxed) }
                 ctx.request_repaint_after(Duration::from_millis(100));
-            } else if self.pref.ia_modelo.is_some() {
+            } else if self.pref.ia.elegida() {
                 if ui.button("Pedir para esta función").on_hover_text("P").clicked() { self.pedir_propuestas(false, &ctx) }
                 if ui.button("Pedir para todas").on_hover_text("Las que no tienen nombre. Con muchas puede tardar; se puede cancelar.").clicked() { self.pedir_propuestas(true, &ctx) }
             }
-            if self.pref.ia_modelo.is_none() { return }
+            if !self.pref.ia.elegida() { return }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
-                self.opciones_ia(ui, &ctx);
+                self.opciones_ia(ui);
                 if filas.is_empty() || self.ia.marcha.is_some() { return }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(8.0);
@@ -296,15 +261,11 @@ impl App {
             });
         });
         ui.add_space(4.0);
-        if self.pref.ia_modelo.is_none() {
+        if !self.pref.ia.elegida() {
             Frame::NONE.inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
                 ui.add(egui::Label::new("Una IA puede proponer nombres y un resumen de cada función. Se ejecuta en este equipo y nada del programa sale de él. Lo que propone no cambia nada hasta que lo aceptas.").wrap());
                 ui.add_space(8.0);
-                if self.ia.marcha.is_some() { return }
-                ui.horizontal(|ui| {
-                    if ui.button("Elegir modelo…").on_hover_text("Un archivo GGUF de la familia Qwen2.5 o Qwen3").clicked() { self.pedir_modelo(&ctx) }
-                    if ui.button("Descargar uno…").clicked() { self.ofrecer_modelos() }
-                });
+                if ui.button("Configurar la IA…").clicked() { self.configurar_ia() }
             });
             return;
         }
@@ -366,14 +327,12 @@ impl App {
         }).0.on_hover_text("Qué se acepta en grupo");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Qué se acepta en grupo"));
     }
-    pub(super) fn pedir_modelo(&self, ctx: &egui::Context) { self.pedir_ruta(ctx, Pedido::Modelo, Aviso::Modelo) }
-    fn opciones_ia(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let n = self.pref.ia_modelo.as_ref().map(|p| p.file_stem().unwrap_or_default().to_string_lossy().into_owned()).unwrap_or_default();
+    fn opciones_ia(&mut self, ui: &mut Ui) {
+        let n = self.pref.ia.corto();
         let r = ui.menu_button(RichText::new(ic::GEAR_SIX).size(16.0), |ui| {
             ui.label(RichText::new(format!("Modelo: {n}")).color(tema::p(ui).tenue));
             let libre = self.ia.marcha.is_none();
-            if ui.add_enabled(libre, Button::new("Elegir otro modelo…")).clicked() { self.pedir_modelo(ctx); ui.close() }
-            if ui.add_enabled(libre, Button::new("Descargar un modelo…")).clicked() { self.ofrecer_modelos(); ui.close() }
+            if ui.add_enabled(libre, Button::new("Configurar la IA…")).clicked() { self.configurar_ia(); ui.close() }
             ui.separator();
             for (es, t) in [(false, "Nombres en inglés"), (true, "Nombres en español")] {
                 if ui.radio(self.pref.ia_espanol == es, t).clicked() { self.pref.ia_espanol = es; self.guardar_pref(); ui.close() }

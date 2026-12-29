@@ -1,9 +1,10 @@
 //! Mide las propuestas de la IA con programas cuyos nombres reales se conocen.
 //!
-//! `medir_ia <leviathan-ia> <modelo.gguf> <ingles|espanol> <tope> <carpeta> programa...`: junto a cada `programa`, sin
+//! `medir_ia <leviathan-ia> <llama-server> <modelo.gguf> <ingles|espanol> <tope> <carpeta> programa...`: junto a cada `programa`, sin
 //! símbolos, tiene que estar `programa.sim`, el mismo con ellos (`gcc -g`). Escribe una línea por nombre propuesto, con el
-//! real y, si lo desmiente el código, por qué; y al final las cuentas de todos según la confianza que se exija.
+//! real y, si lo desmiente el código, por qué; y al final las cuentas.
 //!
+//! `FUNCIONES=<archivo>`: solo las que diga, con «programa<tab>función» en cada línea. `RAZONA=low,1024`: cuánto razona.
 //! `REJUZGA=<lo que escribió antes>`: vuelve a comprobar esos nombres sin preguntar a ningún modelo.
 //!
 //! La verdad sale de DWARF: el nombre de la función; el de cada parámetro, por su orden (si ninguno es de coma flotante ni
@@ -11,7 +12,7 @@
 //! sabe cuál es cuál después de optimizar: vale el de cualquiera de la función, que es más benévolo.
 use anyhow::{Context, Result};
 use gimli::{AttributeValue as V, DwAt, UnitOffset};
-use leviathan::ia::{self, contraste::Hechos, proceso::Ajustes, Suceso};
+use leviathan::ia::{self, contraste::Hechos, proceso::{Ajustes, Con}, Suceso};
 use leviathan::{gui::datos::Vista, persistencia, verificar::Opciones};
 use object::{Object, ObjectSection};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -138,8 +139,10 @@ fn juzgar(dicho: &str, reales: &[&str]) -> Juicio {
 
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [motor, modelo, idioma, tope, carpeta, programas @ ..] = &a[..] else { anyhow::bail!("uso: medir_ia <leviathan-ia> <modelo> <ingles|espanol> <tope> <carpeta> programa...") };
-    let aj = Ajustes { motor: motor.into(), modelo: modelo.into(), cpu: std::env::var_os("CPU").is_some() };
+    let [motor, servidor, modelo, idioma, tope, carpeta, programas @ ..] = &a[..] else { anyhow::bail!("uso: medir_ia <leviathan-ia> <llama-server> <modelo> <ingles|espanol> <tope> <carpeta> programa...") };
+    let aj = Ajustes { motor: motor.into(), con: Con { servidor: Some(servidor.into()), modelo: Some(modelo.into()), ..Default::default() }, cpu: std::env::var_os("CPU").is_some() };
+    let razona = std::env::var("RAZONA").ok().and_then(|t| t.split_once(',').and_then(|(a, b)| Some((a.to_string(), b.parse::<u32>().ok()?))));
+    let solo: Option<BTreeSet<String>> = std::env::var_os("FUNCIONES").map(std::fs::read_to_string).transpose()?.map(|t| t.lines().map(String::from).collect());
     let idioma = if idioma == "espanol" { ia::Idioma::Espanol } else { ia::Idioma::Ingles };
     let ini = std::time::Instant::now();
     let (mut proceso, mut todo, mut preguntadas) = (None, vec![], 0);
@@ -152,18 +155,18 @@ fn main() -> Result<()> {
         let x = persistencia::abrir(r.as_ref(), &std::path::Path::new(carpeta).join(&nombre), &Opciones { entradas: 20, demostrar: false, ..Default::default() }, false, &Default::default())?;
         for v in x.docs.into_iter().map(Vista::nueva) {
             let Some(p) = v.programa() else { continue };
-            let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| verdad.contains_key(&p.funciones[*i].dir) && ia::sin_nombre(&v, &p.funciones[*i])).take(tope.parse()?).collect();
+            let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| verdad.get(&p.funciones[*i].dir).is_some_and(|r| solo.as_ref().is_none_or(|s| s.contains(&format!("{nombre}\t{}", r.nombre)))) && ia::sin_nombre(&v, &p.funciones[*i])).take(tope.parse()?).collect();
             let h = Hechos::de(&v, &cuales);
-            let encargos: Vec<ia::Encargo> = ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(&v, &h, i, idioma, 0.0)).map(|mut e| { e.motivos = false; e }).collect();
+            let encargos: Vec<ia::Encargo> = ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(&v, &h, i, idioma)).map(|mut e| { e.razona = razona.clone(); e }).collect();
             if let Some(t) = &antes {
                 let de: HashMap<&str, &ia::Encargo> = encargos.iter().filter_map(|e| Some((&verdad.get(&e.dir)?.nombre[..], e))).collect();
                 for l in t.lines() {
                     let x: Vec<&str> = l.split('\t').collect();
-                    let [pr, f, cl, an, dicho, _, _, _, ..] = x[..] else { continue };
+                    let [pr, f, cl, an, dicho, _, _, ..] = x[..] else { continue };
                     if pr != nombre || cl == "resumen" { continue }
                     let Some(e) = de.get(f) else { continue };
                     let Some(id) = e.nombres().find(|n| n.1 == an).map(|n| n.0.to_string()) else { eprintln!("no está {pr} {f} {an}"); continue };
-                    println!("{}\t{}", x[..8].join("\t"), e.desmiente(&id, an, dicho).unwrap_or_default());
+                    println!("{}\t{}", x[..7].join("\t"), e.desmiente(&id, an, dicho).unwrap_or_default());
                 }
                 continue;
             }
@@ -186,24 +189,25 @@ fn main() -> Result<()> {
                         // Sin saber el real no se juzga. `main` no es un nombre que describa nada.
                         if reales.is_empty() || q.de == "f" && f.nombre == "main" { continue }
                         let j = juzgar(&q.texto, &reales);
-                        println!("{nombre}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{j:?}\t{}", f.nombre, clase(&q.de, &q.antes), q.antes, q.texto, reales.join("|"), q.confianza, q.contradice);
-                        todo.push((clase(&q.de, &q.antes), q.confianza, j));
+                        println!("{nombre}\t{}\t{}\t{}\t{}\t{}\t{j:?}\t{}", f.nombre, clase(&q.de, &q.antes), q.antes, q.texto, reales.join("|"), q.contradice);
+                        todo.push((clase(&q.de, &q.antes), q.contradice.is_empty(), j));
                     }
-                    if let Some(r) = de.propuestas.iter().find(|q| q.de == "r") { println!("{nombre}\t{}\tresumen\t\t{}\t\t{:.3}\t", f.nombre, r.texto, r.confianza) }
+                    if let Some(r) = de.propuestas.iter().find(|q| q.de == "r") { println!("{nombre}\t{}\tresumen\t\t{}\t\t\t", f.nombre, r.texto) }
                 }
                 Suceso::Fallo { nombre, motivo } => eprintln!("{nombre}: {motivo}"),
-                Suceso::Listo(_) => {}
+                Suceso::Listo(l) => eprintln!("{} en {}", l.modelo, l.donde),
             }).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         }
     }
     let t = ini.elapsed().as_secs_f32();
     eprintln!("{preguntadas} funciones en {t:.0} s ({:.2} s cada una)", t / preguntadas.max(1) as f32);
-    eprintln!("{:<10} {:>6} {:>6} | {:>7} {:>7} {:>9} {:>9} {:>7}", "clase", "mínimo", "hay", "propone", "iguales", "parecidos", "distintos", "opacos");
+    if let Some(p) = &proceso { eprintln!("{} trozos leídos y {} escritos", p.cuenta.0, p.cuenta.1) }
+    eprintln!("{:<10} {:<12} {:>6} | {:>7} {:>7} {:>9} {:>9} {:>7}", "clase", "", "hay", "propone", "iguales", "parecidos", "distintos", "opacos");
     for c in ["funcion", "parametro", "variable", "campo"] {
-        for m in [0.0, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9] {
-            let v: Vec<Juicio> = todo.iter().filter(|x| x.0 == c && x.1 >= m).map(|x| x.2).collect();
+        for (t, solo) in [("todos", false), ("sin choques", true)] {
+            let v: Vec<Juicio> = todo.iter().filter(|x| x.0 == c && (x.1 || !solo)).map(|x| x.2).collect();
             let n = |j| v.iter().filter(|x| **x == j).count();
-            eprintln!("{c:<10} {m:>6} {:>6} | {:>7} {:>7} {:>9} {:>9} {:>7}", hay.get(c).unwrap_or(&0), v.len(), n(Juicio::Igual), n(Juicio::Parecido), n(Juicio::Distinto), n(Juicio::Opaco));
+            eprintln!("{c:<10} {t:<12} {:>6} | {:>7} {:>7} {:>9} {:>9} {:>7}", hay.get(c).unwrap_or(&0), v.len(), n(Juicio::Igual), n(Juicio::Parecido), n(Juicio::Distinto), n(Juicio::Opaco));
         }
     }
     Ok(())

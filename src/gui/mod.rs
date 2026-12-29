@@ -62,8 +62,8 @@ enum Dialogo {
     /// `antes`: la que se cambia, si ya existía.
     Estructura { antes: Option<String>, texto: String, error: Option<String> },
     Bruto { ruta: PathBuf, maquina: Maquina, base: String, error: Option<String> },
-    /// Los que se pueden descargar.
-    Modelos(Vec<crate::ia::proceso::Descargable>),
+    /// Quién lleva el modelo de la IA.
+    Ia { con: crate::ia::proceso::Con, error: Option<String> },
     Atajos,
 }
 enum Aviso {
@@ -73,9 +73,8 @@ enum Aviso {
     Exportar(PathBuf, PathBuf),
     ExportarCarpeta(PathBuf, PathBuf),
     ExportarGrafo(PathBuf),
+    Servidor(PathBuf),
     Modelo(PathBuf),
-    /// Cuál se descarga y en qué carpeta.
-    Descargar(String, PathBuf),
     Listo(correcciones::Origen, Result<Abierto>),
 }
 struct Tarea {
@@ -90,8 +89,8 @@ struct Tarea {
 struct Preferencias {
     recientes: Vec<PathBuf>,
     claro: bool,
-    /// El modelo de la IA, si se ha elegido.
-    ia_modelo: Option<PathBuf>,
+    /// Quién lleva el modelo de la IA, si se ha elegido.
+    ia: crate::ia::proceso::Con,
     ia_espanol: bool,
 }
 
@@ -146,7 +145,7 @@ pub struct App {
 
 /// Una ruta que hay que preguntar. Las que se escriben llevan el nombre propuesto.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Pedido { Abrir, AbrirBruto, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String), Modelo, CarpetaModelo }
+pub enum Pedido { Abrir, AbrirBruto, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String), Modelo, Servidor }
 type ElegirRuta = std::sync::Arc<dyn Fn(Pedido) -> Option<PathBuf> + Send + Sync>;
 /// El diálogo del sistema.
 fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
@@ -157,7 +156,7 @@ fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
         Pedido::AbrirCarpeta => d("Abrir la carpeta de un programa o un juego").pick_folder(),
         Pedido::CarpetaDestino => d("Carpeta donde exportar el código").pick_folder(),
         Pedido::Modelo => d("Elegir un modelo GGUF").add_filter("Modelo GGUF", &["gguf"]).pick_file(),
-        Pedido::CarpetaModelo => d("Carpeta donde guardar el modelo").pick_folder(),
+        Pedido::Servidor => d("Elegir el programa llama-server").pick_file(),
         Pedido::Programa(n) => crate::exportar::FORMATOS.iter().fold(d("Exportar programa").set_file_name(n).add_filter("Código C", &["c"]), |d, (e, t)| d.add_filter(*t, &[*e])).save_file(),
         // El último es el del nombre propuesto: va el primero.
         Pedido::Grafo(n) => lev_comun::grafo::Formato::TODOS.iter().rev().fold(d("Exportar grafo").set_file_name(n), |d, f| d.add_filter(f.descripcion(), &[f.extension()])).save_file(),
@@ -329,8 +328,8 @@ impl App {
                     let r = self.de_carpeta(&de).and_then(|v| v.carpeta_exportable().ok_or_else(|| "no tiene código que exportar".into())).and_then(|(de, nombre)| copiar_nueva(&de, &p, &nombre).map_err(|e| e.to_string()));
                     self.exportado("", &p, r);
                 }
-                Aviso::Modelo(p) => self.elegido_modelo(p),
-                Aviso::Descargar(id, p) => self.bajar_modelo(id, p, ctx),
+                Aviso::Servidor(p) => if let Some(Dialogo::Ia { con, error }) = &mut self.dialogo { (con.servidor, con.abierto, *error) = (Some(p), false, None) },
+                Aviso::Modelo(p) => if let Some(Dialogo::Ia { con, error }) = &mut self.dialogo { (con.modelo, con.abierto, *error) = (Some(p), false, None) },
                 Aviso::ExportarGrafo(p) => {
                     let r = self.exportar_grafo(&p);
                     self.exportado("el grafo ", &p.clone(), r.map(|()| p));

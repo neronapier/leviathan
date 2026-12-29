@@ -38,7 +38,7 @@ Ejemplos:
   leviathan consultar tienda.exe -o salida --quien-llama cobrar
   leviathan corregir tienda.exe -o salida --funcion 0x401000 --nombre cobrar
   leviathan corregir tienda.jar -o salida --objeto a.b --nombre Cuenta
-  leviathan proponer tienda.exe -o salida --todas --modelo modelo.gguf
+  leviathan proponer tienda.exe -o salida --todas --servidor ruta/llama-server --modelo modelo.gguf
   leviathan proponer tienda.exe -o salida --aceptar-todas --incluir campos";
 
 #[derive(Subcommand)]
@@ -134,18 +134,6 @@ pub enum Orden {
         #[command(flatten)]
         ia: Box<Ia>,
     },
-    /// Los modelos que se pueden bajar para «proponer», con su licencia. Solo se baja uno con «--descargar».
-    Modelos {
-        /// Baja este modelo de donde lo publica su autor y comprueba su suma.
-        #[arg(long, value_name = "MODELO", requires = "en")]
-        descargar: Option<String>,
-        /// Carpeta donde se guarda.
-        #[arg(long, value_name = "CARPETA")]
-        en: Option<PathBuf>,
-        /// Salida en JSON.
-        #[arg(long)]
-        json: bool,
-    },
     /// Pregunta por lo que se sabe del programa: quién llama, quién usa, cómo se llega. Sin pregunta, un resumen.
     /// Si no está analizado con las mismas opciones, se analiza antes.
     Consultar {
@@ -236,9 +224,18 @@ pub struct Ia {
     /// Funciones por las que se pregunta como mucho.
     #[arg(long, value_name = "N", requires = "todas")]
     tope: Option<usize>,
-    /// El modelo: un archivo GGUF de la familia qwen2 o qwen3. También en la variable LEVIATHAN_MODELO.
+    /// El programa llama-server, de llama.cpp, que lleva el modelo. Se arranca para esto y se cierra al acabar. También en la variable LEVIATHAN_SERVIDOR.
+    #[arg(long, value_name = "PROGRAMA")]
+    servidor: Option<PathBuf>,
+    /// El modelo: un archivo GGUF de los que lleve ese llama-server. También en la variable LEVIATHAN_MODELO.
     #[arg(long, value_name = "ARCHIVO")]
     modelo: Option<PathBuf>,
+    /// En su lugar, un llama-server ya abierto en este equipo, como http://127.0.0.1:8080. No se admiten otros equipos.
+    #[arg(long, value_name = "DIRECCION", conflicts_with_all = ["servidor", "modelo", "cpu"])]
+    direccion: Option<String>,
+    /// Cuál de los modelos del que está abierto, si tiene varios.
+    #[arg(long, value_name = "NOMBRE", requires = "direccion")]
+    nombre_modelo: Option<String>,
     /// Usar el procesador aunque haya tarjeta gráfica.
     #[arg(long)]
     cpu: bool,
@@ -346,7 +343,7 @@ fn escribir(t: &str) {
 /// Ejecuta una orden y devuelve el código de salida.
 pub fn ejecutar(o: Orden) -> u8 {
     let json = match &o {
-        Orden::Identificar { json, .. } | Orden::Motores { json } | Orden::Modelos { json, .. } => *json,
+        Orden::Identificar { json, .. } | Orden::Motores { json } => *json,
         Orden::Decompilar { que, .. } | Orden::Listar { que, .. } | Orden::Ver { que, .. } | Orden::Buscar { que, .. } | Orden::Corregir { que, .. } | Orden::Consultar { que, .. } | Orden::Proponer { que, .. } | Orden::Exportar { que, .. } => que.json,
     };
     // Los fallos internos los recoge cada motor y los dice en su sitio.
@@ -378,7 +375,6 @@ fn hacer(o: Orden) -> Result<Dicho, Fin> {
         Orden::Buscar { texto, que, programa, tope } => buscar(&que, &texto, programa.as_deref(), tope),
         Orden::Corregir { que, cambio } => corregir(&que, &cambio),
         Orden::Proponer { que, ia } => proponer(&que, &ia),
-        Orden::Modelos { descargar, en, .. } => modelos(descargar.as_deref(), en.as_deref()),
         Orden::Consultar { que, pregunta } => {
             let a = que.abrir(false)?;
             let g = a.grafo().ok_or_else(|| no_esta("No se recuperó ningún programa: no hay nada que consultar."))?;
@@ -816,22 +812,6 @@ fn corregir_gestionado(que: &Que, c: &Cambio, vs: &[Vista], nuevo: &str) -> Resu
 fn motor_ia() -> Result<PathBuf, Fin> {
     ia::proceso::motor().ok_or_else(|| Fin { codigo: 1, mensaje: "no está «leviathan-ia», el programa que lleva el modelo: ponlo junto a Leviathan o di dónde está en la variable LEVIATHAN_IA".into() })
 }
-fn modelos(descargar: Option<&str>, en: Option<&Path>) -> Result<Dicho, Fin> {
-    let m = motor_ia()?;
-    if let (Some(id), Some(en)) = (descargar, en) {
-        let mut antes = 101;
-        let r = ia::proceso::descargar(&m, id, en, &Default::default(), &mut |h, t| {
-            let p = h * 100 / t.max(1);
-            if p != antes { eprintln!("{p} % de {:.1} GB", t as f64 / 1e9); antes = p }
-        });
-        let a = r.map_err(|e| Fin { codigo: 1, mensaje: match e { ia::proceso::Fallo::Proceso(e) | ia::proceso::Fallo::Pregunta(e) => e, ia::proceso::Fallo::Cancelado => "cancelado".into() } })?;
-        return dicho(format!("Modelo guardado en {}\n", a.display()), json!({ "archivo": a }));
-    }
-    let v = ia::proceso::descargables(&m).map_err(|e| Fin { codigo: 1, mensaje: e })?;
-    let t = v.iter().map(|m| format!("{:<20} {:>5.1} GB  {}  {} · {}\n{:<20} {}\n", m.id, m.bytes as f64 / 1e9, m.licencia, m.nombre, m.autor, "", m.url)).collect();
-    dicho(t, json!({ "modelos": v }))
-}
-
 /// Una propuesta, para señalarla: la función y sobre qué es.
 fn id_propuesta(d: u64, p: &ia::Propuesta) -> String { format!("{}/{}", clave(d), p.de) }
 
@@ -847,20 +827,23 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         for t in &o.funcion {
             let (v, i) = vs.iter().find_map(|v| Some((v, nativa(v, t)?))).ok_or_else(|| no_esta(format!("No hay ninguna función {t}.")))?;
             let h = ia::contraste::Hechos::de(v, &[i]);
-            encargos.push(ia::encargo(v, &h, i, o.nombres_en, ia::MINIMO).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
+            encargos.push(ia::encargo(v, &h, i, o.nombres_en).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
         }
         if o.todas {
             for v in &vs {
                 let Some(p) = v.programa() else { continue };
                 let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect();
                 let h = ia::contraste::Hechos::de(v, &cuales);
-                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, &h, i, o.nombres_en, ia::MINIMO)));
+                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, &h, i, o.nombres_en)));
             }
             encargos.truncate(o.tope.unwrap_or(usize::MAX));
         }
         if !encargos.is_empty() {
-            let modelo = o.modelo.clone().or_else(|| std::env::var_os("LEVIATHAN_MODELO").filter(|v| !v.is_empty()).map(PathBuf::from)).ok_or_else(|| Fin { codigo: 2, mensaje: "di con qué modelo: «--modelo archivo.gguf». Los que se pueden bajar, con «leviathan modelos».".into() })?;
-            let a = ia::proceso::Ajustes { motor: motor_ia()?, modelo, cpu: o.cpu };
+            let var = |p: &Option<PathBuf>, n: &str| p.clone().or_else(|| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from));
+            let con = ia::proceso::Con { abierto: o.direccion.is_some(), servidor: var(&o.servidor, "LEVIATHAN_SERVIDOR"), modelo: var(&o.modelo, "LEVIATHAN_MODELO"), direccion: o.direccion.clone().unwrap_or_default(), nombre: o.nombre_modelo.clone().unwrap_or_default() };
+            if !con.elegida() { return Err(Fin { codigo: 2, mensaje: "di quién lleva el modelo: «--servidor ruta/llama-server --modelo archivo.gguf», o «--direccion http://127.0.0.1:8080» si ya está abierto.".into() }) }
+            con.comprobar().map_err(|e| Fin { codigo: 1, mensaje: format!("No se puede usar la IA: {e}.") })?;
+            let a = ia::proceso::Ajustes { motor: motor_ia()?, con, cpu: o.cpu };
             let (mut ps, mut n, total, mut ultima) = (ia::Propuestas::cargar(&que.salida), 0, encargos.len(), std::time::Instant::now());
             let mut sin_guardar = Ok(());
             let r = ia::trabajar(&a, &encargos, &mut None, &Default::default(), &mut |s| match s {

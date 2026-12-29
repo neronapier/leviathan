@@ -18,7 +18,7 @@ impl Mesa {
     fn salida(&self) -> PathBuf { self.d.path().join("s") }
     fn lev(&self, orden: &str, modelo: Option<&str>, args: &[&str]) -> (i32, String, String) {
         let mut c = Command::new(env!("CARGO_BIN_EXE_leviathan"));
-        c.arg(orden).arg(&self.exe).arg("-o").arg(self.salida()).args(["--entradas", "20", "--sin-demostrar"]).args(args).stdin(Stdio::null()).env("LEVIATHAN_IA", &self.motor).env_remove("LEVIATHAN_MODELO");
+        c.arg(orden).arg(&self.exe).arg("-o").arg(self.salida()).args(["--entradas", "20", "--sin-demostrar"]).args(args).stdin(Stdio::null()).env("LEVIATHAN_IA", &self.motor).env("LEVIATHAN_SERVIDOR", &self.motor).env_remove("LEVIATHAN_MODELO");
         if let Some(m) = modelo { c.arg("--modelo").arg(fingida::modelo(self.d.path(), m)); }
         let o = c.output().unwrap();
         let e = String::from_utf8_lossy(&o.stderr).into_owned();
@@ -177,19 +177,12 @@ fn si_la_ia_falla_se_dice_y_no_pasa_nada() {
     let (c, _, e) = m.lev("proponer", None, &["--todas", "--modelo", m.exe.to_str().unwrap()]);
     assert!(c == 1 && e.contains("GGUF"), "{e}");
     assert!(m.lev("proponer", None, &[]).1.contains("No hay propuestas esperando"));
+    // Lo que se analiza no sale de este equipo.
+    for d in ["http://ejemplo.invalid:80", "http://192.168.1.9:8080", "https://127.0.0.1:80", "http://localhost:80"] {
+        let (c, _, e) = m.lev("proponer", None, &["--todas", "--direccion", d]);
+        assert!(c == 1 && e.contains("dirección"), "{d}: {e}");
+    }
     assert_eq!(m.lev("proponer", None, &["--aceptar", "0x1/f"]).0, 4);
-    let o = Command::new(env!("CARGO_BIN_EXE_leviathan")).arg("proponer").arg(&m.exe).arg("-o").arg(m.salida()).args(["--entradas", "20", "--sin-demostrar", "--todas", "--modelo"]).arg(fingida::modelo(m.d.path(), "buena")).env("LEVIATHAN_IA", "/no/existe").output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_leviathan")).arg("proponer").arg(&m.exe).arg("-o").arg(m.salida()).args(["--entradas", "20", "--sin-demostrar", "--todas", "--modelo"]).arg(fingida::modelo(m.d.path(), "buena")).env("LEVIATHAN_SERVIDOR", &m.motor).env("LEVIATHAN_IA", "/no/existe").output().unwrap();
     assert!(o.status.code() == Some(1) && String::from_utf8_lossy(&o.stderr).contains("LEVIATHAN_IA"));
-}
-
-#[test]
-fn bajar_un_modelo_solo_si_se_pide() {
-    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
-    let motor = fingida::motor(d.path());
-    let lev = |a: &[&str]| { let o = Command::new(env!("CARGO_BIN_EXE_leviathan")).arg("modelos").args(a).env("LEVIATHAN_IA", &motor).output().unwrap(); (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned()) };
-    let (c, t) = lev(&[]);
-    assert!(c == Some(0) && t.contains("Apache-2.0") && !d.path().join("uno.gguf").exists());
-    assert_eq!(lev(&["--descargar", "uno"]).0, Some(2));
-    assert_eq!(lev(&["--descargar", "uno", "--en", d.path().to_str().unwrap()]).0, Some(0));
-    assert!(d.path().join("uno.gguf").exists());
 }
