@@ -254,6 +254,7 @@ fn ejecuta(p: &Prog, dir: u64, r: &Resumen, semilla: u64, n: &mut Cuenta) -> Res
                 Ret::Desconocido => { regs[conv.ent.0 as usize] = v[0]; regs[flot] = v[1] }
                 Ret::ParFlot => { regs[flot] = v[1]; regs[conv.segundo(h.ret).0 as usize] = v[2] }
                 Ret::Nada | Ret::Real80 => {}
+                Ret::Varios(..) => unreachable!("solo Go devuelve varios resultados, y aquí no hay funciones de Go"),
             }
             let mut cambios: Vec<(u64, u8)> = vec![];
             let ajenas: Vec<u64> = c.ahora.keys().copied().filter(|d| !(PILA - (1 << 24)..PILA + 0x1000).contains(d) && p.constante(*d, 8).is_none() && p.codigo(*d).is_none()).collect();

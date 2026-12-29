@@ -2,6 +2,7 @@ pub mod analisis;
 pub mod bruto;
 pub mod exportar;
 pub mod ficha;
+pub mod go;
 pub mod gui;
 pub mod identificar;
 pub mod juegos;

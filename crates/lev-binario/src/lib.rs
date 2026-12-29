@@ -13,6 +13,7 @@ mod elf;
 mod excepciones;
 mod funciones;
 mod go;
+pub mod go_meta;
 mod lectura;
 mod macho;
 mod modelo;

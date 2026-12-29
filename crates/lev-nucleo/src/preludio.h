@@ -115,4 +115,11 @@ static inline int64_t real80_a_int64(long double x) { return x >= -9223372036854
 #define roundevenl(x) __builtin_roundevenl(x)
 #endif
 
+/* Funciones que devuelven varios valores, como las de Go: E enteros y F de coma flotante. */
+#define VARIOS(E, F) typedef struct { uint64_t e[E]; double f[F]; } varios_##E##_##F;
+#define VARIOS_F(E) VARIOS(E, 0) VARIOS(E, 1) VARIOS(E, 2) VARIOS(E, 3) VARIOS(E, 4) VARIOS(E, 5) VARIOS(E, 6) VARIOS(E, 7) VARIOS(E, 8) \
+    VARIOS(E, 9) VARIOS(E, 10) VARIOS(E, 11) VARIOS(E, 12) VARIOS(E, 13) VARIOS(E, 14) VARIOS(E, 15) VARIOS(E, 16)
+VARIOS_F(0) VARIOS_F(1) VARIOS_F(2) VARIOS_F(3) VARIOS_F(4) VARIOS_F(5) VARIOS_F(6) VARIOS_F(7) VARIOS_F(8)
+VARIOS_F(9) VARIOS_F(10) VARIOS_F(11) VARIOS_F(12) VARIOS_F(13) VARIOS_F(14) VARIOS_F(15) VARIOS_F(16)
+
 #endif

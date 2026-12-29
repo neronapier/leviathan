@@ -35,6 +35,8 @@ pub(crate) struct Prog {
     pub(crate) cadenas: FxHashMap<u64, usize>,
     firmas: RwLock<FxHashMap<u64, Firma>>,
     exigidos: RwLock<FxHashMap<u64, Ret>>,
+    /// Lo que se sabe de un programa de Go; `None` en los demás.
+    pub(crate) go: Option<crate::go::Programa>,
 }
 
 pub(crate) fn convenio(a: Abi) -> &'static Convenio {
@@ -116,6 +118,7 @@ fn es_stdcall(bin: &Binario, i: &lev_binario::Importacion) -> bool {
 
 impl Prog {
     fn nuevo(bin: Binario) -> Self {
+        let go = crate::go::Programa::nuevo(&bin);
         let conv = convenio(bin.abi);
         let plataforma = if bin.formato == Formato::Pe || bin.formato == Formato::Coff { Plataforma::Windows } else { Plataforma::Posix };
         let mut usados: FxHashSet<String> = FxHashSet::default();
@@ -151,6 +154,7 @@ impl Prog {
             bin,
             firmas: RwLock::default(),
             exigidos: RwLock::default(),
+            go,
         }
     }
     /// Memoria que nadie cambia después de cargar el programa. En la GOT solo escribe el cargador;
@@ -170,7 +174,9 @@ impl Entorno for Prog {
     fn firma(&self, d: u64) -> Option<Firma> {
         match self.trampolines.get(&d) {
             Some(k) => self.protos[*k].clone(),
-            None => self.firmas.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned(),
+            None if let Some(f) = self.go.as_ref().and_then(|g| g.firma(d)) => Some(Firma { nombre: self.funcion(d), ..f }),
+            None => self.firmas.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned().map(|f| Firma { no_vuelve: f.no_vuelve || self.go.as_ref().is_some_and(|g| g.no_vuelve(d)), ..f })
+                .or_else(|| Some(Firma { nombre: self.funcion(d), ..self.go.as_ref()?.respaldo(d)? })),
         }
     }
     fn importada(&self, r: u64) -> Option<Firma> {
@@ -184,7 +190,28 @@ impl Entorno for Prog {
         self.bin.leer::<8>(d).map(|b| u64::from_le_bytes(b) & masc(w)).or_else(|| (0..n).rev().try_fold(0, |a, i| Some(a << 8 | self.bin.leer::<1>(d + i)?[0] as u64)))
     }
     fn convenio(&self) -> &'static Convenio {
-        convenio(self.bin.abi)
+        self.go.as_ref().map_or_else(|| convenio(self.bin.abi), |g| g.interna)
+    }
+    fn convenio_de(&self, d: u64) -> &'static Convenio {
+        self.go.as_ref().map_or_else(|| self.convenio(), |g| g.convenio(d))
+    }
+    fn amplia_pila(&self, d: u64) -> bool {
+        self.go.as_ref().is_some_and(|g| g.amplia.contains(&d))
+    }
+    fn resultados(&self, d: u64) -> Option<(u8, u8)> {
+        self.go.as_ref()?.resultados(d)
+    }
+    fn entradas(&self, d: u64, guarda: Option<(u8, u8)>) -> Option<(u8, u8)> {
+        self.go.as_ref()?.entradas(d, guarda)
+    }
+    fn por_puntero(&self, d: u64) -> bool {
+        self.go.as_ref().is_none_or(|g| g.citadas.contains(&d))
+    }
+    fn sin_convenio(&self, d: u64) -> bool {
+        self.go.as_ref().is_some_and(|g| g.datos.funciones.get(&d).is_none_or(|f| f.abi == lev_binario::go_meta::AbiGo::Desconocida))
+    }
+    fn duda_de(&self, d: u64) -> Option<&'static str> {
+        self.go.as_ref()?.duda(d)
     }
     fn retorno_exigido(&self, d: u64) -> Option<Ret> {
         self.exigidos.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned()
@@ -384,6 +411,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         let mut prueba = None;
         let mut arbol = None;
         let r = construir_seguro(&p, d).and_then(|mut f| {
+            if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
             // Va antes que todo lo demás: el C, las referencias y el verificador ven la misma función.
             if op.saturar {
                 saturada(&mut f)?;
@@ -460,10 +488,15 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     };
     // La firma con que la llaman las demás vale también para la que no se da por buena.
     let definiciones: Vec<String> = hechas.iter().map(|h| h.6.as_ref().map_or(String::new(), |c| c.definicion())).collect();
+    let del_runtime = p.go.as_ref().map(|g| g.llamadas(|d| p.funcion(d))).unwrap_or_default();
     hechas.par_iter_mut().for_each(|h| if let Some(mut c) = h.6.take() {
         c.base_hilo = base_hilo.clone();
         let (texto, origen) = c.escribir_con_origen(&firmas);
-        (h.0.c, h.0.lineas) = (Some(texto), lineas(origen));
+        // Lo que Go conserva de la función va delante, en un comentario.
+        let nota = p.go.as_ref().and_then(|g| g.comentario(h.0.dir)).unwrap_or_default();
+        let texto = p.go.as_ref().map_or_else(|| texto.clone(), |g| g.anota(&p.bin, &del_runtime, &texto));
+        let salto = nota.matches('\n').count();
+        (h.0.c, h.0.lineas) = (Some(nota + &texto), lineas(origen.into_iter().map(|(n, d)| (n + salto, d)).collect()));
     });
     ctl.comprobar()?;
     let textos: Vec<&str> = hechas.iter().filter_map(|h| h.0.c.as_deref()).collect();
@@ -509,6 +542,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         unidad: Some(Box::new(m::Unidad { usa_tipos, ..material::unidad(&p, &datos, nombre, fs, &glob, preludio) })),
     };
     let mut notas = p.bin.notas.clone();
+    if let Some(g) = &p.go { notas.extend(g.datos.notas.iter().cloned()) }
     notas.extend(glob.notas);
     notas.dedup();
     Ok((programa, informes, notas))
