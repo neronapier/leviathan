@@ -158,7 +158,10 @@ fn prototipos() {
     let f = buscar("printf", Plataforma::Posix).unwrap();
     assert!(f.variadica && !f.no_retorna && f.parametros.len() == 1 && f.parametros[0].1.clase == ClaseTipo::Puntero);
     let f = buscar("mmap", Plataforma::Posix).unwrap();
-    assert_eq!(f.parametros.iter().map(|p| p.0).collect::<Vec<_>>(), ["addr", "len", "prot", "flags", "fd", "offset"]);
+    // musl no da nombre a los parámetros.
+    let nombres = if cfg!(feature = "libre") { [""; 6] } else { ["addr", "len", "prot", "flags", "fd", "offset"] };
+    assert_eq!(f.parametros.iter().map(|p| p.0).collect::<Vec<_>>(), nombres);
+    assert_eq!(f.parametros.iter().map(|p| p.1.clase).collect::<Vec<_>>(), [ClaseTipo::Puntero, ClaseTipo::Palabra(false), ClaseTipo::Entero(32, true), ClaseTipo::Entero(32, true), ClaseTipo::Entero(32, true), ClaseTipo::Palabra(true)]);
     let f = buscar("CreateFileW", Plataforma::Windows).unwrap();
     assert_eq!((f.biblioteca, f.parametros.len(), f.parametros[0].1.texto, f.parametros[1].1.clase), (kernel32, 7, "LPCWSTR", ClaseTipo::Entero(32, false)));
     assert_eq!(buscar("strtol", Plataforma::Posix).unwrap().retorno.clase, ClaseTipo::Palabra(true));
