@@ -402,3 +402,18 @@ fn un_float_constante_sobre_medio_double_sigue_siendo_float() {
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Flotante(32), "{c}");
 }
+/// `return x == 5 ? 1 : 114;` con el 114 puesto por la misma condición por la que después se salta, como hace un bloque IT de
+/// Thumb: lo que hubiera antes en EAX no cuenta.
+#[test]
+fn lo_elegido_por_la_condicion_del_salto_ya_se_sabe() {
+    let p = dos(
+        |a| {
+            let mut l = a.create_label();
+            a.mov(ecx, 114).unwrap(); a.cmp(edi, 5).unwrap(); a.cmovne(eax, ecx).unwrap(); a.jne(l).unwrap(); a.mov(eax, 1).unwrap();
+            a.set_label(&mut l).unwrap(); a.ret().unwrap()
+        },
+        |a, f| { a.sub(rsp, 8).unwrap(); a.call(f).unwrap(); a.add(eax, 1).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap() },
+    );
+    let (f, c) = texto(&p, 0);
+    assert!(f.ret == Ret::Entero(32) && c.contains("114") && !c.contains("registro") && !c.contains("indefinido"), "{c}");
+}

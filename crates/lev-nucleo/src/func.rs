@@ -379,6 +379,8 @@ struct Tablas {
 
 /// Índice de una tabla y destino de cada valor.
 type Casos = (Id, BTreeMap<u64, u64>);
+/// Condiciones de las que se sabe si se cumplen.
+type Sabido = FxHashMap<Id, bool>;
 /// Conjunto de valores sin signo: tramos cerrados, en orden y separados.
 type Tramos = Vec<(u64, u64)>;
 fn normal(mut t: Tramos) -> Tramos {
@@ -441,6 +443,7 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
         f.pila_a_variables();
         f.lecturas_repetidas();
         f.simplificar(e);
+        if f.decisiones_sabidas() { f.simplificar(e) }
         // Lee un argumento de la pila que en algún camino no ha escrito: es de quien llama.
         if f.conv.go.is_some() && !tablas.con_marco && f.parametros().iter().any(|p| matches!(p.0, Lugar::Pila(_))) {
             tablas.con_marco = true;
@@ -1567,6 +1570,97 @@ impl Func {
             }
             ciclos.extend(self.rehacer(&sub));
         }
+    }
+    /// Lo que se elige según una condición por la que ya se ha saltado es una de las dos ramas: en Thumb, un bloque IT escribe
+    /// un registro y el salto que va detrás mira la misma condición. ¿Ha cambiado algo?
+    fn decisiones_sabidas(&mut self) -> bool {
+        if !self.g.nodos().any(|n| matches!(n, Nodo::Si(..))) { return false }
+        let dom = self.dominadores();
+        let arista = |s: &Self, p: usize, b: usize| match s.b[p].fin {
+            FinB::Rama { c, si, no } if si != no => Some((c, si == b)),
+            _ => None,
+        };
+        // Lo que se sabe al entrar en `b`: lo decidido en las aristas por las que se pasa siempre.
+        let sabe = |s: &Self, mut b: usize| {
+            let mut v: Sabido = FxHashMap::default();
+            loop {
+                if let ([p], true) = (&s.b[b].pred[..], v.len() < 200) {
+                    if let Some((c, x)) = arista(s, *p, b) { s.anota(&mut v, c, x) }
+                }
+                if dom[b] == b { return v }
+                b = dom[b];
+            }
+        };
+        let (mut cambia, mut queda) = (false, 200_000);
+        for b in 0..self.b.len() {
+            let v = sabe(self, b);
+            let mut memo = FxHashMap::default();
+            let (mut ef, mut fin) = (std::mem::take(&mut self.b[b].ef), self.b[b].fin.clone());
+            for r in ef.iter_mut().flat_map(|e| e.1.raices()).chain(fin.raices()) {
+                let x = self.sabiendo(*r, &v, &mut memo, &mut queda, 0);
+                cambia |= x != *r;
+                *r = x;
+            }
+            (self.b[b].ef, self.b[b].fin) = (ef, fin);
+        }
+        let mut ps: Vec<u32> = self.phis.keys().copied().collect();
+        ps.sort_unstable();
+        for p in ps {
+            let b = self.phis[&p].b;
+            for k in 0..self.phis[&p].args.len() {
+                let (q, i) = (self.b[b].pred[k], self.phis[&p].args[k]);
+                let mut v = sabe(self, q);
+                if let Some((c, x)) = arista(self, q, b) { self.anota(&mut v, c, x) }
+                let x = self.sabiendo(i, &v, &mut FxHashMap::default(), &mut queda, 0);
+                cambia |= x != i;
+                self.phis.get_mut(&p).expect("phi").args[k] = x;
+            }
+        }
+        cambia
+    }
+    fn anota(&self, v: &mut Sabido, c: Id, x: bool) {
+        v.entry(c).or_insert(x);
+        if let Nodo::Un(U::Not, z) = self.g.n(c) { v.entry(z).or_insert(!x); }
+    }
+    /// `raiz` cuando se sabe `v`. Dentro de cada rama de una elección se sabe además su condición, hasta `prof` 3.
+    fn sabiendo(&mut self, raiz: Id, v: &Sabido, memo: &mut FxHashMap<Id, Id>, queda: &mut u32, prof: u8) -> Id {
+        let mut pila = vec![raiz];
+        while let Some(&i) = pila.last() {
+            if memo.contains_key(&i) { pila.pop(); continue }
+            if *queda == 0 { return raiz }
+            *queda -= 1;
+            let (nodo, w) = (self.g.n(i), self.g.w(i));
+            let sabe = |c: Id| v.get(&c).copied().or_else(|| if let Nodo::Un(U::Not, z) = self.g.n(c) { v.get(&z).map(|x| !x) } else { None });
+            let elegido = if let Nodo::Si(c, a, b) = nodo { sabe(c).map(|x| if x { a } else { b }) } else { None };
+            let antes = pila.len();
+            match elegido {
+                Some(x) => if !memo.contains_key(&x) { pila.push(x) },
+                None => cada_hijo(nodo, |h| if !memo.contains_key(&h) { pila.push(h) }),
+            }
+            if pila.len() > antes { continue }
+            let m = |x: Id| memo[&x];
+            let nuevo = match nodo {
+                _ if elegido.is_some() => m(elegido.unwrap_or(i)),
+                _ if { let mut igual = true; cada_hijo(nodo, |h| igual &= m(h) == h); igual } => i,
+                Nodo::Un(op, a) => crate::simple::un(&mut self.g, op, m(a), w),
+                Nodo::Bin(op, a, b) => crate::simple::bin(&mut self.g, op, m(a), m(b)),
+                Nodo::Si(c, a, b) => crate::simple::si(&mut self.g, m(c), m(a), m(b)),
+                _ => i,
+            };
+            let nuevo = match self.g.n(nuevo) {
+                Nodo::Si(c, a, b) if prof < 3 => {
+                    let [a, b] = [(a, true), (b, false)].map(|(i, x)| {
+                        let mut v = FxHashMap::default();
+                        self.anota(&mut v, c, x);
+                        self.sabiendo(i, &v, &mut FxHashMap::default(), queda, prof + 1)
+                    });
+                    crate::simple::si(&mut self.g, c, a, b)
+                }
+                _ => nuevo,
+            };
+            memo.insert(i, nuevo);
+        }
+        memo[&raiz]
     }
     /// Phi que siempre valen lo mismo que otro valor, aunque formen ciclos entre ellas.
     fn copias(&self, sub: &mut FxHashMap<Nodo, Id>) {
