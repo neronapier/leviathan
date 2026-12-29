@@ -489,7 +489,7 @@ impl Mundo<'_> {
                     Ret::Entero(w) => ret(self, conv.ent, w, RET)?,
                     Ret::Flotante(w) => ret(self, conv.flot.ok_or("sin registro de coma flotante")?, w, RET)?,
                     Ret::Par => { ret(self, conv.ent, 64, RET)?; ret(self, conv.seg, 64, RET2)? }
-                    Ret::Nada if c.ret.is_none() && !c.par => {}
+                    Ret::Nada if c.ret.is_none() && !c.par && !c.par_doble => {}
                     _ => return Err("no se sabe qué devuelve".into()),
                 }
             }

@@ -51,13 +51,29 @@ pub fn tipo_ret(r: Ret) -> Ty {
     match r {
         Ret::Entero(w) => Ty::I(w),
         Ret::Flotante(w) => Ty::F(w),
-        Ret::Real80 => Ty::F(64),
+        Ret::Real80 | Ret::ParFlot => Ty::F(64),
         Ret::Nada | Ret::Par | Ret::Desconocido => Ty::N(64),
     }
 }
-/// El tipo de una variable: el de su declaración. Las mitades de `par64` y `partes80` lo tienen fijo.
+/// ¿Se recoge de la llamada algo distinto de lo que la función declara? Entonces se escribe con una conversión de la
+/// propia función: el resultado se lee del registro en que está, sin convertir su valor, y los argumentos van sin
+/// prototipo que los convierta.
+pub fn sin_prototipo(a: &Dest, r: Option<&(String, Ty)>, r2: Option<&String>, ret: Ret) -> bool {
+    if matches!(a, Dest::Puntero(_)) {
+        return false;
+    }
+    if let Some(n) = r2 {
+        return !if n.ends_with(".p.se") { ret == Ret::Real80 } else if n.ends_with("d.b") { ret == Ret::ParFlot } else { ret == Ret::Par };
+    }
+    match r {
+        Some((_, Ty::F(_))) => !matches!(ret, Ret::Flotante(_) | Ret::ParFlot),
+        Some(_) => matches!(ret, Ret::Nada | Ret::Flotante(_) | Ret::ParFlot | Ret::Real80),
+        None => false,
+    }
+}
+/// El tipo de una variable: el de su declaración. Las mitades de `par64`, `par_doble` y `partes80` lo tienen fijo.
 fn declarada(n: &str, t: Ty) -> Ty {
-    if n.ends_with(".p.se") { Ty::N(16) } else if n.contains('.') { Ty::N(64) } else { t }
+    if n.ends_with(".p.se") { Ty::N(16) } else if n.ends_with("d.a") || n.ends_with("d.b") { Ty::F(64) } else if n.contains('.') { Ty::N(64) } else { t }
 }
 /// Tipo del parámetro y del resultado de las ayudas del preludio con un argumento.
 fn ayuda(op: U, t: Ty) -> Option<(Ty, Ty)> {
@@ -151,7 +167,7 @@ pub trait Mundo: Memoria {
     /// Dirección que tenía RSP al entrar.
     fn base_marco(&self) -> u64;
     /// Los argumentos llegan con el tipo que tienen en C, antes de la conversión que pida el prototipo.
-    fn llamar(&mut self, a: &Dest, dir: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>>;
+    fn llamar(&mut self, a: &Dest, libre: bool, dir: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>>;
 }
 #[derive(PartialEq, Debug)]
 pub enum FinC {
@@ -397,22 +413,26 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                     Dest::Puntero(e) => self.exp_a(e, Ty::N(64))?,
                 };
                 let v: Option<Vec<_>> = args.iter().map(|x| self.exp(x)).collect();
-                match self.m.llamar(a, d, &v?)? {
+                let libre = sin_prototipo(a, r.as_ref(), r2.as_ref(), *ret);
+                match self.m.llamar(a, libre, d, &v?)? {
                     None => return Some(Sale::Fin(FinC::Trampa)),
                     Some((en, fl, sg)) => {
                         // Lo que llega por ST(0) es, en la prueba, un `double` ampliado.
                         let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
                         let (en, sg) = if largo { [0, 1].map(|p| crate::f80::opera(X::DeF64, p, [fl, 0, 0, 0], 64)).into() } else { (en, sg) };
-                        if let Some(n) = r2 {
-                            self.guarda(n, sg, Ty::N(64), Ty::N(64))?;
+                        // Las dos mitades son `double` o enteros según el tipo con que se recogen.
+                        let mitad = r2.as_ref().map(|n| if n.ends_with("d.b") { Ty::F(64) } else { Ty::N(64) });
+                        if let (Some(n), Some(t)) = (r2, mitad) {
+                            self.guarda(n, sg, t, t)?;
                         }
                         if let Some((n, t)) = r {
                             // El resultado tiene el tipo que declara la función; con un puntero, el que se escribe en su conversión.
                             let de = match a {
-                                _ if r2.is_some() => Ty::N(64),
+                                _ if mitad.is_some() => mitad.unwrap_or(*t),
                                 Dest::Puntero(_) if flota(*t) => *t,
                                 Dest::Puntero(_) if args.iter().any(|x| flota(crate::c::tipo(x))) => *t,
                                 Dest::Puntero(_) => Ty::N(64),
+                                _ if libre => if flota(*t) { Ty::F(64) } else { Ty::N(64) },
                                 _ => tipo_ret(*ret),
                             };
                             self.guarda(n, if flota(de) { fl } else { en } & masc(de.bits()), de, *t)?;
@@ -498,8 +518,8 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 None => None,
             })),
             S::RetornaPar(a, b) => {
-                let t = if crate::c::tipo(b) == Ty::N(16) { Ty::N(16) } else { Ty::N(64) };
-                Sale::Fin(FinC::RetornaPar(self.exp_a(a, Ty::N(64))?, self.exp_a(b, t)?))
+                let (t, u) = match (crate::c::tipo(a), crate::c::tipo(b)) { (Ty::F(64), _) => (Ty::F(64), Ty::F(64)), (_, Ty::N(16)) => (Ty::N(64), Ty::N(16)), _ => (Ty::N(64), Ty::N(64)) };
+                Sale::Fin(FinC::RetornaPar(self.exp_a(a, t)?, self.exp_a(b, u)?))
             }
             S::Trampa => return None,
         })
@@ -514,7 +534,7 @@ fn busca(v: &[S], l: usize) -> Option<usize> {
 /// Sitios del árbol en los que C mezclaría un flotante y un entero sin que nadie lo haya pedido, o en los que
 /// una variable no es lo que dice su declaración. Cada uno es un error de quien escribió el árbol.
 pub fn incoherencias(f: &FuncionC) -> Vec<String> {
-    let mut r = Revisor { tipos: FxHashMap::default(), punteros: f.punteros.iter().map(|p| p.0.as_str()).collect(), ret: f.ret, mal: vec![] };
+    let mut r = Revisor { tipos: FxHashMap::default(), punteros: f.punteros.iter().map(|p| p.0.as_str()).collect(), ret: f.ret, par_doble: f.par_doble, mal: vec![] };
     for (n, t) in f.params.iter().chain(&f.vars) {
         r.tipos.insert(n, declarada(n, *t));
     }
@@ -526,6 +546,7 @@ struct Revisor<'a> {
     tipos: FxHashMap<&'a str, Ty>,
     punteros: Vec<&'a str>,
     ret: Option<Ty>,
+    par_doble: bool,
     mal: Vec<String>,
 }
 impl<'a> Revisor<'a> {
@@ -606,14 +627,11 @@ impl<'a> Revisor<'a> {
             match s {
                 S::Asigna(n, t, e, _) => { self.var(n, *t); self.pide(e, flota(*t)) }
                 S::Guarda(t, d, e, _) => { self.pide(d, false); self.pide(e, flota(*t)) }
-                S::Llama { r, a, args, ret, r2, .. } => {
+                S::Llama { r, a, args, .. } => {
                     args.iter().for_each(|x| self.exp(x));
                     if let Dest::Puntero(e) = a { self.pide(e, false) }
                     if let Some((n, t)) = r {
                         self.var(n, *t);
-                        if !matches!(a, Dest::Puntero(_)) && r2.is_none() && flota(tipo_ret(*ret)) != flota(*t) {
-                            self.mal.push(format!("{n} recibe con otra clase lo que devuelve una llamada"));
-                        }
                     }
                 }
                 S::Si(c, a, b) => { self.pide(c, false); self.lista(a); self.lista(b) }
@@ -627,7 +645,7 @@ impl<'a> Revisor<'a> {
                 }
                 S::Conmuta(e, cs, d) => { self.pide(e, false); cs.iter().for_each(|c| self.lista(&c.1)); self.lista(d) }
                 S::Retorna(Some(e)) => match self.ret { Some(t) => self.pide(e, flota(t)), None => self.exp(e) },
-                S::RetornaPar(a, b) => { self.pide(a, false); self.pide(b, false) }
+                S::RetornaPar(a, b) => { let fl = self.par_doble; self.pide(a, fl); self.pide(b, fl) }
                 S::Rompe | S::Continua | S::Ve(_) | S::Etiqueta(_) | S::Retorna(None) | S::Trampa => {}
             }
         }

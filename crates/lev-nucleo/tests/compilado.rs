@@ -34,7 +34,7 @@ impl Memoria for Nada {
 }
 impl Mundo for Nada {
     fn base_marco(&self) -> u64 { 0 }
-    fn llamar(&mut self, _: &Dest, _: u64, _: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> { None }
+    fn llamar(&mut self, _: &Dest, _: bool, _: u64, _: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> { None }
 }
 #[test]
 fn las_conversiones_son_las_del_compilador() {
@@ -123,7 +123,7 @@ fn inicial(p: &Prog, s: u64, d: u64) -> u8 {
     p.byte(d).unwrap_or_else(|| (valor(mez(s ^ d >> 3)) >> (8 * (d & 7))) as u8)
 }
 /// Lo que la máquina de C dice que hace la función con una entrada.
-struct Llamada { d: u64, args: Vec<(u64, Ty)>, puntero: bool, resp: (u64, u64, u64) }
+struct Llamada { d: u64, args: Vec<(u64, Ty)>, puntero: bool, libre: bool, resp: (u64, u64, u64) }
 struct Modelo<'a> { p: &'a Prog, s: u64, mem: BTreeMap<u64, u8>, ll: Vec<Llamada>, imposible: bool }
 impl Memoria for Modelo<'_> {
     fn leer(&mut self, d: u64, n: u8) -> Option<u64> {
@@ -138,11 +138,11 @@ impl Memoria for Modelo<'_> {
 }
 impl Mundo for Modelo<'_> {
     fn base_marco(&self) -> u64 { 0 }
-    fn llamar(&mut self, a: &Dest, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
+    fn llamar(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
         let z = mez(self.s ^ (self.ll.len() as u64) << 32 ^ 5);
         let resp = (valor(z), doble(mez(z)), valor(mez(z ^ 9)));
         if !(0x1000..(1 << 47) - 64).contains(&d) || self.ll.len() > 60 { self.imposible = true; return None }
-        self.ll.push(Llamada { d, args: args.to_vec(), puntero: matches!(a, Dest::Puntero(_)), resp });
+        self.ll.push(Llamada { d, args: args.to_vec(), puntero: matches!(a, Dest::Puntero(_)), libre, resp });
         Some(Some(resp))
     }
 }
@@ -204,7 +204,7 @@ fn compila(p: &Prog, c: &FuncionC, todas: &BTreeMap<u64, (String, Tipos)>, d: &P
     t += &c.escribir();
     let (fc, x) = (d.join(format!("{k}.c")), d.join(format!("{k}.elf")));
     std::fs::write(&fc, t).unwrap();
-    let o = Command::new("gcc").args(["-std=gnu17", "-fwrapv", "-fno-strict-aliasing", "-Wno-int-conversion", "-w", "-O1", "-msse4.1", "-mpopcnt", "-ffp-contract=off", "-mcmodel=large", "-fno-pic", "-no-pie", "-static", "-nostdlib", "-fno-builtin", "-fno-stack-protector", "-fcf-protection=none", "-fno-asynchronous-unwind-tables"])
+    let o = Command::new("gcc").args(["-std=gnu17", "-fwrapv", "-fno-strict-aliasing", "-w", "-O1", "-msse4.1", "-mpopcnt", "-ffp-contract=off", "-mcmodel=large", "-fno-pic", "-no-pie", "-static", "-nostdlib", "-fno-builtin", "-fno-stack-protector", "-fcf-protection=none", "-fno-asynchronous-unwind-tables"])
         .arg(format!("-Wl,-Ttext-segment=0x{TEXTO:x},--build-id=none,-e,{}", c.nombre)).arg("-o").arg(&x).arg(&fc).output().expect("hace falta gcc");
     if !o.status.success() {
         println!("    no compila {}: {}", c.nombre, String::from_utf8_lossy(&o.stderr).lines().find(|l| l.contains("error") || l.contains("undefined")).unwrap_or("?"));
@@ -270,12 +270,12 @@ fn contrasta(p: &Prog, c: &FuncionC, k: &Compilada, s: u64, trabajo: &mut u64) -
         }
         let l = m.ll.get(n).ok_or_else(|| format!("llamada de más a {pc:x}"))?;
         if l.d != pc { return Err(format!("llamada {n}: a {pc:x} y la máquina dice {:x}", l.d)) }
-        let tipos = if l.puntero { None } else { k.protos.get(&pc).cloned().flatten() };
+        let tipos = if l.puntero || l.libre { None } else { k.protos.get(&pc).cloned().flatten() };
         let sp = u.reg_read(X::RSP).unwrap();
         let lee = |u: &Unicorn<()>, d: u64| { let mut b = [0; 8]; u.mem_read(d, &mut b).unwrap(); u64::from_le_bytes(b) };
         let (mut i, mut j, mut q) = (0, 0, 0);
         // Por puntero, con algún flotante se escriben todos los tipos; si no, solo hay promociones.
-        let exacto = l.puntero && l.args.iter().any(|a| es_f(a.1));
+        let exacto = l.args.iter().any(|a| if l.libre { a.1 == Ty::F(32) } else { l.puntero && es_f(a.1) });
         for (a, (v, t)) in l.args.iter().enumerate() {
             let t2 = match &tipos { Some(x) => x[a], None if exacto => *t, None => match *t { Ty::F(_) => Ty::F(64), t => promueve(t) } };
             if !definida(*v, *t, t2) { return Ok(false) }
@@ -290,6 +290,7 @@ fn contrasta(p: &Prog, c: &FuncionC, k: &Compilada, s: u64, trabajo: &mut u64) -
         u.reg_write(X::RAX, l.resp.0).unwrap();
         u.reg_write(X::RDX, l.resp.2).unwrap();
         pon_xmm(&mut u, 0, l.resp.1);
+        pon_xmm(&mut u, 1, l.resp.2);
         n += 1;
         pc = lee(&u, sp);
         u.reg_write(X::RSP, sp + 8).unwrap();
@@ -304,6 +305,7 @@ fn contrasta(p: &Prog, c: &FuncionC, k: &Compilada, s: u64, trabajo: &mut u64) -
             let nan = |x: u64| es_f(t) && f64::from_bits(convierte(x, t, Ty::F(64))).is_nan();
             if r != v && !(nan(r) && nan(v)) { return Err(format!("devuelve {r:x} y la máquina dice {v:x}")) }
         }
+        FinC::RetornaPar(a, b) if c.par_doble => if (a, b) != (xmm(&u, 0), xmm(&u, 1)) { return Err("devuelve otro par de double".into()) },
         FinC::RetornaPar(a, b) if (a, b) != (rax, u.reg_read(X::RDX).unwrap()) => return Err("devuelve otro par".into()),
         FinC::Trampa => return Err("la máquina se detiene y el compilado vuelve".into()),
         _ => {}

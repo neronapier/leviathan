@@ -1239,7 +1239,7 @@ impl<'c, 'a> Original<'c, 'a> {
         }
         let r = self.bucle(regs, m);
         let f = self.cx.f;
-        let fin = match f.ret { Ret::Entero(w) if w <= conv.ptr => vec![Some(conv.ent)], Ret::Entero(_) | Ret::Par => vec![Some(conv.ent), Some(conv.seg)], Ret::Flotante(_) if conv.flot.is_some() => vec![conv.flot], Ret::Flotante(_) | Ret::Real80 => vec![Some(Reg::st(0, false)), Some(Reg::st(0, true))], _ => vec![] };
+        let fin = match f.ret { Ret::Entero(w) if w <= conv.ptr => vec![Some(conv.ent)], Ret::Entero(_) | Ret::Par => vec![Some(conv.ent), Some(conv.seg)], Ret::ParFlot => vec![conv.flot, Some(conv.segundo(f.ret))], Ret::Flotante(_) if conv.flot.is_some() => vec![conv.flot], Ret::Flotante(_) | Ret::Real80 => vec![Some(Reg::st(0, false)), Some(Reg::st(0, true))], _ => vec![] };
         let rs = fin.into_iter().flatten().map(|r| self.sregs[r.0 as usize]).filter(|k| *k != SIN).chain(self.camino.iter().map(|p| p.nodo)).filter(|k| *k != 0);
         self.or.raices.extend(rs);
         r
@@ -1585,7 +1585,7 @@ impl<'c, 'a> Original<'c, 'a> {
             let w = r.ancho().min(if general(conv, r.0 as usize) { conv.ptr } else { 64 });
             (regs[r.0 as usize], self.sregs[r.0 as usize]) = (m.basura() & masc(w), 0);
         }
-        for (i, (r, v)) in [(Some(conv.ent), resp.0 & masc(conv.ptr)), (conv.flot, resp.1), (Some(conv.seg), resp.2)].into_iter().enumerate() {
+        for (i, (r, v)) in [(Some(conv.ent), resp.0 & masc(conv.ptr)), (conv.flot, resp.1), (Some(conv.segundo(ret.unwrap_or(Ret::Desconocido))), resp.2)].into_iter().enumerate() {
             if let Some(r) = r.filter(|r| cambia.is_none_or(|m| m.tiene(*r))) {
                 (regs[r.0 as usize], self.sregs[r.0 as usize]) = (v, self.or.celda(Celda::Resp(k, i as u8), v));
             }
@@ -1659,7 +1659,7 @@ impl Copia<'_, '_, '_> {
         let f = if matches!(a, Dest::Puntero(_)) { None } else { p.firma(d) };
         f.or_else(|| p.importada(self.m.cx.mapa.ranura(d))).is_some_and(|f| f.no_vuelve)
     }
-    fn compara(&mut self, a: &Dest, d: u64, args: &[(u64, Ty)]) -> Result<(), String> {
+    fn compara(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Result<(), String> {
         let k = self.k;
         let r = self.contra.get(k).ok_or_else(|| format!("llamada de más a 0x{d:x}"))?;
         if r.d != d {
@@ -1683,12 +1683,17 @@ impl Copia<'_, '_, '_> {
             // Lo que recibe el parámetro tras la conversión que hace C al llamar: un flotante que va a un entero
             // llega convertido en número, no con sus bits.
             let (es, va) = (matches!(t, Ty::F(_)), matches!(l, Lugar::Flotante(_)));
-            let (v, m) = if f.as_ref().is_some_and(|f| f.variadica) {
-                // Se declara sin parámetros: solo hay promociones, y cada valor va al banco de su clase.
+            let (v, m) = if libre || f.as_ref().is_some_and(|f| f.variadica) {
+                // Se llama sin prototipo: solo hay promociones, y cada valor va al banco de su clase.
                 if es != va && *w != 0 && !matches!(l, Lugar::Pila(_)) {
                     return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) de tipo {} pasado sin convertir", t.nombre()));
                 }
-                if es { (convierte(*v, *t, Ty::F(64)), masc(64)) } else { (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits()))) }
+                // Con algún `float` se escriben los tipos de todos y no se promociona.
+                let como = match t { Ty::F(_) if libre => *t, Ty::F(_) => Ty::F(64), _ => Ty::N(64) };
+                if (if es { como.bits() } else { t.bits().max(32) }) < *w {
+                    return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}): un {} no llena los {w} bits que se miran", t.nombre()));
+                }
+                (convierte(*v, *t, como), masc(if es { como.bits() } else { (*w).max(t.bits()) }))
             } else if va {
                 (convierte(*v, *t, Ty::F(*w)), masc(*w))
             } else if es {
@@ -1761,11 +1766,11 @@ impl Mundo for Copia<'_, '_, '_> {
     fn base_marco(&self) -> u64 {
         self.m.cx.mapa.pila
     }
-    fn llamar(&mut self, a: &Dest, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
+    fn llamar(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
         if let Some(t) = &mut self.traza {
             t.push((Suceso::Llama(d), 0));
         }
-        if let Err(e) = self.compara(a, d, args) {
+        if let Err(e) = self.compara(a, libre, d, args) {
             self.mal = Some(e);
             return None;
         }
@@ -2016,7 +2021,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
                         (st != va).then(|| format!("devuelve {va:x?} y era {st:x?}"))
                     }
                     (Ret::Flotante(w), Some(v)) if *v != regs[flot] & masc(w) => Some(format!("devuelve {v:x} y era {:x}", regs[flot] & masc(w))),
-                    (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::Real80, None) => Some("no devuelve nada".into()),
+                    (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::ParFlot | Ret::Real80, None) => Some("no devuelve nada".into()),
                     _ => None,
                 },
                 (Fin1::Vuelve, FinC::RetornaPar(a, b)) if (*a, *b) == observable(f, conv, &regs) => None,
@@ -2041,7 +2046,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
             // Si el propio original cambia con otra basura en la pila, el caso no prueba nada.
             let (visto, usa) = (observable(f, conv, &regs), usados(p, &reg1));
             let huella = m1.huella;
-            let depende = (1..=3u64).any(|n| {
+            let depende = (1..=16u64).any(|n| {
                 let (mut otra, mut regs_o) = (nueva(), ini);
                 otra.relleno = 0x5bd1_e995 * n;
                 let fin3 = o.correr(&mut regs_o, &mut otra);
@@ -2161,6 +2166,7 @@ fn observable(f: &Func, conv: &Convenio, r: &Banco) -> (u64, u64) {
     match f.ret {
         Ret::Entero(w) => (devuelto(conv, r) & masc(w), 0),
         Ret::Par => (r[conv.ent.0 as usize], r[conv.seg.0 as usize]),
+        Ret::ParFlot => (r[conv.flot.unwrap_or(conv.ent).0 as usize], r[conv.segundo(f.ret).0 as usize]),
         Ret::Real80 => (r[Reg::st(0, false).0 as usize], r[Reg::st(0, true).0 as usize]),
         Ret::Flotante(_) if conv.flot.is_none() => (r[Reg::st(0, false).0 as usize], r[Reg::st(0, true).0 as usize]),
         Ret::Flotante(w) => (conv.flot.map_or(0, |q| r[q.0 as usize]) & masc(w), 0),

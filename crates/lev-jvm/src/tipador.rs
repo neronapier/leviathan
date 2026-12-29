@@ -7,7 +7,7 @@ use crate::modelo::*;
 use crate::mundo::*;
 use crate::ssa::Var;
 use crate::tipos::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Método auxiliar que lanza cualquier excepción sin que el compilador exija declararla.
@@ -37,7 +37,10 @@ pub struct Tip<'a> {
     pub dudas: usize,
     /// Tipos que capturan los `try` abiertos y variables de `catch` que se pueden relanzar tal cual.
     captan: Vec<Tipo>,
-    de_catch: HashSet<u32>,
+    /// Con las excepciones comprobadas que relanza cada una.
+    de_catch: HashMap<u32, Vec<Tipo>>,
+    /// Excepciones comprobadas que lanza el `try` (o el cuerpo) en curso.
+    salen: Vec<Tipo>,
     /// Clase donde se escribe el método auxiliar para relanzar, si se permite usarlo.
     pub auxiliar: Option<Nom>,
     pub relanza: bool,
@@ -56,12 +59,70 @@ const CRUDO: &str = "\0crudo";
 
 impl<'a> Tip<'a> {
     pub fn nuevo(mundo: &'a Mundo, vars: &'a mut Vec<Var>, este: Tipo, contexto: Vec<Nom>, limites: HashMap<Nom, Tipo>, ret: Tipo) -> Self {
-        Tip { mundo, vars, este, contexto, limites, ret, defs: HashMap::new(), devueltos: vec![], anonimas: HashMap::new(), lanza: vec![], capt: None, fijos: Mapa::new(), dudas: 0, captan: vec![], de_catch: HashSet::new(), auxiliar: None, relanza: false }
+        Tip { mundo, vars, este, contexto, limites, ret, defs: HashMap::new(), devueltos: vec![], anonimas: HashMap::new(), lanza: vec![], capt: None, fijos: Mapa::new(), dudas: 0, captan: vec![], de_catch: HashMap::new(), salen: vec![], auxiliar: None, relanza: false }
     }
 
-    pub fn cuerpo(&mut self, v: &mut [S]) {
+    pub fn cuerpo(&mut self, v: &mut Vec<S>) {
         self.defs = definiciones(v);
-        self.lista(v);
+        // `super(…)` y `this(…)` no pueden ir dentro de un `try`.
+        let ini = v.iter().position(|s| matches!(s, S::Expr(E::Llamar(_, _, m, _)) if &*m.nombre == "<init>")).map_or(0, |i| i + 1);
+        self.lista(&mut v[..ini]);
+        self.salen.clear();
+        self.lista(&mut v[ini..]);
+        self.relanzar(v, ini);
+    }
+
+    fn comprobada(&self, t: &Tipo) -> bool {
+        ["java/lang/RuntimeException", "java/lang/Error"].iter().all(|b| self.mundo.asignable(t, &Tipo::clase(b)) == Some(false))
+    }
+    /// ¿La recoge un `try` abierto o la declara el método?
+    fn admitida(&self, t: &Tipo) -> bool {
+        self.captan.iter().chain(&self.lanza).any(|x| self.mundo.asignable(t, &self.borrar(x)) != Some(false))
+    }
+    fn sale(&mut self, t: Tipo) {
+        if !self.salen.contains(&t) {
+            self.salen.push(t);
+        }
+    }
+    /// Apunta las excepciones comprobadas que declara el método llamado.
+    fn declaradas(&mut self, clase: &Tipo, nombre: &str, args: &[Tipo]) {
+        let Some(n) = clase.nombre_clase() else { return };
+        let Some(i) = self.mundo.metodos(n, nombre).0.into_iter().find(|x| x.desc.args == args) else { return };
+        if i.firma.as_ref().is_some_and(|f| f.lanza.iter().any(|t| matches!(t, Tipo::Var(_)))) {
+            return;
+        }
+        for t in i.lanza.iter().map(|t| Tipo::clase(t)) {
+            if self.comprobada(&t) {
+                self.sale(t);
+            }
+        }
+    }
+    fn con_auxiliar(&mut self, aux: &Nom, e: E) -> E {
+        self.relanza = true;
+        let th = Tipo::clase("java/lang/Throwable");
+        let m = RefM { clase: Tipo::clase(aux), nombre: RELANZAR.into(), desc: "(Ljava/lang/Throwable;)Ljava/lang/Throwable;".into(), tipo: DescM { args: vec![th.clone()], ret: th }, interfaz: false };
+        E::Llamar(KLl::Estatica, None, Arc::new(m), vec![e])
+    }
+    /// El bytecode puede llamar a métodos que lanzan excepciones comprobadas sin declararlas él (Kotlin no las comprueba):
+    /// el cuerpo desde `ini` va en un `try` que las relanza tal cual.
+    fn relanzar(&mut self, v: &mut Vec<S>, ini: usize) {
+        let salen = std::mem::take(&mut self.salen);
+        let Some(aux) = self.auxiliar.clone() else { return };
+        let mut t: Vec<Nom> = salen.iter().filter(|t| !self.admitida(t)).filter_map(|t| t.nombre_clase().cloned()).collect();
+        t.sort_unstable();
+        let todas = t.clone();
+        t.retain(|x| !todas.iter().any(|y| x != y && self.mundo.subclase(x, y) == Some(true)));
+        if t.is_empty() {
+            return;
+        }
+        let usado = |n: &str| self.vars.iter().any(|v| v.nombre.as_deref() == Some(n));
+        let nombre = std::iter::once("sinDeclarar".to_string()).chain((2..).map(|i| format!("sinDeclarar{i}"))).find(|n| !usado(n)).unwrap_or_default();
+        let x = self.vars.len() as u32;
+        let tipo = Tipo::clase(if t.len() == 1 { &t[0] } else { "java/lang/Throwable" });
+        self.vars.push(Var { nombre: Some(nombre.into()), tipo: tipo.clone(), declarado: Some(tipo), temp: false, param: None, este: false, inferida: false });
+        let lanzar = S::Lanzar(self.con_auxiliar(&aux, E::Var(x)));
+        let cuerpo = v.split_off(ini);
+        v.push(S::Try(vec![], cuerpo, vec![Captura { tipos: t, var: Some(x), cuerpo: vec![lanzar] }], None));
     }
 
     // ---------------------------------------------------------------- tipos
@@ -731,6 +792,7 @@ impl<'a> Tip<'a> {
             E::Llamar(..) => self.llamada(e, esp),
             E::Nuevo(m, v) => {
                 let m = m.clone();
+                self.declaradas(&m.clase, "<init>", &m.tipo.args);
                 let c = self.mundo.metodos(m.clase.nombre_clase().map(|s| &**s).unwrap_or(""), "<init>").0;
                 self.construir(&m.clase, &m.tipo.args, v, c, esp)
             }
@@ -742,6 +804,7 @@ impl<'a> Tip<'a> {
                     self.ex(&mut x.1, None);
                 });
                 let (m, tipos) = (c.m.clone(), c.tipos.clone());
+                self.declaradas(&m.clase, "<init>", &m.tipo.args);
                 let n = m.clase.nombre_clase().cloned().unwrap_or_else(|| "".into());
                 let mut cands: Vec<Arc<InfoMetodo>> = vec![];
                 // Constructores vistos sin los parámetros sintéticos.
@@ -1417,6 +1480,7 @@ impl<'a> Tip<'a> {
         let nombre = m.nombre.clone();
         if &*nombre == "<init>" {
             // this(...) o super(...)
+            self.declaradas(&m.clase, &nombre, &m.tipo.args);
             if let Some(o) = o {
                 self.ex(o, None);
             }
@@ -1451,6 +1515,10 @@ impl<'a> Tip<'a> {
             };
         }
         let vista = self.vista(&base);
+        // El `clone()` de un arreglo no lanza nada, aunque el bytecode antiguo llame al de `Object`.
+        if !matches!(vista, Tipo::Arreglo(_)) {
+            self.declaradas(&m.clase, &nombre, &m.tipo.args);
+        }
         let cn: Nom = match &vista {
             Tipo::Clase(c) => c.nombre.clone(),
             _ => "java/lang/Object".into(),
@@ -1643,9 +1711,21 @@ impl<'a> Tip<'a> {
         }
         let mut inferido = None;
         if let Some(c) = &mut l.cuerpo {
-            let r = if ret_libre && ret != Tipo::Void { if ret.es_prim() { ret.clone() } else { Tipo::Desc } } else { ret.clone() };
+            let propio = match &l.impl_ {
+                Asa::Metodo(_, m) if m.tipo.ret.es_prim() && m.tipo.ret != Tipo::Void => Some(m.tipo.ret.clone()),
+                _ => None,
+            };
+            let r = if ret_libre && ret != Tipo::Void { if ret.es_prim() { ret.clone() } else { propio.unwrap_or(Tipo::Desc) } } else { ret.clone() };
+            // Lo que se lanza dentro sale de la lambda, no de aquí: manda el `throws` de la interfaz.
+            let deja = match self.mundo.metodo_funcional(&n) {
+                Some(f) if !f.firma.as_ref().is_some_and(|f| f.lanza.iter().any(|t| matches!(t, Tipo::Var(_)))) => f.lanza.iter().map(|t| Tipo::clase(t)).collect(),
+                _ => vec![Tipo::clase("java/lang/Throwable")],
+            };
+            let fuera = (std::mem::replace(&mut self.lanza, deja), std::mem::take(&mut self.captan), std::mem::take(&mut self.salen));
             let (vr, vd) = (std::mem::replace(&mut self.ret, r), std::mem::take(&mut self.devueltos));
             self.lista(c);
+            self.relanzar(c, 0);
+            (self.lanza, self.captan, self.salen) = fuera;
             self.ret = vr;
             let d = std::mem::replace(&mut self.devueltos, vd);
             inferido = d.into_iter().filter(|t| !matches!(t, Tipo::Nulo | Tipo::Desc)).reduce(|a, b| {
@@ -1869,21 +1949,39 @@ impl<'a> Tip<'a> {
                 // `throw (E) e` con E variable de tipo: la conversión no deja rastro en el bytecode.
                 let bt = self.borrar(&t);
                 let ok = |s: &Self, x: &Tipo| s.compat(&t, x, 0) == Comp::Si;
+                // Relanzar la variable de un `catch` solo lanza lo que podía salir de su `try`.
+                let precisa = match e {
+                    E::Var(v) => self.de_catch.get(v).cloned(),
+                    _ => None,
+                };
                 let libre = ["java/lang/RuntimeException", "java/lang/Error"].iter().any(|n| ok(self, &Tipo::clase(n)));
                 if !libre && !self.lanza.iter().any(|x| ok(self, x)) {
                     if let Some(v) = self.lanza.iter().find(|x| matches!(x, Tipo::Var(_)) && self.mundo.asignable(&bt, &self.borrar(x)) == Some(true)).cloned() {
                         self.cast(e, &t, &v);
-                    } else if let (Some(aux), false, false) = (&self.auxiliar, matches!(e, E::Var(v) if self.de_catch.contains(v)), self.captan.iter().any(|x| self.mundo.asignable(&bt, x) == Some(true))) {
-                        // Una excepción comprobada que el bytecode lanza sin declararla.
-                        let th = Tipo::clase("java/lang/Throwable");
-                        let m = RefM { clase: Tipo::clase(aux), nombre: RELANZAR.into(), desc: "(Ljava/lang/Throwable;)Ljava/lang/Throwable;".into(), tipo: DescM { args: vec![th.clone()], ret: th }, interfaz: false };
-                        *e = E::Llamar(KLl::Estatica, None, Arc::new(m), vec![e.clone()]);
-                        self.relanza = true;
+                        return;
                     }
+                    let falta = match &precisa {
+                        Some(p) => !p.iter().all(|t| self.admitida(t)),
+                        None => !self.captan.iter().any(|x| self.mundo.asignable(&bt, x) == Some(true)),
+                    };
+                    if let (Some(aux), true) = (self.auxiliar.clone(), falta) {
+                        // Una excepción comprobada que el bytecode lanza sin declararla.
+                        *e = self.con_auxiliar(&aux, e.clone());
+                        return;
+                    }
+                }
+                match precisa {
+                    Some(p) => p.into_iter().for_each(|t| self.sale(t)),
+                    None if !libre => self.sale(bt),
+                    None => {}
                 }
             }
             S::Try(r, d, k, f) => {
-                for r in r {
+                let antes = self.captan.len();
+                let fuera = std::mem::take(&mut self.salen);
+                self.captan.extend(k.iter().flat_map(|k| if k.tipos.is_empty() { vec![Tipo::clase("java/lang/Throwable")] } else { k.tipos.iter().map(|t| Tipo::clase(t)).collect() }));
+                // Los recursos se abren bajo los mismos `catch`.
+                for r in r.iter_mut() {
                     if let Some(e) = &mut r.valor {
                         let i = r.var as usize;
                         let t = self.vars[i].declarado.clone();
@@ -1901,16 +1999,31 @@ impl<'a> Tip<'a> {
                         }
                     }
                 }
-                let antes = self.captan.len();
-                self.captan.extend(k.iter().flat_map(|k| if k.tipos.is_empty() { vec![Tipo::clase("java/lang/Throwable")] } else { k.tipos.iter().map(|t| Tipo::clase(t)).collect() }));
                 self.lista(d);
                 self.captan.truncate(antes);
+                for r in r.iter() {
+                    let t = self.tipo_var(r.var);
+                    self.declaradas(&t, "close", &[]);
+                }
+                let mut quedan = std::mem::replace(&mut self.salen, fuera);
                 for k in k {
+                    let tipos: Vec<Tipo> = if k.tipos.is_empty() { vec![Tipo::clase("java/lang/Throwable")] } else { k.tipos.iter().map(|t| Tipo::clase(t)).collect() };
+                    let mut suyas: Vec<Tipo> = vec![];
+                    for q in &quedan {
+                        for t in &tipos {
+                            // De un tipo más general que el del `catch` solo entra la parte de este.
+                            let x = if self.mundo.asignable(q, t) == Some(true) { q } else if self.mundo.asignable(t, q) == Some(true) && self.comprobada(t) { t } else { continue };
+                            if !suyas.contains(x) {
+                                suyas.push(x.clone());
+                            }
+                        }
+                    }
+                    quedan.retain(|q| !tipos.iter().any(|t| self.mundo.asignable(q, t) == Some(true)));
                     if let Some(x) = k.var {
                         let mut reasignada = false;
                         k.cuerpo.iter().for_each(|s| s.todo_e(&mut |e| reasignada |= matches!(e, E::Asig(l, _) if **l == E::Var(x))));
                         if !reasignada {
-                            self.de_catch.insert(x);
+                            self.de_catch.insert(x, suyas);
                         }
                     }
                     if let Some(x) = k.var {
@@ -1923,6 +2036,7 @@ impl<'a> Tip<'a> {
                     }
                     self.lista(&mut k.cuerpo);
                 }
+                quedan.into_iter().for_each(|t| self.sale(t));
                 if let Some(f) = f {
                     self.lista(f);
                 }

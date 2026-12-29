@@ -118,7 +118,6 @@ fn un_destino_que_es_codigo_no_se_descarta() {
     assert!(r.dif.is_some(), "{r:?}\n{}", c.escribir());
 }
 #[test]
-#[ignore = "pendiente: `casos_abiertos` de func.rs toma el índice de debajo de la máscara"]
 fn la_mascara_del_indice_no_se_pierde() {
     // `*p & 7` con cuatro entradas buenas: con *p = 0x9b, el caso es el 3.
     let (p, _) = programa(7, |_| 0x1c);

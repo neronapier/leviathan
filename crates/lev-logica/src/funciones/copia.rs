@@ -397,6 +397,7 @@ impl Mundo<'_> {
             Dest::Puntero(p) => self.exp_a(p, &x, Ty::N(64))?,
         };
         let p = self.pistas.get(&ins).ok_or("llamada sin instrucción")?;
+        let libre = lev_nucleo::c::sin_prototipo(a, r, r2, p.ret);
         let Some(&s) = self.llamadas.get(&ins) else {
             let nunca = self.k(0, 1);
             self.pide(&x.guarda, nunca, "el C hace una llamada que el original no hace");
@@ -431,6 +432,10 @@ impl Mundo<'_> {
             if k < p.fijos && p.firma.as_ref().is_some_and(|f| f.variadica) && !matches!(lugar, Lugar::Pila(_)) && flotante(*t) != matches!(lugar, Lugar::Flotante(_)) {
                 return Err("un argumento de una función variádica va en un registro de otra clase".into());
             }
+            // Si se recoge otra cosa que lo declarado, la llamada va sin prototipo y nada convierte sus argumentos.
+            if libre && k < p.fijos && (flotante(*t) != matches!(lugar, Lugar::Flotante(_)) && !matches!(lugar, Lugar::Pila(_)) || t.bits().max(if flotante(*t) { 0 } else { 32 }) < *w) {
+                return Err("un argumento va sin convertir a una función llamada sin prototipo".into());
+            }
             let como = if matches!(lugar, Lugar::Flotante(_)) || flotante(*t) && k >= p.fijos { Ty::F(*w) } else { Ty::N(*w) };
             let v = self.convierte(*v, *t, como)?;
             let o = self.ajusta(o, *w);
@@ -461,7 +466,7 @@ impl Mundo<'_> {
             }
             let v = match (p.ret, t) {
                 (Ret::Flotante(w), Ty::F(z)) if w == *z => l.flot,
-                (Ret::Desconocido, Ty::F(_)) => l.flot,
+                (Ret::Desconocido, Ty::F(z)) if *z == 64 || matches!(a, Dest::Puntero(_)) => l.flot,
                 (Ret::Entero(w), Ty::I(z) | Ty::N(z)) if *z <= w => l.ent,
                 (Ret::Par | Ret::Desconocido, Ty::I(_) | Ty::N(_)) => l.ent,
                 _ => return Err("recoge un resultado que no es el de la firma".into()),

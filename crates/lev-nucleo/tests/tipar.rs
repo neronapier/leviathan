@@ -13,7 +13,7 @@ fn suma(n: &str, k: u64) -> S { S::Asigna(n.into(), I32, E::Bin(B::Add, I32, b(v
 fn menor(n: &str, k: u64) -> E { E::Bin(B::Slt, I32, b(v(n, I32)), b(E::Num(k, I32))) }
 fn llama(e: E) -> S { S::Llama { r: None, r2: None, a: Dest::Func(0x20, "usa".into()), args: vec![e], dir: 0, ret: Ret::Nada } }
 fn funcion(params: Vec<(String, Ty)>, vars: Vec<(String, Ty)>, cuerpo: Vec<S>) -> FuncionC {
-    FuncionC { nombre: "f".into(), ret: None, par: false, largo: false, variadica: false, params, vars, marco: None, registros: vec![], punteros: vec![], cuerpo }
+    FuncionC { nombre: "f".into(), ret: None, par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params, vars, marco: None, registros: vec![], punteros: vec![], cuerpo }
 }
 fn lista() -> Tipos {
     let c = |desp, n: &str, t, apunta| Campo { desp, nombre: n.into(), t, apunta };

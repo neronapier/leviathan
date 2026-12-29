@@ -98,7 +98,7 @@ fn el_tipo_de_una_ayuda_es_el_del_preludio() {
 #[test]
 fn las_etiquetas_de_un_natural_estrecho_no_llevan_signo() {
     let e = E::Mem(Ty::N(8), bx(E::Var("p".into(), Ty::N(64))));
-    let c = FuncionC { nombre: "f".into(), ret: None, par: false, largo: false, variadica: false, params: vec![("p".into(), Ty::N(64))], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Conmuta(e, vec![(vec![158], vec![S::Rompe])], vec![])] };
+    let c = FuncionC { nombre: "f".into(), ret: None, par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("p".into(), Ty::N(64))], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Conmuta(e, vec![(vec![158], vec![S::Rompe])], vec![])] };
     assert!(c.escribir().contains("case 158:"), "{}", c.escribir());
 }
 #[test]
@@ -116,6 +116,45 @@ fn lo_que_c_no_define_no_equivale_a_detenerse() {
 #[test]
 fn sumar_un_bit_es_cambiarlo() {
     let v = || bx(E::Var("v".into(), Ty::Bool));
-    let c = FuncionC { nombre: "f".into(), ret: Some(Ty::Bool), par: false, largo: false, variadica: false, params: vec![("v".into(), Ty::Bool)], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(E::Bin(B::Add, Ty::Bool, v(), bx(E::Num(1, Ty::Bool)))))] };
+    let c = FuncionC { nombre: "f".into(), ret: Some(Ty::Bool), par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("v".into(), Ty::Bool)], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(E::Bin(B::Add, Ty::Bool, v(), bx(E::Num(1, Ty::Bool)))))] };
     assert!(c.escribir().contains("v != true"), "{}", c.escribir());
+}
+/// Si se recoge un `double` de una función que declara un entero, la llamada se escribe con una conversión de la función
+/// que borra su prototipo: un `int` ya no se ensancha al pasarlo a un parámetro de 64 bits.
+#[test]
+fn sin_prototipo_nada_ensancha_los_argumentos() {
+    let (p, f, c) = monta(vec![(Lugar::Entero(0), 64)], |a| {
+        a.sub(rsp, 24).unwrap();
+        a.movsxd(rdi, edi).unwrap();
+        a.call(qword_ptr(RANURA)).unwrap();
+        a.addsd(xmm0, xmm0).unwrap();
+        a.add(rsp, 24).unwrap();
+        a.ret().unwrap();
+    });
+    assert!(c.escribir().contains("((double (*)())guarda)("), "{}", c.escribir());
+    // Contradice la firma y eso ya lo deja en N1; aquí importa que la comparación vea el argumento.
+    let igual = |c: &FuncionC| comparar(&p, BASE, &f, c, 200).dif.is_none();
+    assert!(igual(&c), "{}", c.escribir());
+    let mut m = c.clone();
+    let S::Llama { args, .. } = m.cuerpo.iter_mut().find(|s| matches!(s, S::Llama { .. })).unwrap() else { unreachable!() };
+    assert_eq!(c.params[0].1.bits(), 32);
+    args[0] = E::Cast(Ty::I(32), bx(x(&c)));
+    assert!(!igual(&m), "{}", m.escribir());
+}
+/// Dos `double` devueltos en XMM0 y XMM1.
+#[test]
+fn un_par_de_double_se_compara_por_sus_dos_mitades() {
+    let (p, f, mut c) = monta(vec![], |a| { a.addsd(xmm0, xmm1).unwrap(); a.mulsd(xmm1, xmm1).unwrap(); a.ret().unwrap(); });
+    let mut f = f;
+    f.ret = Ret::ParFlot;
+    (c.ret, c.par_doble) = (None, true);
+    let d = Ty::F(64);
+    let v = |k: usize| bx(E::Var(format!("p{k}"), d));
+    c.params = vec![("p0".into(), d), ("p1".into(), d)];
+    let suma = E::Bin(B::FAdd, d, v(0), v(1));
+    c.cuerpo = vec![S::RetornaPar(suma.clone(), E::Bin(B::FMul, d, v(1), v(1)))];
+    let r = comparar(&p, BASE, &f, &c, 200);
+    assert!(r.dif.is_none() && lev_nucleo::c::incoherencias(&c).is_empty(), "{r:?} {}", c.escribir());
+    c.cuerpo = vec![S::RetornaPar(suma, *v(1))];
+    assert!(comparar(&p, BASE, &f, &c, 200).dif.is_some(), "{}", c.escribir());
 }

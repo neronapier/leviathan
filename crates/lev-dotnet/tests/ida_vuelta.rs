@@ -1,6 +1,5 @@
 //! Ida y vuelta: fuente → compilar → decompilar → recompilar → misma salida. Solo se ejecutan los programas de `tests/programas`.
 mod comun;
-use std::path::Path;
 
 fn probar(n: &str) {
     probar_ext(n, "cs");

@@ -252,6 +252,7 @@ fn ejecuta(p: &Prog, dir: u64, r: &Resumen, semilla: u64, n: &mut Cuenta) -> Res
                 Ret::Flotante(w) => regs[flot] = corto(v[1], w, azar()),
                 Ret::Par => { regs[conv.ent.0 as usize] = v[0]; regs[conv.seg.0 as usize] = v[2] }
                 Ret::Desconocido => { regs[conv.ent.0 as usize] = v[0]; regs[flot] = v[1] }
+                Ret::ParFlot => { regs[flot] = v[1]; regs[conv.segundo(h.ret).0 as usize] = v[2] }
                 Ret::Nada | Ret::Real80 => {}
             }
             let mut cambios: Vec<(u64, u8)> = vec![];
