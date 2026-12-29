@@ -1545,10 +1545,12 @@ impl<'c, 'a> Original<'c, 'a> {
             }
             // Se saca y se devuelve para poder usar el resto de `self` mientras tanto.
             let mut sacada = self.ins.get_mut(&d.0).map(|i| i.take());
-            if self.pasos > 0 && d.0 != dir && d.1 == 0 && !matches!(&sacada, Some(Some(i)) if i.propia) && !self.cx.f.instrucciones.contains_key(&d.0) {
+            // Un salto por puntero que es una llamada final lo es también cuando lleva a la propia función.
+            let final_ = calculado && self.cx.finales.contains(&antes);
+            if final_ || self.pasos > 0 && d.0 != dir && d.1 == 0 && !matches!(&sacada, Some(Some(i)) if i.propia) && !self.cx.f.instrucciones.contains_key(&d.0) {
                 if let Some(i) = sacada { self.ins.insert(d.0, i); }
                 // Fuera de la tabla no hay nada que ejecutar: el programa real se detendría. Si es código, se compara.
-                if calculado && !self.cx.finales.contains(&antes) && self.cx.p.codigo(d.0).is_none() {
+                if calculado && !final_ && self.cx.p.codigo(d.0).is_none() {
                     break Fin1::SinCodigo;
                 }
                 // Llamada final.

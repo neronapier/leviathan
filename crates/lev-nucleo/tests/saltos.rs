@@ -458,3 +458,22 @@ fn base_que_se_vuelve_a_guardar_en_la_pila() {
         }
     }
 }
+/// Una llamada final por puntero que resulta llevar a la propia función: el C se llama a sí mismo, y es lo mismo.
+#[test]
+fn llamada_final_por_puntero_a_si_misma() {
+    let mut a = CodeAssembler::new(64).unwrap();
+    let mut fin = a.create_label();
+    a.and(esi, 7).unwrap();
+    a.sub(esi, 1).unwrap();
+    a.js(fin).unwrap();
+    a.mov(rax, qword_ptr(rdi + 8)).unwrap();
+    a.mov(ecx, BASE as i32).unwrap();
+    a.test(byte_ptr(rdi), 1).unwrap();
+    a.cmovne(rax, rcx).unwrap();
+    a.jmp(rax).unwrap();
+    a.set_label(&mut fin).unwrap();
+    a.xor(eax, eax).unwrap();
+    a.ret().unwrap();
+    let (_, t) = igual(&Prog { cod: a.assemble(BASE).unwrap(), otras: vec![], conv: &SYSV });
+    assert!(t.contains("(funcion"), "{t}");
+}
