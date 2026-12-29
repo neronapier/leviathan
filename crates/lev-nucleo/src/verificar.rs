@@ -1502,8 +1502,22 @@ impl Copia<'_, '_, '_> {
                 Lugar::Flotante(i) => r.fl[i as usize],
                 Lugar::Pila(o) => match en_pila(conv, &r.fl, o, t.bits()) { Some(x) => x, None => continue },
             };
-            // Lo que recibe el parámetro tras la conversión que hace C al llamar.
-            let (v, m) = if matches!(t, Ty::F(_)) { (*v, masc(t.bits())) } else { (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits()))) };
+            // Lo que recibe el parámetro tras la conversión que hace C al llamar: un flotante que va a un entero
+            // llega convertido en número, no con sus bits.
+            let (es, va) = (matches!(t, Ty::F(_)), matches!(l, Lugar::Flotante(_)));
+            let (v, m) = if f.as_ref().is_some_and(|f| f.variadica) {
+                // Se declara sin parámetros: solo hay promociones, y cada valor va al banco de su clase.
+                if es != va && *w != 0 && !matches!(l, Lugar::Pila(_)) {
+                    return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) de tipo {} pasado sin convertir", t.nombre()));
+                }
+                if es { (convierte(*v, *t, Ty::F(64)), masc(64)) } else { (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits()))) }
+            } else if va {
+                (convierte(*v, *t, Ty::F(*w)), masc(*w))
+            } else if es {
+                (convierte(*v, *t, Ty::N((*w).max(8))), masc(*w))
+            } else {
+                (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits())))
+            };
             if *w != 0 && real != BASURA & masc(conv.ptr) && (real ^ v) & m != 0 {
                 return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) = {v:x} y era {real:x}"));
             }
@@ -1511,13 +1525,15 @@ impl Copia<'_, '_, '_> {
         // Los demás, sin prototipo: cada uno va, según su tipo, al siguiente registro libre de su clase y después a la pila.
         let variadica = !puntero && f.as_ref().is_some_and(|f| f.variadica);
         let en_registro = |l: &Lugar| !matches!(l, Lugar::Pila(_));
+        // Con flotantes, la llamada por puntero se escribe con todos sus tipos: no hay promociones.
+        let exacto = puntero && args.iter().any(|a| matches!(a.1, Ty::F(_)));
         let (mut i, mut j) = (fijos.iter().filter(|p| matches!(p.0, Lugar::Entero(_))).count(), fijos.iter().filter(|p| matches!(p.0, Lugar::Flotante(_))).count());
         let mut pila = conv.pila0 + fijos.iter().filter(|p| !en_registro(&p.0)).map(|p| (p.1 as i64 / 8).max(conv.hueco)).sum::<i64>();
         for (n, (v, t)) in args.iter().enumerate().skip(fijos.len()) {
             // Sin prototipo, C promociona `float` a `double`. De un entero corto el original solo fija esos bits.
             let flot = matches!(t, Ty::F(_));
             let (v, bits) = match *t {
-                Ty::F(32) => (emular::un(U::FConv, *v, 32, 64), 64),
+                Ty::F(32) if !exacto => (emular::un(U::FConv, *v, 32, 64), 64),
                 Ty::F(w) => (*v, w),
                 t => (*v, t.bits()),
             };
@@ -1627,6 +1643,20 @@ fn dudas(f: &Func) -> Vec<String> {
     }
     v
 }
+/// Con esto empiezan los motivos que son un fallo de Leviathan: ni una demostración los borra.
+pub const ERROR_INTERNO: &str = "error interno";
+/// Errores de tipos en el C: impiden certificar aunque ninguna entrada los note.
+fn incoherencias(f: &Func, c: &FuncionC) -> Vec<String> {
+    let mut v = crate::maquina::incoherencias(c);
+    // Quien llama ve en el prototipo un flotante solo en los registros de flotantes.
+    for ((n, t), (l, w)) in c.params.iter().zip(f.parametros()) {
+        if w != 0 && matches!(t, Ty::F(_)) != matches!(l, Lugar::Flotante(_)) {
+            v.push(format!("{n} se declara {} y llega en {l:?}", t.nombre()));
+        }
+    }
+    v.truncate(4);
+    v.into_iter().map(|x| format!("{ERROR_INTERNO}, tipos del C incoherentes: {x}")).collect()
+}
 /// Motivos por los que lo observado no basta para certificar la función.
 pub fn limitaciones(r: &Resultado, min_validas: u32, min_cobertura: f64) -> Vec<String> {
     let mut v = r.dudas.clone();
@@ -1692,6 +1722,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
     let canario = conv.canario.map(|(_, d)| mapa.hilo + d);
     o.or.canario = canario.unwrap_or(0) & !7;
     let mut r = Resultado { dudas: dudas(f), ..Default::default() };
+    r.dudas.extend(incoherencias(f, c));
     // Todas las decisiones de la función, se lleguen a ver o no.
     for d in f.instrucciones.keys() {
         let i = o.traduce(*d);
