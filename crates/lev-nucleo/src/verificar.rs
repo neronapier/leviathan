@@ -1756,6 +1756,10 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         r.sin_codigo += (fin1 == Fin1::SinCodigo) as u32;
         let fuera = o.fuera;
         let valida = !(fuera && estricto) && !matches!(fin1, Fin1::Limite | Fin1::Falla | Fin1::SinCodigo);
+        // Un canario que es un dato corriente, o la ranura que lleva a él, puede quedar al alcance de un puntero, pero
+        // ningún programa los cambia.
+        let guardados = [p.canario_global().and(canario), match p.canario_global() { Some(Canario::Ranura(r)) => Some(r), _ => None }];
+        let valida = valida && guardados.into_iter().flatten().all(|d| m1.lee(d, conv.ptr / 8) == nueva().lee(d, conv.ptr / 8));
         if !valida {
             busca.aprender(&en, &mut o, fin1, false);
             continue;
