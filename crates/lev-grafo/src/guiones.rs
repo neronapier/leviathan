@@ -385,6 +385,14 @@ impl<'a> Lee<'a> {
                 // El nombre se vuelve a leer con su valor.
                 Some(if q == k + 1 { q } else { q + 1 })
             }
+            // `x: T = 1`: declara la variable o el campo.
+            (L::Python, n) if inicio && self.es(k + 1, ":") && !PALABRAS.contains(&n) && self.id(k + 2).is_some() && self.v[k + 2].abre.is_none() => {
+                if self.a[aqui].que == Que::Funcion { self.local(n) } else { self.pon(Hecho::Escribe(vec![n.into()])) }
+                let (c, mut q) = self.camino(k + 2);
+                self.pon(Hecho::Lee(c));
+                while q < self.v.len() && self.v[q].abre.is_none() && !self.es(q, "=") { q += 1 }
+                Some(if self.es(q, "=") { q + 1 } else { q })
+            }
             (L::Python | L::Renpy, "import") if inicio => {
                 let (c, q) = self.camino(k + 1);
                 let como = if self.id(q) == Some("as") { self.id(q + 1).map(String::from) } else { c.first().cloned() };

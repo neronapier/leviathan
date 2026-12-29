@@ -13,6 +13,16 @@ fn todos_nuevos(b: &[u8]) -> BTreeMap<String, String> {
         Some((n.id.clone(), format!("{p}{k}z")))
     }).collect()
 }
+/// Los nombres de las variables de todos los métodos.
+fn variables(s: &lev_comun::Salida) -> BTreeMap<String, String> {
+    let n = s.grafo.nodos();
+    let mut v = BTreeMap::new();
+    for a in &s.archivos {
+        let de = s.grafo.hay(&format!("a@{}", a.ruta));
+        for x in lev_comun::grafo::escrito::variables(&a.ruta, &a.texto, n.iter().filter(|n| Some(n.archivo) == de)) { let k = v.len(); v.insert(x.id, format!("zv{k}z")); }
+    }
+    v
+}
 /// La salida del programa cambiado, con los nombres de antes: algunos programas escriben los suyos.
 fn deshacer(t: &str, viejos: &BTreeMap<String, String>) -> String {
     // Todos acaban en «z» y llevan un número: ninguno es el principio de otro.
@@ -20,12 +30,18 @@ fn deshacer(t: &str, viejos: &BTreeMap<String, String>) -> String {
 }
 fn vuelta_con(n: &str, caso: &str, d: &Path, originales: &Path, b: &[u8]) -> Result<usize, String> {
     let mut ped = todos_nuevos(b);
+    let vs = variables(&lev_jvm::decompilar(b).unwrap());
+    let de_variables = vs.len();
+    ped.extend(vs);
     let (s, no) = lev_jvm::decompilar_con(b, &ped).map_err(|e| format!("{caso}: {e}"))?;
     for (id, _) in &no { ped.remove(id); }
     let nombre = |id: &str| id[2..].split('(').next().unwrap().rsplit(['.', '$']).next().unwrap().to_string();
-    let viejos: BTreeMap<String, String> = ped.iter().map(|(id, n)| (n.clone(), nombre(id))).collect();
+    let viejos: BTreeMap<String, String> = ped.iter().filter(|x| !x.0.starts_with("v@")).map(|(id, n)| (n.clone(), nombre(id))).collect();
     // Se rechazan constructores, `main`, lo sintético y lo que redefine una biblioteca; lo demás, no.
-    let raros: Vec<_> = no.iter().filter(|x| !["se llama como su clase", "por donde empieza", "añadió el compilador", "lo añade el compilador", "de una biblioteca", "que prepara la clase", "anónima", "es el mismo método que otro"].iter().any(|m| x.1.contains(m))).collect();
+    let raros: Vec<_> = no.iter().filter(|x| !["se llama como su clase", "por donde empieza", "añadió el compilador", "lo añade el compilador", "de una biblioteca", "que prepara la clase", "anónima", "es el mismo método que otro", "ya hay otro", "de un registro"].iter().any(|m| x.1.contains(m))).collect();
+    let malas = no.iter().filter(|x| x.0.starts_with("v@")).count();
+    println!("{caso}: {} nombres, {malas} de {de_variables} variables sin cambiar", ped.len());
+    if malas * 20 > de_variables { return Err(format!("{caso}: {no:#?}")) }
     if !raros.is_empty() { return Err(format!("{caso}: {raros:?}")) }
     let f = d.join("fuentes");
     for a in &s.archivos {

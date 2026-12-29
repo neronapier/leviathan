@@ -62,7 +62,7 @@ pub fn decompilar(bytes: &[u8]) -> Result<lev_comun::Salida, String> {
 /// Como [`decompilar`], con los nombres que ha puesto el usuario: identidad en el grafo → nombre. Devuelve también los que no
 /// se pueden aplicar, y por qué.
 pub fn decompilar_con(bytes: &[u8], nombres: &Pedidos) -> Result<(lev_comun::Salida, Rechazos), String> {
-    HILOS.ejecutar(|| proyecto::generar_con(bytes, nombres))?.map(|r| (r.0, r.2))
+    lev_comun::con_variables(nombres, |n| HILOS.ejecutar(|| proyecto::generar_con(bytes, n))?.map(|r| (r.0, r.2)))
 }
 pub use renombrar::{Pedidos, Rechazos};
 

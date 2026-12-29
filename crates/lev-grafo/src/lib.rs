@@ -26,9 +26,11 @@
 //! assert_eq!(g.quien_llama(a).len(), 1);
 //! ```
 #![forbid(unsafe_code)]
+pub mod ambitos;
 mod archivos;
 mod consulta;
 pub mod dinamico;
+pub mod escrito;
 pub mod guiones;
 mod exportar;
 pub mod lugares;
