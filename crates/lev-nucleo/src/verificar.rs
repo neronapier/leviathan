@@ -289,14 +289,11 @@ impl Origen {
         hay.into_iter().map(|h| h.2).collect()
     }
     fn acceso(&mut self, k: u32, d: u64, esc: bool) {
+        // Al canario no apunta ningún programa.
+        if self.seguidos.len() < 96 && d & !7 != self.canario & !7 { self.seguidos.push((k, d, esc)) }
         if k != 0 && self.accesos.len() < 16 && !self.accesos.iter().any(|a| a.1 == d) {
             self.accesos.push((k, d, esc));
         }
-    }
-    /// Anota un acceso para los solapes. Con el canario y con lo que el programa no cambia (tabla de importaciones,
-    /// constantes) no se propone ninguno: el C ya cuenta con que nadie lo escribe.
-    fn sigue(&mut self, k: u32, d: u64, esc: bool, cx: &Ctx) {
-        if self.seguidos.len() < 96 && d & !7 != self.canario & !7 && !cx.fija(d) { self.seguidos.push((k, d, esc)) }
     }
     /// Comparaciones cuyo resultado se nota fuera sin pasar por un salto propio (SETcc, máscaras, SIMD).
     fn sin_salto(&self) -> Vec<u32> {
@@ -1592,16 +1589,17 @@ impl<'c, 'a> Original<'c, 'a> {
                         let x = val[dir as usize];
                         if ins.vigila { self.mira(x, w / 8) }
                         if sim[dir as usize] != 0 { tabla = (x, sim[dir as usize], w / 8) }
-                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, false); self.or.sigue(sim[dir as usize], x, false, self.cx) }
+                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, false) }
                         (val[a as usize], sim[a as usize]) = self.leer(m, x, w / 8);
                     }
                     Orden::Escribir { w, dir, val: y } => {
                         let x = val[dir as usize];
                         if ins.vigila { self.mira(x, w / 8) }
-                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, true); self.or.sigue(sim[dir as usize], x, true, self.cx) }
-                        // Escribir en datos de solo lectura detiene el programa.
+                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, true) }
+                        // Escribir en datos de solo lectura detiene el programa. Y en la tabla de importaciones o en otra cosa
+                        // que no cambia no escribe ninguno: el C cuenta con ello, y el caso no prueba nada.
                         let fin = x.wrapping_add(w as u64 / 8 - 1);
-                        if matches!(self.cx.base(x & !7), Base::Fija(_)) || fin & !7 != x & !7 && matches!(self.cx.base(fin & !7), Base::Fija(_)) {
+                        if [x, fin].iter().any(|d| self.cx.fija(*d)) {
                             salir = Some(Fin1::Falla);
                             break;
                         }
