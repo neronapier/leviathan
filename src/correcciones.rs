@@ -521,6 +521,12 @@ pub fn limitar(i: &mut Informe, porque: &str) {
     i.limitaciones.push(porque.into());
 }
 
+/// La línea del C que declara la función, sin la llave: de ahí parte quien quiere corregirla.
+pub fn prototipo(f: &crate::modelo::Funcion) -> Option<&str> {
+    let l = f.c.as_ref()?.lines().find(|l| l.contains(&format!("{}(", f.id)) && !l.starts_with([' ', '/', '#']) && !l.ends_with(';'))?;
+    Some(l.trim_end().trim_end_matches('{').trim_end())
+}
+
 /// Busca una función por su nombre, por su dirección (`0x401000`) o por su identidad (`f@401000`).
 pub fn buscar(p: &Programa, t: &str) -> Option<u64> {
     let t = t.trim();

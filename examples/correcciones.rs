@@ -28,6 +28,9 @@ fn main() {
         }
         let _ = std::io::stdout().flush();
     }
+    let mut dicho = std::collections::BTreeMap::new();
+    for i in contraste::programas(&ahora).iter().flat_map(|x| x.1).flat_map(|i| &i.correcciones) { *dicho.entry(i.split(':').next().unwrap().to_string()).or_insert(0) += 1 }
+    println!("al final: {dicho:?}");
     let resumen = |mut v: Vec<f32>| { v.sort_by(f32::total_cmp); (v[v.len() / 2], v[v.len() * 9 / 10], v[v.len() - 1]) };
     println!("calculadas (mediana, 90 %, máximo): {:?}", resumen(pasos.iter().map(|p| p.calculadas as f32).collect()));
     println!("miradas: {:?}", resumen(pasos.iter().map(|p| p.miradas as f32).collect()));

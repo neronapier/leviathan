@@ -40,7 +40,7 @@ pub struct Contraste {
     pub azar: Azar,
     n: usize,
 }
-fn programas(a: &Abierto) -> Vec<(&Programa, &[Informe])> {
+pub fn programas(a: &Abierto) -> Vec<(&Programa, &[Informe])> {
     a.docs.iter().filter_map(|d| match &d.contenido { Contenido::Nativo { programa, informes: Some(i), .. } => Some((&**programa, &i[..])), _ => None }).collect()
 }
 /// Todo lo que hay en la carpeta, menos la memoria.
@@ -84,10 +84,24 @@ impl Contraste {
             _ => Tipo::Valor(T[self.azar.n(T.len())]),
         }
     }
+    /// Casi siempre, otro tipo del mismo ancho: los demás los suele contradecir el código.
+    fn parecido(&mut self, p: &Programa, t: &Tipo) -> Tipo {
+        if self.azar.n(5) == 0 { return self.tipo(p, true) }
+        match t {
+            Tipo::Valor(Ty::I(w)) if *w < 64 => Tipo::Valor(Ty::N(*w)),
+            Tipo::Valor(Ty::N(w)) if *w < 64 => Tipo::Valor(Ty::I(*w)),
+            Tipo::Valor(Ty::F(w)) => Tipo::Valor(Ty::F(96 - w)),
+            _ => match self.azar.n(5) {
+                0 => Tipo::Valor(if self.azar.n(2) == 0 { Ty::I(64) } else { Ty::N(64) }),
+                1 => Tipo::Puntero,
+                2 => Tipo::Elementos([Ty::N(8), Ty::I(32), Ty::N(64), Ty::F(64)][self.azar.n(4)]),
+                _ => self.azar.uno(&p.tipos).map_or(Tipo::Puntero, |t| Tipo::Estructura(t.nombre.clone())),
+            },
+        }
+    }
     /// Un prototipo cualquiera o, casi siempre, el que tiene la función con algo cambiado.
     fn prototipo(&mut self, p: &Programa, f: &leviathan::modelo::Funcion) -> String {
-        let actual = f.c.as_ref().and_then(|c| c.lines().find(|l| l.contains(&format!("{}(", f.id)) && l.trim_end().ends_with('{')))
-            .and_then(|l| Prototipo::leer(l.trim_end().trim_end_matches('{'), p.largo).ok());
+        let actual = leviathan::correcciones::prototipo(f).and_then(|l| Prototipo::leer(l, p.largo).ok());
         let mut x = match actual {
             Some(x) if self.azar.n(5) > 0 => x,
             _ => Prototipo { nombre: String::new(), ret: self.tipo(p, true), params: (0..self.azar.n(7)).map(|_| (self.tipo(p, false), None)).collect() },
@@ -95,11 +109,11 @@ impl Contraste {
         for _ in 0..1 + self.azar.n(2) {
             let k = self.azar.n(x.params.len());
             match self.azar.n(6) {
-                0 => x.ret = self.tipo(p, true),
+                0 => { let t = x.ret.clone(); x.ret = self.parecido(p, &t) }
                 1 if !x.params.is_empty() => { x.params.pop(); }
                 2 => { let t = self.tipo(p, false); x.params.push((t, None)) }
                 3 if !x.params.is_empty() => { self.n += 1; x.params[k].1 = Some(format!("dato{}", self.n)) }
-                _ if !x.params.is_empty() => x.params[k].0 = self.tipo(p, false),
+                _ if !x.params.is_empty() => { let t = x.params[k].0.clone(); x.params[k].0 = self.parecido(p, &t) }
                 _ => x.ret = self.tipo(p, true),
             }
         }
