@@ -6,6 +6,8 @@ use std::path::Path;
 mod gm;
 #[path = "../crates/lev-juegos/tests/comun/ue.rs"]
 mod ue;
+#[path = "../crates/lev-juegos/tests/comun/cc.rs"]
+mod cc;
 
 fn crc(b: &[u8]) -> u32 {
     !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
@@ -108,4 +110,20 @@ fn unreal() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("Puerta.uasset"), ue::blueprint()).unwrap();
     comprueba(&abrir(&d.path().join("Puerta.uasset"), &d.path().join("s")), &d.path().join("s/juego/fuentes"), "Puerta.uasset");
+}
+
+#[test]
+fn cocos() {
+    let v = [
+        ("src/settings.js", cc::AJUSTES.to_vec()),
+        ("src/main.luac", cc::lua()),
+        ("assets/main/index.js", b"var a = require(\"b\");\nconsole.log(a === 1);\n".to_vec()),
+    ];
+    carpeta_y_zip(&v, &|docs, f| {
+        assert_eq!(docs[0].nombre, "Juego de Cocos2d-x");
+        assert_eq!(lee(f, "src/main.lua"), "-- Lua 5.1\nprint(\"hola\")\n");
+        assert!(lee(f, "assets/main/index.js").contains("console.log"));
+        // Los guiones no se decompilan además como programas aparte.
+        assert_eq!(docs.iter().filter(|d| matches!(d.contenido, Contenido::Fuentes(_))).count(), 1);
+    });
 }

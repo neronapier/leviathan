@@ -1,7 +1,7 @@
 //! Qué motor hizo el juego, deducido de sus archivos y no de sus nombres solamente.
 use crate::util::*;
 use std::collections::BTreeMap;
-use crate::{Arbol, gamemaker, godot, rpgmaker, unity, unreal};
+use crate::{Arbol, cocos, gamemaker, godot, rpgmaker, unity, unreal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Motor {
@@ -11,6 +11,7 @@ pub enum Motor {
     Unreal,
     GameMaker,
     RpgMaker,
+    Cocos,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deteccion {
@@ -150,6 +151,18 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
             let g = p.entry(GameMaker).or_default();
             g.version(x.version);
             g.variante = Some(if x.nativo { "YYC (código nativo)" } else { "código intermedio" });
+        }
+        // Cocos.
+        if cocos::ccz(&c) {
+            firme(&mut p, Cocos, "textura de Cocos2d");
+        } else if (h.starts_with("settings") && h.contains(".js") || h == "project.json") && let Some(b) = a.leer(r) && let Some((x, v)) = cocos::configuracion(&h, &b) {
+            firme(&mut p, Cocos, "configuración del juego");
+            let g = p.entry(Cocos).or_default();
+            g.variante = Some(x);
+            g.version(v);
+        } else if (h.contains("cocos") || matches!(&*h, "libgame.so" | "libmygame.so" | "libhellocpp.so")) && (c.starts_with(b"\x7fELF") || c.starts_with(b"MZ")) && let Some(v) = a.leer(r).and_then(|b| cocos::biblioteca(&b)) {
+            firme(&mut p, Cocos, "biblioteca de Cocos2d-x");
+            p.entry(Cocos).or_default().version(v);
         }
         // RPG Maker.
         if c.starts_with(b"RGSSAD\0") {

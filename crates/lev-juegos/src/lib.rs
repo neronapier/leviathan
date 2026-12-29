@@ -4,6 +4,7 @@
 
 mod arbol;
 mod catalogo;
+mod cocos;
 mod deteccion;
 pub mod gamemaker;
 pub mod godot;
@@ -47,5 +48,6 @@ pub fn extraer(a: &dyn Arbol, salida: &mut dyn FnMut(Extraido)) -> Informe {
     unreal::extraer(a, &mut inf, salida);
     gamemaker::extraer(a, &mut inf, salida);
     rpgmaker::extraer(a, &mut inf, salida);
+    cocos::extraer(a, &mut inf, salida);
     inf
 }

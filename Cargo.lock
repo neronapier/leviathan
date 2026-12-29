@@ -2232,6 +2232,8 @@ dependencies = [
  "image",
  "lev-comun",
  "lev-js",
+ "lev-lua",
+ "lev-paquetes",
  "lev-recursos",
  "lz4_flex",
  "lzma-rust2",

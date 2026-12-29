@@ -24,3 +24,16 @@ pub fn javascript(r: &str, b: &[u8], inf: &mut Informe) -> Vec<Extraido> {
         }
     }
 }
+pub fn es_lua(b: &[u8]) -> bool {
+    b.starts_with(b"\x1bLua") || b.starts_with(b"\x1bLJ")
+}
+/// Lua compilado, decompilado; en texto, intacto.
+pub fn lua(r: &str, b: &[u8], inf: &mut Informe) -> Vec<Extraido> {
+    if es_lua(b) {
+        match lev_lua::decompilar(b) {
+            Ok(s) => return varios(r, s, "lua", inf),
+            Err(e) => inf.nota(format!("{r}: Lua compilado que no se pudo decompilar: {e}")),
+        }
+    }
+    vec![Extraido { ruta: ruta_segura(r), datos: b.to_vec() }]
+}

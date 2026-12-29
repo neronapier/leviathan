@@ -15,6 +15,7 @@ pub fn nombre(m: Motor) -> &'static str {
         Motor::Unreal => "Unreal Engine",
         Motor::GameMaker => "GameMaker",
         Motor::RpgMaker => "RPG Maker",
+        Motor::Cocos => "Cocos2d-x",
     }
 }
 pub fn lenguaje(m: Motor) -> &'static str {
@@ -25,12 +26,13 @@ pub fn lenguaje(m: Motor) -> &'static str {
         Motor::Unreal => "C++ y Blueprints",
         Motor::GameMaker => "GML",
         Motor::RpgMaker => "JavaScript o Ruby",
+        Motor::Cocos => "Lua, JavaScript o C++",
     }
 }
 
 /// ¿Merece la pena mirar si un archivo suelto es de un juego? Evita copiar en memoria cualquier otro.
 pub fn contenedor(b: &[u8]) -> bool {
-    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e"].iter().any(|m| b.starts_with(m))
+    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!"].iter().any(|m| b.starts_with(m))
         // Un PCK o un PAK llevan la firma al final, también detrás de un ejecutable.
         || b.len() > 300 && [&b"GDPC"[..], &0x5A6F12E1u32.to_le_bytes()].iter().any(|m| memchr::memmem::find(&b[b.len() - 300..], m).is_some())
 }
@@ -48,7 +50,11 @@ pub fn propio(ruta: &str) -> bool {
 /// ¿Lo ha entregado ya el motor del juego? Entonces no se decompila otra vez por su cuenta.
 pub fn entregado(ms: &[Motor], b: &[u8]) -> bool {
     match crate::motores::reconocer(b) {
-        Some((m, _)) => m.nombre == "lev-js" && ms.contains(&Motor::RpgMaker),
+        Some((m, _)) => match m.nombre {
+            "lev-js" => ms.iter().any(|m| matches!(m, Motor::RpgMaker | Motor::Cocos)),
+            "lev-lua" => ms.contains(&Motor::Cocos),
+            _ => false,
+        },
         None => false,
     }
 }
@@ -68,7 +74,7 @@ pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -
             Err(x) => return fallo = Some(x),
         }
         ctl.hechas.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if [".gd", ".rpy", ".py", ".cs", ".js", ".rb", ".gml", ".blueprint.txt"].iter().any(|x| e.ruta.ends_with(x)) && total < MAX_TEXTO {
+        if [".gd", ".rpy", ".py", ".cs", ".js", ".rb", ".gml", ".blueprint.txt", ".lua"].iter().any(|x| e.ruta.ends_with(x)) && total < MAX_TEXTO {
             if let Ok(texto) = String::from_utf8(e.datos) {
                 total += texto.len();
                 textos.push(ArchivoFuente { ruta: e.ruta, texto });
