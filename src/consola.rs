@@ -849,7 +849,8 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
             let a = ia::proceso::Ajustes { motor: motor_ia()?, con, cpu: o.cpu };
             let (mut ps, mut n, total, mut ultima) = (ia::Propuestas::cargar(&que.salida), 0, encargos.len(), std::time::Instant::now());
             let mut sin_guardar = Ok(());
-            let r = ia::trabajar(&a, &encargos, &mut None, &Default::default(), &mut |s| match s {
+            let r = ia::trabajar(&a, &encargos, &mut None, &Default::default(), &mut |v| { eprintln!("Va a ir lento, quizá varios minutos por función: {}. Se puede parar con Ctrl+C; lo ya hecho se conserva.", limpio(&v.porque)); true }, &mut |s| match s {
+                ia::Suceso::Avance(_) => {}
                 ia::Suceso::Listo(l) => eprintln!("{} en {}", limpio(&l.modelo), limpio(&l.donde)),
                 ia::Suceso::Hecha { huella, dir, de } => {
                     n += 1;

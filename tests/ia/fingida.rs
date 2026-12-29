@@ -5,8 +5,10 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let modo = std::path::Path::new(&a[a.iter().position(|x| x == "--modelo").unwrap() + 1]).file_stem().unwrap().to_str().unwrap().to_string();
     if modo == "no_arranca" { eprintln!("no hay memoria para el modelo"); std::process::exit(1) }
+    let lenta = modo.starts_with("lenta");
+    if a[1] == "mirar" { return println!(r#"{{"donde":"","lento":{lenta},"porque":"{}"}}"#, if lenta { "en la tarjeta gráfica quedan libres 12,2 GB y el modelo necesita 23,7 GB: una parte irá al procesador" } else { "" }) }
     let mut o = std::io::stdout();
-    println!(r#"{{"listo":true,"modelo":"{modo}","donde":"{}"}}"#, if modo == "lenta" { "Una y procesador, más lento" } else { "pruebas" });
+    println!(r#"{{"listo":true,"modelo":"{modo}","donde":"{}","lento":{lenta}}}"#, if lenta { "Una y procesador, más lento" } else { "pruebas" });
     let mut n = 0;
     for l in std::io::stdin().lock().lines().map_while(Result::ok) {
         if l.contains("\"cancelar\"") { continue }
@@ -16,7 +18,10 @@ fn main() {
             "basura" => println!("esto no es lo que se esperaba"),
             "larga" => loop { if o.write_all(&[b'a'; 65536]).is_err() { return } },
             "cuelga" => std::thread::sleep(std::time::Duration::from_secs(600)),
-            "lenta" => std::thread::sleep(std::time::Duration::from_millis(400)),
+            "lenta" => for k in 0..8 {
+                println!(r#"{{"id":{id},"avance":{{"leido":{},"escritos":{}}}}}"#, (k as f32 / 4.0).min(1.0), if k < 4 { 0 } else { k * 20 });
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            },
             _ => {}
         }
         let mut v = vec![];

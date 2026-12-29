@@ -13,7 +13,7 @@ use crate::modelo::{Funcion, Programa};
 use crate::persistencia;
 use contraste::{Hechos, Propio};
 use lev_proyecto::Ancla;
-use proceso::{Ajustes, Fallo, Hueco, Listo, Peticion, Proceso, Relleno};
+use proceso::{Ajustes, Avance, Fallo, Hueco, Listo, Peticion, Proceso, Relleno, Vistazo};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -387,12 +387,18 @@ fn sirve(n: &str) -> bool {
 
 pub enum Suceso {
     Listo(Listo),
+    /// Cómo va la función en marcha.
+    Avance(Avance),
     Hecha { huella: String, dir: u64, de: DeFuncion },
     Fallo { nombre: String, motivo: String },
 }
-/// Pregunta por todos, de uno en uno. Deja en `proceso` el que esté en marcha, por si se vuelve a preguntar.
-pub fn trabajar(a: &Ajustes, encargos: &[Encargo], proceso: &mut Option<Proceso>, cancelar: &AtomicBool, di: &mut dyn FnMut(Suceso)) -> Result<(), Fallo> {
+/// Pregunta por todos, de uno en uno. Si va a ir lento, antes de empezar pregunta a `seguir`. Deja en `proceso` el que esté en marcha, por si se vuelve a preguntar.
+pub fn trabajar(a: &Ajustes, encargos: &[Encargo], proceso: &mut Option<Proceso>, cancelar: &AtomicBool, seguir: &mut dyn FnMut(&Vistazo) -> bool, di: &mut dyn FnMut(Suceso)) -> Result<(), Fallo> {
     if proceso.as_ref().is_some_and(|p| p.de != *a) { *proceso = None }
+    if proceso.is_none() {
+        let v = Proceso::mirar(a, cancelar)?;
+        if v.lento && !seguir(&v) { return Err(Fallo::Cancelado) }
+    }
     let (mut sabidas, mut seguidos) = (HashMap::new(), 0);
     for (k, e) in encargos.iter().enumerate() {
         if cancelar.load(Relaxed) { return Err(Fallo::Cancelado) }
@@ -402,10 +408,11 @@ pub fn trabajar(a: &Ajustes, encargos: &[Encargo], proceso: &mut Option<Proceso>
         };
         if k == 0 { di(Suceso::Listo(p.listo.clone())) }
         let q = e.peticion(&sabidas);
-        let mut r = p.pedir(&q, cancelar);
+        let mut va = |a| di(Suceso::Avance(a));
+        let mut r = p.pedir(&q, cancelar, &mut va);
         let (esfuerzo, pensar) = Razona::Poco.nivel(false);
         // A veces razona sin parar hasta quedarse sin sitio: con menos, contesta.
-        if matches!(r, Err(Fallo::Pregunta(_))) && q.esfuerzo != esfuerzo { r = p.pedir(&Peticion { esfuerzo, pensar, ..q }, cancelar) }
+        if matches!(r, Err(Fallo::Pregunta(_))) && q.esfuerzo != esfuerzo { r = p.pedir(&Peticion { esfuerzo, pensar, ..q }, cancelar, &mut va) }
         match r {
             Ok(r) => {
                 seguidos = 0;

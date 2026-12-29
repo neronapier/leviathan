@@ -826,12 +826,33 @@ fn propuestas_de_la_ia() {
     assert!(!h.state().ia_trabajando());
     h.get_by_label_contains("nada del programa sale de él");
     capturar(&mut h, "ia_sin_modelo");
+    // Se elige ahí mismo, y lo que ya no está se dice.
+    let pulsa = |h: &mut Harness<App>, q: &str| {
+        h.get_by_label(q).click();
+        h.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        h.run_steps(3);
+    };
+    pulsa(&mut h, "Elegir programa");
+    assert!(h.query_by_label("Pedir para esta función").is_none());
+    *respuesta.lock().unwrap() = d.path().join("borrado.gguf");
+    pulsa(&mut h, "Elegir modelo");
+    h.get_by_label_contains("No está ");
+    capturar(&mut h, "ia_falta_modelo");
+    h.set_size([960.0, 600.0].into());
+    h.run_steps(4);
+    capturar(&mut h, "ia_falta_modelo_pequena");
+    h.set_size([1440.0, 900.0].into());
+    h.run_steps(4);
+    *respuesta.lock().unwrap() = fingida::modelo(d.path(), "buena");
+    pulsa(&mut h, "Elegir modelo");
+    assert!(h.query_by_label("Pedir para esta función").is_some());
+    // Y se recuerda.
+    assert!(std::fs::read_dir(d.path().join("datos")).unwrap().flatten().any(|f| std::fs::read_to_string(f.path()).is_ok_and(|t| t.contains("buena.gguf"))));
+    h.get_by_label("Opciones de la IA").click();
+    h.run_steps(3);
     h.get_by_label("Configurar la IA…").click();
     h.run_steps(3);
-    // Con algo sin elegir no se guarda, y se dice qué falta.
-    h.get_by_label("Guardar").click();
-    h.run_steps(2);
-    h.get_by_label("Falta decir dónde está llama-server.");
     let elegir = |h: &mut Harness<App>| for q in ["Elegir programa", "Elegir modelo"] {
         h.get_by_label(q).click();
         h.run_steps(2);
@@ -932,7 +953,20 @@ fn propuestas_de_la_ia() {
     h.key_press(Key::P);
     h.run_steps(2);
     assert!(h.state().ia_trabajando(), "{:?}", h.state().error());
-    hasta(&mut h, "que se diga que va lento", &|h| h.query_by_label_contains("va lento").is_some());
+    // Avisa, y no empieza hasta que se le diga.
+    hasta(&mut h, "el aviso", &|h| h.query_by_label("Empezar").is_some());
+    h.get_by_label_contains("quedan libres 12,2 GB");
+    capturar(&mut h, "ia_aviso_lento");
+    h.get_by_label("Cancelar").click();
+    h.run_steps(1);
+    hasta(&mut h, "que no empiece", &|h| !h.state().ia_trabajando());
+    h.key_press(Key::P);
+    h.run_steps(2);
+    hasta(&mut h, "el aviso otra vez", &|h| h.query_by_label("Empezar").is_some());
+    h.get_by_label("Empezar").click();
+    h.run_steps(1);
+    hasta(&mut h, "lo que lleva leído", &|h| h.query_by_label_contains(": leído el ").is_some());
+    hasta(&mut h, "que piensa", &|h| h.query_by_label_contains("pensando la respuesta").is_some());
     capturar(&mut h, "ia_trabajando");
     h.get_by_label("Cancelar").click();
     h.run_steps(1);
