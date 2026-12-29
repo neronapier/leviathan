@@ -2224,6 +2224,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lev-jsbc"
+version = "0.1.0"
+dependencies = [
+ "lev-comun",
+ "rayon",
+ "rustc-hash 2.1.5",
+]
+
+[[package]]
 name = "lev-juegos"
 version = "0.1.0"
 dependencies = [
@@ -2377,6 +2386,7 @@ dependencies = [
  "lev-comun",
  "lev-dotnet",
  "lev-js",
+ "lev-jsbc",
  "lev-juegos",
  "lev-jvm",
  "lev-logica",

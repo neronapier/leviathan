@@ -23,6 +23,7 @@ lev-binario = { path = "crates/lev-binario" }
 lev-comun = { path = "crates/lev-comun" }
 lev-dotnet = { path = "crates/lev-dotnet" }
 lev-js = { path = "crates/lev-js" }
+lev-jsbc = { path = "crates/lev-jsbc" }
 lev-juegos = { path = "crates/lev-juegos" }
 lev-jvm = { path = "crates/lev-jvm" }
 lev-lua = { path = "crates/lev-lua" }

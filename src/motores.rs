@@ -103,13 +103,29 @@ pub static MOTORES: &[Motor] = &[
         salida: "Lua",
         reconocer: &|b: &[u8]| {
             if en(b, 0, b"\x1bLua") {
-                Some("Lua compilado")
+                Some(match b.get(4) {
+                    Some(0x51) => "Lua 5.1 compilado",
+                    Some(0x52) => "Lua 5.2 compilado",
+                    Some(0x53) => "Lua 5.3 compilado",
+                    Some(0x54) => "Lua 5.4 compilado",
+                    Some(0x55) => "Lua 5.5 compilado",
+                    _ => "Lua compilado",
+                })
             } else {
                 en(b, 0, b"\x1bLJ").then_some("LuaJIT compilado")
             }
         },
         juntar: &[],
         decompilar: &lev_lua::decompilar,
+    },
+    Motor {
+        nombre: "lev-jsbc",
+        lenguaje: "JavaScript o TypeScript",
+        compilador: "Hermes o V8",
+        salida: "JavaScript",
+        reconocer: &lev_jsbc::reconocer,
+        juntar: &[],
+        decompilar: &lev_jsbc::decompilar,
     },
     Motor {
         nombre: "lev-js",
@@ -157,6 +173,16 @@ pub static PLUGINS: std::sync::LazyLock<Plugins> = std::sync::LazyLock::new(|| {
 /// Solo se pregunta a los plugins por lo que nadie más reconoce: así ninguno suplanta a un formato conocido.
 pub fn reconocer_plugin(b: &[u8]) -> Option<(&'static Motor, &'static str)> {
     PLUGINS.motores.iter().find_map(|m| Some((m, (m.reconocer)(b)?)))
+}
+
+/// Programas de otro lenguaje que lleva dentro un APK o un JAR y que su motor no lee: JavaScript de React Native
+/// (compilado, o el texto de su paquete) y Lua compilado.
+pub fn ajeno(ruta: &str, b: &[u8]) -> bool {
+    reconocer(b).is_some_and(|(m, _)| match m.nombre {
+        "lev-jsbc" | "lev-lua" => true,
+        "lev-js" => ruta.ends_with(".bundle") || ruta.ends_with(".jsbundle"),
+        _ => false,
+    })
 }
 
 pub fn reconocer(b: &[u8]) -> Option<(&'static Motor, &'static str)> {

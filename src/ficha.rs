@@ -160,6 +160,10 @@ pub fn analizar(b: &[u8]) -> Ficha {
         Clase::Bytecode => {
             if let Some(m) = t.motor {
                 (f.lenguaje, f.compilador, f.decompilable) = (m.lenguaje.into(), m.compilador.into(), format!("Sí, a {}", m.salida));
+                if let Some((c, falta)) = lev_jsbc::describir(b) {
+                    f.compilador = c;
+                    if let Some(e) = falta { f.decompilable = format!("No: {e}") }
+                }
             }
             if f.formato.starts_with("PE") {
                 f.formato += " (.NET)";
