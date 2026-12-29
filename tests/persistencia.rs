@@ -107,8 +107,9 @@ fn lo_danado_o_de_otro_se_repite() {
 
 #[test]
 fn lo_incremental_es_identico_a_lo_completo() {
-    for (fuente, opt, semilla) in [("persistencia/cuentas.c", "-O0", 1), ("persistencia/cuentas.c", "-O2", 2), ("programas/cola.c", "-O2", 3), ("programas/calculadora.c", "-O1", 4)] {
+    for (fuente, opt, semilla, saturar) in [("persistencia/cuentas.c", "-O0", 1, false), ("persistencia/cuentas.c", "-O2", 2, true), ("programas/cola.c", "-O2", 3, false), ("programas/calculadora.c", "-O1", 4, false)] {
         let Caso { _d, mut c } = caso(fuente, opt, semilla);
+        c.op.saturar = saturar;
         let mut a = c.abrir(false);
         for k in 0..30 {
             let (b, p) = c.corregir(&a);
