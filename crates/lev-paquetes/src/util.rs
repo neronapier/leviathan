@@ -1,6 +1,6 @@
 //! Lectura comprobada, descompresión acotada y acumulador de resultados.
-use crate::{Entrada, Limites};
-use std::collections::HashMap;
+use crate::{Clave, Entrada, Limites, Pega};
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 
 pub type Res<T> = Result<T, String>;
@@ -148,10 +148,15 @@ pub struct Salida {
     pub especiales: usize,
     queda: u64,
     lim: Limites,
+    pub clave: Option<Clave>,
+    /// La clave ha abierto algo que se pudo comprobar: lo que falle después está dañado.
+    pub clave_buena: bool,
+    /// Lo que se queda cifrado: por cada motivo, cuántos y el primero.
+    cifrados: BTreeMap<Pega, (usize, String, String)>,
 }
 impl Salida {
-    pub fn nueva(lim: Limites) -> Self {
-        Salida { entradas: vec![], vistos: HashMap::new(), avisos: vec![], omitidos: 0, especiales: 0, queda: lim.bytes, lim }
+    pub fn nueva(lim: Limites, clave: Option<Clave>) -> Self {
+        Salida { entradas: vec![], vistos: HashMap::new(), avisos: vec![], omitidos: 0, especiales: 0, queda: lim.bytes, lim, clave, clave_buena: false, cifrados: BTreeMap::new() }
     }
     /// Lo que aún se puede descomprimir.
     pub fn queda(&self) -> usize {
@@ -192,6 +197,10 @@ impl Salida {
         match datos {
             Ok(d) => self.poner(ruta, d),
             Err(e) if e == TOPE => Err(e),
+            Err(e) if let Some(p) = Pega::de(&e) => {
+                self.cifrados.entry(p).or_insert_with(|| (0, sanear(ruta), e)).0 += 1;
+                Ok(())
+            }
             Err(e) => {
                 self.aviso(format!("{}: {e}", sanear(ruta)));
                 Ok(())
@@ -212,13 +221,18 @@ impl Salida {
     pub fn buscar(&self, ruta: &str) -> Option<&[u8]> {
         self.vistos.get(ruta).map(|v| &self.entradas[v.1].datos[..])
     }
-    pub fn terminar(mut self) -> (Vec<Entrada>, Vec<String>) {
+    pub fn terminar(mut self) -> (Vec<Entrada>, Vec<String>, Option<Pega>) {
+        let mut pega = None;
+        for (p, (n, primero, texto)) in std::mem::take(&mut self.cifrados) {
+            let texto = if p == Pega::NoSeSabe && self.clave_buena { "está dañado: la clave sí abre lo demás" } else { pega = pega.max(Some(p)); &texto };
+            self.avisos.push(format!("{primero}{}: {texto}", if n > 1 { format!(" y {} más", n - 1) } else { String::new() }));
+        }
         if self.especiales > 0 {
             self.avisos.push(format!("{} enlaces simbólicos o archivos especiales omitidos", self.especiales));
         }
         if self.omitidos > 0 {
             self.avisos.push(format!("y {} avisos más", self.omitidos));
         }
-        (self.entradas, self.avisos)
+        (self.entradas, self.avisos, pega)
     }
 }
