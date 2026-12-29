@@ -37,23 +37,7 @@ pub fn identificar_bytes(b: &[u8]) -> Tipo {
         let arquitectura = if en(0, b"MZ") { nativo(b).and_then(|t| t.arquitectura) } else { None };
         return Tipo { clase: Clase::Bytecode, formato: f.into(), arquitectura, motor: Some(m) };
     }
-    for (i, m, n) in [
-        (0usize, &[0xd0u8, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1][..], "OLE compuesto (MSI u otro)"),
-        (0, b"!<arch>\ndebian", "Paquete DEB"),
-        (0, &[0xed, 0xab, 0xee, 0xdb], "Paquete RPM"),
-        (0, b"xar!", "Paquete PKG (macOS)"),
-        (0, b"MSCF", "Cabinet"),
-        (0, b"PK\x03\x04", "ZIP (MSIX u otro)"),
-        (0, b"7z\xbc\xaf\x27\x1c", "7-Zip"),
-        (0, &[0x1f, 0x8b], "GZIP"),
-        (0, b"\xfd7zXZ\0", "XZ"),
-        (0, &[0x28, 0xb5, 0x2f, 0xfd], "Zstandard"),
-        (257, b"ustar", "TAR"),
-    ] {
-        if en(i, m) {
-            return t(Clase::Paquete, n);
-        }
-    }
+    if let Some(f) = crate::firmas::de(b).filter(|f| f.se_extrae()) { return t(Clase::Paquete, f.nombre) }
     if b.len() > 512 && en(b.len() - 512, b"koly") {
         return t(Clase::Paquete, "Imagen DMG (macOS)");
     }
@@ -74,6 +58,9 @@ pub fn parece(b: &[u8]) -> Option<(&'static str, &'static str, bool)> {
         return Some(("Programa de MS-DOS", "es un programa de MS-DOS de 16 bits, y todavía no se decompilan", false));
     }
     if matches!(en(0), Some(0xfeed_face | 0xfeed_facf | 0xcefa_edfe | 0xcffa_edfe | 0xbeba_feca)) { return Some(("Mach-O dañado", "empieza como un programa de macOS, pero está cortado o dañado: sus tablas no están enteras", true)) }
+    if let Some(f) = crate::firmas::de(b).filter(|f| !f.se_extrae() && f.grupo != crate::firmas::Grupo::Programa) { return Some((f.nombre, f.que_hacer, false)) }
+    if crate::firmas::pgp(b).is_some() { return Some(("Mensaje cifrado con PGP", "está cifrado: hace falta su clave o su contraseña, y todavía no se abre con ella", false)) }
+    if crate::firmas::claves_pgp(b) { return Some(("Claves de PGP", "es una clave o un almacén de claves, no un programa", false)) }
     let texto = std::str::from_utf8(&b[..b.len().min(1 << 16)]).map_or_else(|e| e.error_len().is_none() && e.valid_up_to() > 0, |_| true);
     if texto && !b[..b.len().min(1 << 16)].iter().any(|c| *c < 32 && !matches!(c, b'\n' | b'\r' | b'\t' | 12 | 27)) { return Some(("Texto", "es un archivo de texto, no un programa compilado", false)) }
     None
