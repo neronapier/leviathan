@@ -17,8 +17,7 @@ pub struct Funcion {
     pub estricta: bool,
     /// 0 no admite llamada, 1 no admite `new`, 2 admite todo.
     pub prohibe: u8,
-    /// 0 normal, 1 generadora, 2 asíncrona (solo desde la versión 97).
-    pub clase: u8,
+
     /// (inicio, fin, destino), primero las interiores.
     pub manejadores: Vec<(u32, u32, u32)>,
 }
@@ -177,7 +176,7 @@ fn funcion(b: &[u8], c: &[u8], version: u32) -> Result<Funcion, String> {
         let t = n.checked_mul(12).and_then(|t| b.get(info + 4..(info + 4).checked_add(t)?)).ok_or("tabla de excepciones dañada")?;
         manejadores = t.as_chunks::<12>().0.iter().map(|x| (u32e(x, 0).unwrap_or(0), u32e(x, 4).unwrap_or(0), u32e(x, 8).unwrap_or(0))).collect();
     }
-    Ok(Funcion { nparam, nombre, marco, ini, tam, estricta: op >> 2 & 1 == 1, prohibe: op & 3, clase: if nuevo { op >> 6 } else { 0 }, manejadores })
+    Ok(Funcion { nparam, nombre, marco, ini, tam, estricta: op >> 2 & 1 == 1, prohibe: op & 3, manejadores })
 }
 
 /// Entero en complemento a dos, de menor a mayor peso, a decimal.

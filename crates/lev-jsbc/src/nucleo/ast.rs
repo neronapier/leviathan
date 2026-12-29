@@ -5,7 +5,7 @@ pub type Var = u32;
 pub type Eti = u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Uni { Neg, Mas, No, NoBit, Typeof, Void, Delete }
+pub enum Uni { Neg, Mas, No, NoBit, Typeof, Delete }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bin { Suma, Resta, Mul, Div, Mod, Exp, Izq, Der, DerU, Y, O, Xor, Ig, NoIg, IgE, NoIgE, Men, MenIg, May, MayIg, En, InstanceOf }
@@ -115,11 +115,12 @@ pub enum Miembro {
 pub enum Ay {
     Iterador, Siguiente, Vivo, Cierra, Claves, SiguienteClave, Define, DefineOculto, Accesor, AccesorOculto,
     CopiaProps, ExpandeEn, Resto, Construye, ObjetoEs, Metodo, ErrorTipo, ErrorRef, PlantillaDe, Padre, PonPadre,
-    CreaThis, Elige, Prototipo, CreaCon, LeeCon, PonCon, Generador, Asincrona, IterAsinc, EsperaGen,
-    Clase, Privado, PrivTiene, PrivPon, PrivLee, PrivCambia, NombraFn, EsteSuelto, AClave, NoVacio, NoIndef, SinIniciar,
+    Prototipo, CreaCon, LeeCon, PonCon, Generador, Asincrona, IterAsinc, EsperaGen,
+    Clase, Privado, PrivTiene, PrivPon, PrivLee, PrivCambia, NombraFn, AClave, NoVacio, NoIndef, SinIniciar,
     ExportaTodo, PonRanura, LeeRanura, ANumero, Mas1, Menos1,
     // Solo V8.
-    DefClase, PrivPar, PrivGet, PrivSet, IteradorA, SiguienteA, CierraA, RestoIter, DeSinc,
+    /// Valor que un guion deja al acabar y que usa quien lo ejecuta (`(function (exports, require…) {…})`).
+    Valor, DefClase, PrivPar, PrivGet, PrivSet, IteradorA, SiguienteA, CierraA, RestoIter, DeSinc,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,7 +133,6 @@ pub enum St {
     /// `for (const x of e)` cuando `true`, `in` cuando `false`.
     Cada(Option<Eti>, bool, Ex, Ex, Vec<St>),
     /// `for await`.
-    FuncDecl(Ex),
     Si(Ex, Vec<St>, Vec<St>),
     Bucle(Option<Eti>, Clase_, Vec<St>),
     Bloque(Eti, Vec<St>),
@@ -240,7 +240,7 @@ impl St {
     /// Expresiones que evalúa la propia sentencia (no las de sus bloques).
     pub fn exprs<'a>(&'a self, f: &mut dyn FnMut(&'a Ex)) {
         match self {
-            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) | St::FuncDecl(e) => f(e),
+            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) => f(e),
             St::Decl(_, a, b) => { f(a); if let Some(b) = b { f(b) } }
             St::Cada(_, _, a, b, _) => { f(a); f(b) }
             St::Elige(_, e, c) => { f(e); c.iter().flat_map(|c| c.0.iter().flatten()).for_each(f) }
@@ -254,7 +254,7 @@ impl St {
     }
     pub fn exprs_mut(&mut self, f: &mut dyn FnMut(&mut Ex)) {
         match self {
-            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) | St::FuncDecl(e) => f(e),
+            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) => f(e),
             St::Decl(_, a, b) => { f(a); if let Some(b) = b { f(b) } }
             St::Cada(_, _, a, b, _) => { f(a); f(b) }
             St::Elige(_, e, c) => { f(e); c.iter_mut().flat_map(|c| c.0.iter_mut().flatten()).for_each(f) }

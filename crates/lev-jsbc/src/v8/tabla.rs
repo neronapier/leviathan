@@ -121,7 +121,6 @@ impl Tabla {
         let i = TEXTOS.iter().position(|t| t.0 == version[..2])?;
         Some(T[i].get_or_init(|| Tabla::leer(TEXTOS[i].0, TEXTOS[i].1)))
     }
-    pub fn versiones() -> String { TEXTOS.map(|t| format!("{}.{}", t.0[0], t.0[1])).join(", ") }
 
     /// Las cadenas de solo lectura, si el archivo lo escribió un motor con el mismo montón.
     pub fn lectura(&self, version: [u32; 4], suma: Option<u32>) -> Option<&Lectura> {
@@ -129,7 +128,6 @@ impl Tabla {
     }
     /// ¿Distingue el archivo la compilación del motor, además de su versión?
     pub fn con_suma(&self) -> bool { self.lectura.iter().any(|l| l.0.is_some()) }
-    pub fn es(&self, a: u32, b: u32) -> bool { self.version >= [a, b] }
     pub fn campo(&self, clase: &'static str, campo: &'static str) -> Result<(usize, usize), String> { self.campos.get(&(clase, campo)).copied().ok_or_else(|| format!("campo {campo} de {clase} desconocido")) }
     pub fn bits(&self, e: &'static str, campo: &'static str, v: u32) -> u32 { self.bits.get(&(e, campo)).map_or(0, |&(d, a)| v >> d & ((1u64 << a) - 1) as u32) }
     pub fn enumerado(&self, e: &'static str, v: u32) -> &'static str { self.enumeraciones.get(e).and_then(|l| l.iter().find(|x| x.1 == v)).map_or("", |x| x.0) }

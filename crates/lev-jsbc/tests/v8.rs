@@ -97,7 +97,7 @@ fn guardados() -> Vec<(&'static str, String, PathBuf)> {
 fn muestras_guardadas() {
     let d = carpeta("v8_guardado");
     let js = fuentes();
-    let v: Vec<_> = guardados().into_iter().filter(|g| g.1 != "perezoso").collect();
+    let v: Vec<_> = guardados().into_iter().filter(|g| g.1 != "perezoso" && g.1 != "modulo").collect();
     let res: Vec<(String, String, Res)> = v.par_iter().map(|(ver, n, p)| {
         let b = std::fs::read(p).unwrap();
         assert_eq!(reconocer(&b), Some(V8), "{}", p.display());
@@ -154,6 +154,27 @@ fn funciones_perezosas() {
         assert!(!s.notas.iter().any(|n| n.contains("no recuperadas")), "{v}: {:?}", s.notas);
         let t = &s.archivos[0].texto;
         assert!(t.contains("V8 aún no la había compilado") && t.contains("new B(4, 5)"), "{v}:\n{t}");
+    }
+}
+
+/// Lo que hace bytenode: el guion entrega la función con la que Node envuelve cada módulo, y ha de seguir entregándola.
+#[test]
+fn modulo_envuelto() {
+    let d = carpeta("v8_modulo");
+    let usa = |js: &Path| {
+        let o = Command::new("timeout").args(["10", "node"]).arg(datos().join("v8/usa.js")).arg(js).stdin(Stdio::null()).output().unwrap();
+        assert!(o.status.success(), "{}: {}", js.display(), String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let bien = usa(&datos().join("v8/modulo.js"));
+    assert!(bien.contains("Pérez Juan: 8.50"), "{bien}");
+    for v in VERSIONES {
+        let s = decompilar(&std::fs::read(datos().join("v8").join(v).join("modulo.jsc")).unwrap()).unwrap();
+        let t = &s.archivos[0].texto;
+        assert!(t.contains("(function(exports, require, module, __filename, __dirname) {") && t.contains("require(\"path\")"), "{v}:\n{t}");
+        let p = d.join(format!("{v}.js"));
+        std::fs::write(&p, t).unwrap();
+        assert_eq!(usa(&p), bien, "{v}");
     }
 }
 

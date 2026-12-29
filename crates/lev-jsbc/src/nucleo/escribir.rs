@@ -44,6 +44,8 @@ pub struct Nat {
     pub propia: bool,
     /// Constructor que `class` da por hecho.
     pub defecto: bool,
+    /// Nombres para parámetros que no lo conservan.
+    pub params: &'static [&'static str],
     /// Casillas que se escriben con un nombre fijo (`#x`, el de la clase, el de la función) y no se declaran.
     pub fijas: FxHashMap<(u32, u32), String>,
     /// Nombres originales de las demás.
@@ -57,7 +59,6 @@ pub struct Modulo {
     globales: Vec<FxHashSet<String>>,
     decl: Vec<Declarado>,
     reservados: FxHashSet<String>,
-    pub notas: Vec<String>,
 }
 
 const PALABRAS: &[&str] = &["abstract", "arguments", "await", "async", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue", "debugger", "default", "delete", "do", "double", "else", "enum", "eval", "export", "extends", "false", "final", "finally", "float", "for", "function", "get", "goto", "if", "implements", "import", "in", "instanceof", "int", "interface", "let", "long", "native", "new", "null", "of", "package", "private", "protected", "public", "return", "set", "short", "static", "super", "switch", "synchronized", "this", "throw", "throws", "transient", "true", "try", "typeof", "undefined", "var", "void", "volatile", "while", "with", "yield", "NaN", "Infinity"];
@@ -106,7 +107,7 @@ impl Modulo {
         }) } } }
         for n in ["Object", "Reflect", "Symbol", "globalThis", "Array"] { reservados.insert(n.into()); }
         let n = funs.len();
-        Modulo { funs, fuera: vec![None; n], globales: vec![FxHashSet::default(); n], decl: (0..n).map(|_| Declarado::default()).collect(), reservados, notas: vec![] }
+        Modulo { funs, fuera: vec![None; n], globales: vec![FxHashSet::default(); n], decl: (0..n).map(|_| Declarado::default()).collect(), reservados }
     }
 
     /// Casillas exteriores de cada función, de dentro a fuera, y colocación de las declaraciones.
@@ -194,8 +195,6 @@ struct Marco {
     resto: Option<u32>,
     global: bool,
     asincrona: bool,
-    /// Etiquetas con nombre y destinos abiertos sin etiqueta: (etiqueta, es bucle).
-    abiertos: Vec<(Option<Eti>, bool)>,
     etiquetas: FxHashMap<Eti, String>,
     propios: Vec<String>,
     /// Sangría del cuerpo de la función.
@@ -315,7 +314,7 @@ impl<'a> Escritor<'a> {
     }
 
     fn marco(&mut self, f: u32, env: Option<Rc<Env>>) -> Marco {
-        Marco { f, env, locales: vec![], vars: FxHashMap::default(), params: vec![], nparams: 0, resto: None, global: false, asincrona: false, abiertos: vec![], etiquetas: FxHashMap::default(), propios: vec![], base: self.sangria }
+        Marco { f, env, locales: vec![], vars: FxHashMap::default(), params: vec![], nparams: 0, resto: None, global: false, asincrona: false, etiquetas: FxHashMap::default(), propios: vec![], base: self.sangria }
     }
 
     /// Crea los ámbitos locales y reparte nombres a parámetros, variables y casillas.
@@ -339,7 +338,7 @@ impl<'a> Escritor<'a> {
         ma.nparams = maxp.max(match ma.resto { Some(r) => r, None => fun.nparam.min(1000) });
         while (ma.params.len() as u32) < ma.nparams {
             let i = ma.params.len() as u32;
-            let base = pist_p.get(&i).cloned().unwrap_or_else(|| { let l = b"abcdefghijklmnopqrstuvwxyz"; (l[(i % 26) as usize] as char).to_string() });
+            let base = pist_p.get(&i).cloned().or_else(|| Some(fun.nat.as_ref()?.params.get(i as usize)?.to_string())).unwrap_or_else(|| { let l = b"abcdefghijklmnopqrstuvwxyz"; (l[(i % 26) as usize] as char).to_string() });
             let n = self.libre(&base);
             ma.propios.push(n.clone());
             ma.params.push(n);
@@ -688,6 +687,7 @@ impl<'a> Escritor<'a> {
                 self.sal.push(';');
             }
             St::Ex(e) => {
+                let e = if let Ex::Ayuda(Ay::Valor, v) = e && let [x] = &v[..] { x } else { e };
                 let n = self.sal.len();
                 self.ex(e, 0, ma);
                 // No puede empezar como un bloque, una declaración o una directiva.
@@ -708,7 +708,6 @@ impl<'a> Escritor<'a> {
                 if let Some(b) = b { self.sal.push_str(" = "); self.valor(b, n.as_deref(), ma) }
                 self.sal.push(';');
             }
-            St::FuncDecl(e) => { if let Ex::Func(g, en) = e { self.func(*g, en, ma, Forma::Declaracion) } }
             St::Cada(e, de, a, b, cu) => {
                 self.etiqueta(*e, cu, ma, true);
                 let b = if let Ex::Ayuda(Ay::IteradorA, o) = b { self.sal.push_str("for await ("); &o[0] } else { self.sal.push_str("for ("); b };
@@ -862,7 +861,7 @@ impl<'a> Escritor<'a> {
             Ex::Resto(n) => match ma.params.get(*n as usize) { Some(p) if ma.resto == Some(*n) => { let p = p.clone(); self.sal.push_str(&p) } _ => self.sal.push_str(&format!("[...arguments].slice({n})")) },
             Ex::Capturada => self.sal.push_str("undefined /* excepción */"),
             Ex::Un(o, a) => {
-                let s = match o { Uni::Neg => "-", Uni::Mas => "+", Uni::No => "!", Uni::NoBit => "~", Uni::Typeof => "typeof ", Uni::Void => "void ", Uni::Delete => "delete " };
+                let s = match o { Uni::Neg => "-", Uni::Mas => "+", Uni::No => "!", Uni::NoBit => "~", Uni::Typeof => "typeof ", Uni::Delete => "delete " };
                 self.sal.push_str(s);
                 let n = self.sal.len();
                 self.ex(a, 17, ma);

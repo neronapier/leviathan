@@ -82,7 +82,7 @@ impl Efecto {
             }
             Ex::Bin(Bin::IgE | Bin::NoIgE, a, b) => { self.suma(a, num); self.suma(b, num) }
             Ex::Bin(_, a, b) => { self.suma(a, num); self.suma(b, num); if !(simple(a, num) && simple(b, num)) { self.hace = true } }
-            Ex::Un(Uni::No | Uni::Typeof | Uni::Void, a) => match &**a { Ex::Global(_) => self.lee = true, a => self.suma(a, num) },
+            Ex::Un(Uni::No | Uni::Typeof, a) => match &**a { Ex::Global(_) => self.lee = true, a => self.suma(a, num) },
             Ex::Un(Uni::Neg | Uni::Mas | Uni::NoBit, a) => { self.suma(a, num); if !simple(a, num) { self.hace = true } }
             Ex::Log(_, a, b) => { self.suma(a, num); self.suma(b, num) }
             Ex::Cond(a, b, c) => { self.suma(a, num); self.suma(b, num); self.suma(c, num) }

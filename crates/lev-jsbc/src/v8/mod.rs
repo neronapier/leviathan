@@ -9,6 +9,7 @@ mod patrones;
 mod recuperar;
 mod tabla;
 
+use crate::nucleo::ast::{Ay, Ex, St};
 use crate::nucleo::escribir::{Escritor, Fun, Modulo, Nat, Tipo};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -156,6 +157,10 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
         notas.push(format!("{} funciones no están en el archivo: V8 las compila la primera vez que se llaman y al guardar la caché aún no lo había hecho. Con sus posiciones en el fuente original: {}{mas}", faltan.len(), faltan.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
     }
     let funs: Vec<Fun> = (0..total).into_par_iter().map(|i| funcion(&ar, i)).collect();
+    let mut funs = funs;
+    // Lo que Node envuelve alrededor de un módulo (y bytenode con él) entrega una función con estos cinco parámetros.
+    let modulo = funs.first().and_then(|f| f.cuerpo.as_ref().ok()).and_then(|c| if let Some(St::Ex(Ex::Ayuda(Ay::Valor, v))) = envuelto(c) && let [Ex::Func(g, _)] = v[..] { Some(g) } else { None });
+    if let Some(f) = modulo.and_then(|g| funs.get_mut(g as usize)) && f.nparam >= 5 && let Some(n) = &mut f.nat { n.params = &["exports", "require", "module", "__filename", "__dirname"] }
     let mut m = Modulo::nuevo(funs);
     m.enlazar();
     let (texto, mas) = Escritor::nuevo(&m, b.len().saturating_mul(64).clamp(16 << 20, 256 << 20)).programa(0, &[]);
@@ -171,6 +176,9 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
     if n > 40 { notas.push(format!("y {} avisos más", n - 40)) }
     Ok((texto, notas))
 }
+
+/// La única instrucción de un guion, esté o no dentro de un bloque.
+fn envuelto(l: &[St]) -> Option<&St> { match l { [St::Ambito(_), r @ ..] => envuelto(r), [St::Bloque(_, l)] => envuelto(l), [s] => Some(s), _ => None } }
 
 fn funcion(ar: &funciones::Archivo, i: usize) -> Fun {
     let f = &ar.funciones[i];

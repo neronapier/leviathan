@@ -29,7 +29,6 @@ pub const CAMPOS: Ex = Ex::Interna("%campos");
 pub struct Bajada {
     pub cuerpo: Cuerpo,
     /// Descripción de cada ámbito que crea la función.
-    pub locales: Vec<Rc<Info>>,
     pub nombres: Nombres,
     pub alias: FxHashMap<(u32, u32), u32>,
 }
@@ -489,8 +488,7 @@ impl B<'_> {
         bloques.push(primero);
         for x in &mut bloques[1..] { x.fin.sig_mut(&mut |s| if *s == 0 { *s = n }); x.man.iter_mut().for_each(|s| if *s == 0 { *s = n }) }
         self.sueltas(&mut bloques);
-        let locales = self.nom.locales.clone();
-        Ok(Bajada { cuerpo: Cuerpo { bloques, ambitos: self.ambitos, nvars: 0 }, locales, nombres: self.nom, alias: self.alias })
+        Ok(Bajada { cuerpo: Cuerpo { bloques, ambitos: self.ambitos, nvars: 0 }, nombres: self.nom, alias: self.alias })
     }
 
     /// Con `arguments` ligado a los parámetros, la casilla de cada uno es el propio parámetro.
@@ -646,7 +644,7 @@ impl B<'_> {
                     let sig = c.ins.get(k).ok_or("`typeof` sin terminar")?;
                     k += 1;
                     let x = Ex::Un(Uni::Typeof, Ex::Global(n).b());
-                    match sig.op { "TypeOf" => x, "TestTypeOf" => self.tipo(x, None, sig.a[0])?, _ => return Err("`typeof` de una global en una forma desconocida".into()) }
+                    match sig.op { "TypeOf" => x, "TestTypeOf" => self.tipo(x, sig.a[0])?, _ => return Err("`typeof` de una global en una forma desconocida".into()) }
                 }) }
                 "StaGlobal" => { let Ex::Str(n) = self.cadena(i.a[0])? else { return Err("global sin nombre".into()) }; ops.push(Op::Haz(Ex::Asigna(Ex::Global(n).b(), acc.b()))) }
                 "LdaModuleVariable" | "StaModuleVariable" => return Err("variables de un módulo ES, sin traducir".into()),
@@ -678,7 +676,7 @@ impl B<'_> {
                 "TestLessThan" => pon = binario(Bin::Men, self)?, "TestGreaterThan" => pon = binario(Bin::May, self)?, "TestLessThanOrEqual" => pon = binario(Bin::MenIg, self)?, "TestGreaterThanOrEqual" => pon = binario(Bin::MayIg, self)?,
                 "TestInstanceOf" => pon = binario(Bin::InstanceOf, self)?, "TestIn" => pon = binario(Bin::En, self)?,
                 "TestUndetectable" => pon = Some(Ex::Bin(Bin::Ig, acc.b(), Ex::Nulo.b())), "TestNull" => pon = Some(Ex::Bin(Bin::IgE, acc.b(), Ex::Nulo.b())), "TestUndefined" => pon = Some(Ex::Bin(Bin::IgE, acc.b(), Ex::Indef.b())),
-                "TestTypeOf" => pon = Some(self.tipo(Ex::Un(Uni::Typeof, acc.clone().b()), Some(acc), i.a[0])?),
+                "TestTypeOf" => pon = Some(self.tipo(Ex::Un(Uni::Typeof, acc.clone().b()), i.a[0])?),
                 "ToName" => { let v = ay(Ay::AClave, vec![acc]); if i.n > 0 { e.regs.remove(&i.a[0]); ops.push(Op::Pon(self.reg(i.a[0])?, v)) } else { pon = Some(v) } }
                 "ToNumber" => pon = Some(Ex::Un(Uni::Mas, acc.b())), "ToNumeric" => pon = Some(ay(Ay::ANumero, vec![acc])),
                 "ToString" => pon = Some(Ex::Plantilla(vec![cad(""), cad("")], vec![acc])),
@@ -701,7 +699,7 @@ impl B<'_> {
                         (n, _) => return Err(format!("función interna {n} sin traducir")),
                     });
                 }
-                "CallRuntime" => pon = self.interna(t.internas.get(i.a[0] as usize).copied().unwrap_or("?"), lista(i, 1)?, e, &mut ops, previa)?,
+                "CallRuntime" => pon = self.interna(t.internas.get(i.a[0] as usize).copied().unwrap_or("?"), lista(i, 1)?, e, &mut ops)?,
                 "CallRuntimeForPair" => return Err("usa `eval` o `with`: sus nombres no se pueden resolver sin ejecutar".into()),
                 "InvokeIntrinsic" => {
                     let a = self.regs(lista(i, 1)?, e)?;
@@ -836,19 +834,17 @@ impl B<'_> {
 
     fn regs(&self, v: Vec<i32>, e: &Estado) -> Result<Vec<Ex>, String> { v.into_iter().map(|r| self.lee(r, e)).collect() }
 
-    fn tipo(&self, x: Ex, v: Option<Ex>, k: i32) -> Result<Ex, String> {
+    fn tipo(&self, x: Ex, k: i32) -> Result<Ex, String> {
         let n = self.ar.m.t.typeof_.get(k as usize).copied().unwrap_or("Other");
         let n: &'static str = match n { "Number" => "number", "String" => "string", "Symbol" => "symbol", "Boolean" => "boolean", "BigInt" => "bigint", "Undefined" => "undefined", "Function" => "function", "Object" => "object", _ => return Ok(Ex::Bool(false)) };
-        let _ = v;
         Ok(Ex::Bin(Bin::IgE, x.b(), Ex::Str(cad(n)).b()))
     }
 
-    fn interna(&self, n: &str, l: Vec<i32>, e: &Estado, ops: &mut Vec<Op>, previa: Option<&Instr>) -> Result<Option<Ex>, String> {
+    fn interna(&self, n: &str, l: Vec<i32>, e: &Estado, ops: &mut Vec<Op>) -> Result<Option<Ex>, String> {
         let mut a = self.regs(l, e)?;
         let ay = |k: Ay, v: Vec<Ex>| Some(Ex::Ayuda(k, v));
         let nulo = |x: Ex| if x == Ex::Nulo { Ex::Indef } else { x };
         let lanza = |m: Ex| Ok(ay(Ay::ErrorTipo, vec![m]));
-        let _ = previa;
         Ok(match (n, a.len()) {
             ("DeclareGlobals", _) => {
                 // La lista va siempre en la constante que se cargó justo antes.

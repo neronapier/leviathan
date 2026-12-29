@@ -48,6 +48,6 @@ pub fn texto(a: Ay) -> (&'static str, &'static [Ay], &'static str) {
         RestoIter => ("$restoDe", &[Siguiente], "const $restoDe = (t) => { const a = []; while (true) { const x = $siguiente(t); if (t.fin) return a; a[a.length] = x; } };"),
         DeSinc => ("$deSinc", &[], "const $deSinc = (i) => (async function* () { yield* { [Symbol.iterator]: () => i }; })();"),
         // Se escriben con sintaxis o funciones corrientes.
-        Resto | Construye | Padre | CreaThis | Elige | Prototipo | LeeCon | PonCon | EsteSuelto | DefClase | PrivPar | PrivGet | PrivSet | IteradorA | SiguienteA | CierraA => ("", &[], ""),
+        Valor | Resto | Construye | Padre | Prototipo | LeeCon | PonCon | DefClase | PrivPar | PrivGet | PrivSet | IteradorA | SiguienteA | CierraA => ("", &[], ""),
     }
 }

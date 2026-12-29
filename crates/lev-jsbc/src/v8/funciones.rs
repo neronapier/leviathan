@@ -21,7 +21,6 @@ pub struct Codigo {
     pub constantes: Vec<Val>,
     /// (inicio, fin, destino, registro con el contexto).
     pub manejadores: Vec<(u32, u32, u32, i32)>,
-    pub registros: u32,
     /// Registro que recibe `new.target` o la generadora.
     pub nt: Option<i32>,
 }
@@ -38,16 +37,13 @@ pub struct Ambito {
     pub fin: i32,
     pub fuera: Option<Val>,
     pub modulo: Option<(Val, Vec<(Arc<[u16]>, i32)>)>,
-    pub simples: bool,
 }
 
 pub struct Funcion {
     pub obj: u32,
     pub nombre: Arc<[u16]>,
     pub clase: &'static str,
-    pub sintaxis: &'static str,
     pub estricta: bool,
-    pub nivel_superior: bool,
     /// `length` y parámetros formales sin `this`.
     pub largo: u32,
     pub formales: u32,
@@ -102,8 +98,8 @@ fn funcion(m: &Memoria, o: u32) -> Result<Funcion, String> {
     let formales = formales.saturating_sub(1);
     let largo = m.campo_n(o, S, "length")?;
     Ok(Funcion {
-        obj: o, nombre, clase: t.enumerado("FunctionKind", t.bits("SharedFunctionInfoFlags", "function_kind", fl)), sintaxis: t.enumerado("FunctionSyntaxKind", t.bits("SharedFunctionInfoFlags", "function_syntax_kind", fl)),
-        estricta: t.bits("SharedFunctionInfoFlags", "is_strict", fl) == 1, nivel_superior: t.bits("SharedFunctionInfoFlags", "is_top_level", fl) == 1,
+        obj: o, nombre, clase: t.enumerado("FunctionKind", t.bits("SharedFunctionInfoFlags", "function_kind", fl)),
+        estricta: t.bits("SharedFunctionInfoFlags", "is_strict", fl) == 1,
         largo: if largo == 0xffff { formales } else { largo }, formales, ambito, ini, fin, codigo,
     })
 }
@@ -116,7 +112,7 @@ pub fn ambito(m: &Memoria, v: Val) -> Result<Ambito, String> {
     let n = m.campo_n(o, "ScopeInfo", "context_local_count")? as usize;
     if n > m.palabras(o) * 1024 { return Err("ámbito dañado".into()) }
     let en_linea = n < 75;
-    let mut r = Ambito { tipo: t.enumerado("ScopeType", f("scope_type")), simples: f("has_simple_parameters") == 1, ..Default::default() };
+    let mut r = Ambito { tipo: t.enumerado("ScopeType", f("scope_type")), ..Default::default() };
     let cab = if f("has_context_extension_slot") == 1 { 3 } else { 2 };
     let hay_funcion = t.enumerado("VariableAllocationInfo", f("function_variable"));
     let posicion = matches!(r.tipo, "FUNCTION_SCOPE" | "SCRIPT_SCOPE" | "REPL_MODE_SCOPE" | "EVAL_SCOPE" | "MODULE_SCOPE" | "SHADOW_REALM_SCOPE") || r.tipo == "CLASS_SCOPE" && f("is_empty") == 0;
@@ -172,7 +168,7 @@ fn codigo(m: &Memoria, o: u32) -> Result<Codigo, String> {
     let marco = m.campo_n(o, B, "frame_size")? / 8;
     if marco > 1 << 20 { return Err("demasiados registros".into()) }
     Ok(Codigo {
-        ins, constantes, registros: marco, nt: (nt != 0).then_some(nt),
+        ins, constantes, nt: (nt != 0).then_some(nt),
         manejadores: h.chunks_exact(4).map(|c| (c[0], c[1], c[2] >> t.manejador, t.registro0.wrapping_sub(c[3] as i32))).collect(),
     })
 }

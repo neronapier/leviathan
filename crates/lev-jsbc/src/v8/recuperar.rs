@@ -3,7 +3,7 @@ use super::bajar::{Bajada, CAMPOS, FN, Nombres, SUPER, bajar};
 use super::funciones::{Archivo, Codigo, Funcion};
 use crate::nucleo::ast::*;
 use crate::nucleo::ir::{self, *};
-use crate::nucleo::{estructura, finales as fin, pulir};
+use crate::nucleo::{estructura, pulir};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Recuperada {
@@ -358,7 +358,7 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     ir::poda(&mut cuerpo.bloques);
     asienta(&mut cuerpo);
     #[cfg(feature = "traza")]
-    fin::vuelca(&cuerpo.bloques);
+    crate::nucleo::finales::vuelca(&cuerpo.bloques);
     let cons = f.clase.contains("Constructor");
     for x in &mut cuerpo.bloques {
         // `super(…)`, y el valor que devuelve un constructor si no dice otra cosa.
@@ -391,7 +391,7 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     ir::poda(&mut cuerpo.bloques);
     ir::propagar(&mut cuerpo);
     #[cfg(feature = "traza")]
-    fin::vuelca(&cuerpo.bloques);
+    crate::nucleo::finales::vuelca(&cuerpo.bloques);
     ir::manejadores_propios(&mut cuerpo.bloques);
     ir::fundir(&mut cuerpo);
     let mut l = estructura::estructurar(&mut cuerpo)?;
@@ -404,6 +404,17 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     pulir::pulir(&mut l, cuerpo.nvars);
     cierres(&mut l, &mut cuerpo.nvars)?;
     pulir::pulir(&mut l, cuerpo.nvars);
+    if principal {
+        // Un número o una variable sueltos no dicen nada; una función, una clase o un objeto son lo que el guion entrega.
+        fn valor(l: &mut [St]) {
+            for s in l {
+                if let St::Ex(x @ Ex::Ayuda(Ay::Valor, _)) = s && let Ex::Ayuda(_, v) = x && !matches!(v[..], [Ex::Func(..) | Ex::Clase(_) | Ex::Objeto(_)]) { *x = v.pop().unwrap_or(Ex::Indef) }
+                s.listas_mut(&mut |l| valor(l));
+            }
+        }
+        valor(&mut l);
+        pulir::pulir(&mut l, cuerpo.nvars);
+    }
     l.splice(0..0, declara);
     if f.clase.contains("AsyncGenerator") || f.clase.contains("AsyncConciseGenerator") {
         fn quita(l: &mut [St]) { for s in l { if let St::Ret(Some(e)) = s && let Ex::Await(x) = e { *e = x.toma() } s.listas_mut(&mut |l| quita(l)) } }
@@ -472,7 +483,7 @@ fn programa(l: &mut Vec<St>, declara: &mut Vec<St>) {
                 St::Ret(e) => {
                     let e = e.take().filter(|e| ultimo && *e != Ex::Indef && !matches!(e, Ex::Var(v) if solo.contains(v)));
                     l[i] = St::Rompe(Some(TODO));
-                    if let Some(e) = e { l.insert(i, St::Ex(e)); i += 1 }
+                    if let Some(e) = e { l.insert(i, St::Ex(Ex::Ayuda(Ay::Valor, vec![e]))); i += 1 }
                 }
                 s => s.listas_mut(&mut |l| cambia(l, solo, fin)),
             }
