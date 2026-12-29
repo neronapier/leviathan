@@ -24,11 +24,13 @@ pub struct Opciones {
     pub demostrar: bool,
     /// Tratar el archivo como código máquina sin formato.
     pub bruto: Option<crate::bruto::Bruto>,
+    /// La que ha dado el usuario para lo que esté cifrado. No se guarda en ningún sitio.
+    pub clave: Option<lev_paquetes::Clave>,
 }
 impl Default for Opciones {
     // Valores provisionales: se calibrarán en el estudio piloto.
     fn default() -> Self {
-        Self { entradas: 200, min_validas: 30, min_cobertura: 1.0, saturar: false, demostrar: true, bruto: None }
+        Self { entradas: 200, min_validas: 30, min_cobertura: 1.0, saturar: false, demostrar: true, bruto: None, clave: None }
     }
 }
 

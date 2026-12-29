@@ -264,7 +264,7 @@ impl App {
         if r.repetir && let Some(o) = self.vista().and_then(|v| self.origenes.get(&v.doc.dir)).cloned() {
             let de = self.funcion.and_then(|f| Some(self.vista()?.programa()?.funciones.get(f)?.dir)).unwrap_or(0);
             let e = self.error.take();
-            self.repetir(o.ruta, o.bruto, Some(de), ctx);
+            self.repetir(o.ruta, o.bruto, Some(de), None, ctx);
             self.error = e;
         }
     }

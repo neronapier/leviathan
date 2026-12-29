@@ -80,6 +80,7 @@ fn tipo_y_formato(b: &[u8]) -> Option<(String, String)> {
 
 /// Ficha de un juego hecho con un motor conocido.
 pub fn de_juego(d: &lev_juegos::Deteccion) -> Ficha {
+    use lev_juegos::Motor::*;
     let motor = crate::juegos::nombre(d.motor);
     Ficha {
         formato: format!("Juego de {motor}"),
@@ -89,14 +90,17 @@ pub fn de_juego(d: &lev_juegos::Deteccion) -> Ficha {
         lenguaje: crate::juegos::lenguaje(d.motor).into(),
         pistas: d.evidencias.clone(),
         proteccion: (!d.cifrado.is_empty()).then(|| d.cifrado.join("; ")),
-        decompilable: "Se abren sus contenedores: guiones, escenas y recursos".into(),
+        decompilable: match d.motor {
+            Unreal | Godot | Cocos if !d.cifrado.is_empty() => "Se abren sus contenedores; lo cifrado, si das la clave del juego".into(),
+            _ => "Se abren sus contenedores: guiones, escenas y recursos".into(),
+        },
     }
 }
 
 /// Ficha de un contenedor suelto de Unreal.
 pub fn de_contenedor(c: lev_juegos::unreal::suelto::Contenedor) -> Ficha {
     let decompilable = match (&c.cifrado, &c.entrada) {
-        (Some(_), _) => "No: está cifrado".into(),
+        (Some(_), Ok(_)) => "Está cifrado: se extrae si das la clave del juego".into(),
         (_, Err(e)) => format!("No: {e}"),
         _ => "No es código compilado: se extraen sus Blueprints, mallas, texturas, sonidos y textos".into(),
     };

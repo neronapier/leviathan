@@ -71,30 +71,32 @@ fn propios(b: &[u8]) -> Option<Vec<(usize, usize)>> {
     Some(v)
 }
 
-/// Lo que se puede encontrar un poco más adentro, detrás de una configuración o de un relleno.
-const DENTRO: [&[u8]; 6] = [b"7z\xbc\xaf\x27\x1c", b"PK\x03\x04", b"MSCF", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"HM3W", b"MPQ\x1a"];
-/// Lo que se reconoce y todavía no se abre.
-const SOLO_NOMBRE: [(&[u8], &str); 6] = [
-    (b"\xef\xbe\xad\xdeNullsoftInst", "instalador de NSIS, que todavía no se abre"),
-    (b"Inno Setup Setup Data", "instalador de Inno Setup, que todavía no se abre"),
+/// Lo que solo quiere decir algo detrás de un programa; lo demás está en la tabla de firmas.
+const SOLO_AQUI: [(&[u8], &str); 2] = [
     (b"zlb\x1a", "instalador de Inno Setup, que todavía no se abre"),
-    (b"Rar!\x1a\x07", "archivo RAR, que todavía no se abre"),
-    (b"~Module signature appended~", "firma del módulo"),
     (b"\xfe\xed\xfa\xce\xca\xfe\xba\xbe", "datos de depuración"),
 ];
+/// Va en medio de una frase; las siglas se quedan como están.
+fn minuscula(t: &str) -> String {
+    let mut l = t.chars();
+    match (l.next(), l.clone().next()) { (Some(a), Some(b)) if b.is_lowercase() => a.to_lowercase().chain(l).collect(), _ => t.into() }
+}
 fn que_es(b: &[u8], desde: usize, hasta: usize) -> (String, Option<usize>) {
     let r = &b[desde..hasta];
     let cerca = &r[..r.len().min(1 << 20)];
     let sin_relleno = desde + r.iter().position(|c| *c != 0).unwrap_or(0);
-    let mut sitios: Vec<usize> = DENTRO.iter().flat_map(|m| memmem::find_iter(cerca, m).take(4)).map(|i| desde + i).collect();
-    sitios.sort_unstable();
+    // Un poco más adentro, detrás de una configuración o de un relleno.
+    let hallados = crate::firmas::dentro(cerca, 64);
+    let sitios = hallados.iter().filter(|x| x.1.se_extrae()).map(|x| desde + x.0);
     // Las posiciones de un MPQ cuentan desde un múltiplo de 512 del archivo.
     for i in [desde, sin_relleno].into_iter().chain(sitios) {
         if let Some(f) = lev_paquetes::reconocer(&b[i..hasta]) { return (f.into(), Some(i)) }
     }
     let t = crate::identificar::identificar_bytes(&b[sin_relleno..hasta]);
     if matches!(t.clase, crate::identificar::Clase::Nativo | crate::identificar::Clase::Bytecode) && !t.motor.is_some_and(|m| m.nombre == "lev-js") { return (format!("otro programa ({})", t.formato), Some(sin_relleno)) }
-    if let Some(x) = SOLO_NOMBRE.iter().find(|x| memmem::find(cerca, x.0).is_some()) { return (x.1.into(), None) }
+    let primera = crate::firmas::de(&b[sin_relleno..hasta]).into_iter().chain(hallados.iter().map(|x| x.1)).find(|f| f.no_se_extrae() || f.grupo == crate::firmas::Grupo::Programa);
+    if let Some(f) = primera { return (if f.no_se_extrae() { format!("{}, que todavía no se abre", minuscula(f.nombre)) } else { minuscula(f.nombre) }, None) }
+    if let Some(x) = SOLO_AQUI.iter().find(|x| memmem::find(cerca, x.0).is_some()) { return (x.1.into(), None) }
     let r = &b[sin_relleno..hasta];
     if let Some(f) = lev_recursos::reconocer(r) { return (f.into(), Some(sin_relleno)) }
     if crate::identificar::parece(r).is_some_and(|x| x.0 == "Texto") { return ("texto".into(), None) }

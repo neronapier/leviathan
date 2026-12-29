@@ -18,8 +18,9 @@ const VISTAZO: Duration = Duration::from_secs(30);
 pub const CIERRE: Duration = Duration::from_secs(4);
 
 fn orden(motor: &Path) -> Command {
-    #[allow(unused_mut)]
     let mut o = Command::new(motor);
+    // La clave de un archivo cifrado no es para nadie más.
+    o.env_remove("LEVIATHAN_CLAVE");
     #[cfg(windows)]
     {
         // Sin ventana de consola.

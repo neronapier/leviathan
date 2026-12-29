@@ -52,7 +52,7 @@ pub struct Servidor {
 fn programa(p: &Path) -> Command {
     let mut c = Command::new(p);
     // Lo que tenga puesto el usuario para los suyos no es para este.
-    for (k, _) in std::env::vars_os() { if k.to_string_lossy().starts_with("LLAMA_") { c.env_remove(k); } }
+    for (k, _) in std::env::vars_os() { if k.to_string_lossy().starts_with("LLAMA_") || k == "LEVIATHAN_CLAVE" { c.env_remove(k); } }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
