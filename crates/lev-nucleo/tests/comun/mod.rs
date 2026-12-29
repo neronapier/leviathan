@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use std::sync::RwLock;
 
 mod abi;
+pub mod enlazar;
 pub mod muta;
 
 pub struct Prog {

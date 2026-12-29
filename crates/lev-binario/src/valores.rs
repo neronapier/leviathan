@@ -2,6 +2,7 @@
 //! que forma el código, valores leídos de la GOT y pasos del cálculo de una tabla de salto.
 
 use crate::analisis::{Contexto, Flujo, Tabla};
+use rustc_hash::FxHashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Valor {
@@ -44,12 +45,14 @@ pub struct Registros {
     /// Lo que valen LR y CTR (PowerPC).
     pub enlace: Option<Valor>,
     pub cuenta: Option<Valor>,
+    /// Lo que valen al llegar a cada destino de un salto: lo que tienen en común los saltos ya vistos (m68k).
+    llegan: FxHashMap<u64, [Option<Valor>; REGISTROS]>,
     masc: u64,
 }
 
 impl Registros {
     pub fn nuevo(bits: u8) -> Self {
-        Registros { r: [None; REGISTROS], ultima: [None; REGISTROS], escrito: 0, fijos: 0, altos: 0, cota: None, cmp: None, it: 0, gp: None, marco: vec![], fp: false, enlace: None, cuenta: None, masc: if bits == 32 { 0xffff_ffff } else { u64::MAX } }
+        Registros { r: [None; REGISTROS], ultima: [None; REGISTROS], escrito: 0, fijos: 0, altos: 0, cota: None, cmp: None, it: 0, gp: None, marco: vec![], fp: false, enlace: None, cuenta: None, llegan: FxHashMap::default(), masc: if bits == 32 { 0xffff_ffff } else { u64::MAX } }
     }
     /// Valor que un registro trae al entrar en la función.
     pub fn trae(&mut self, n: usize, v: u64) {
@@ -62,6 +65,16 @@ impl Registros {
         self.escrito = 0;
         (self.cota, self.cmp, self.it) = (None, None, 0);
         (self.enlace, self.cuenta) = (None, None);
+    }
+    /// Anota lo que valen al saltar a `d`; `None`, a los casos de una tabla.
+    pub fn anota(&mut self, d: Option<u64>) {
+        let r = self.r;
+        self.llegan.entry(d.unwrap_or(u64::MAX)).and_modify(|v| v.iter_mut().zip(&r).for_each(|(a, b)| if *a != *b { *a = None })).or_insert(r);
+    }
+    /// Empieza un camino nuevo en un destino, con lo anotado.
+    pub fn llega(&mut self, d: u64) {
+        self.olvida();
+        if let Some(r) = self.llegan.get(&d).or_else(|| self.llegan.get(&u64::MAX)) { self.r = *r }
     }
     /// Una llamada pisa los registros de la máscara.
     pub fn llamada(&mut self, volatiles: u32) {

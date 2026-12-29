@@ -115,6 +115,25 @@ static inline int64_t real80_a_int64(long double x) { return x >= -9223372036854
 #define roundevenl(x) __builtin_roundevenl(x)
 #endif
 
+/* Estado y control de coma flotante: fcsr, FPSCR o FCSR. En otro procesador es una variable que las operaciones no cambian. */
+#if defined(__riscv_flen)
+static inline uint32_t leer_estado_fp(void) { unsigned long r; __asm__ volatile("frcsr %0" : "=r"(r)); return (uint32_t)r; }
+static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("fscsr %0" : : "r"((unsigned long)x)); }
+#elif defined(__arm__) && defined(__ARM_FP)
+static inline uint32_t leer_estado_fp(void) { uint32_t r; __asm__ volatile("vmrs %0, fpscr" : "=r"(r)); return r; }
+static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("vmsr fpscr, %0" : : "r"(x)); }
+#elif defined(__powerpc__) && !defined(_SOFT_FLOAT)
+static inline uint32_t leer_estado_fp(void) { double r; __asm__ volatile("mffs %0" : "=d"(r)); return (uint32_t)double_bits(r); }
+static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("mtfsf 255, %0" : : "d"(bits_double(x))); }
+#elif defined(__mips_hard_float)
+static inline uint32_t leer_estado_fp(void) { uint32_t r; __asm__ volatile("cfc1 %0, $31" : "=r"(r)); return r; }
+static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("ctc1 %0, $31" : : "r"(x)); }
+#else
+static _Thread_local uint32_t estado_fp_simulado;
+static inline uint32_t leer_estado_fp(void) { return estado_fp_simulado; }
+static inline void fijar_estado_fp(uint32_t x) { estado_fp_simulado = x; }
+#endif
+
 /* Funciones que devuelven varios valores, como las de Go: E enteros y F de coma flotante. */
 #define VARIOS(E, F) typedef struct { uint64_t e[E]; double f[F]; } varios_##E##_##F;
 #define VARIOS_F(E) VARIOS(E, 0) VARIOS(E, 1) VARIOS(E, 2) VARIOS(E, 3) VARIOS(E, 4) VARIOS(E, 5) VARIOS(E, 6) VARIOS(E, 7) VARIOS(E, 8) \

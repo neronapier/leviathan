@@ -30,6 +30,18 @@ impl Memoria for Mem {
     }
 }
 
+/// Sitio de los registros de prueba con el estado de coma flotante, y sus bits que se comparan.
+const ESTADO: usize = Reg::TOTAL - 1;
+const BITS: u64 = 0xff;
+/// ¿Lee o cambia el estado de coma flotante?
+fn de_estado(p: u32) -> bool {
+    p & 0x7f == 0x73 && p >> 12 & 3 != 0 && matches!(p >> 20, 1..=3)
+}
+fn estado_inicial(r: &Regs, ptr: u8, mayor: bool) -> impl Iterator<Item = (u64, u8)> {
+    let v = r[ESTADO] as u32;
+    let b = if mayor { v.to_be_bytes() } else { v.to_le_bytes() };
+    (0..4).map(move |i| (estado_fp(ptr) + i as u64, b[i]))
+}
 fn oraculo(code: &[u32], x: Xlen, regs: &Regs) -> Option<(Regs, u64, BTreeMap<u64, u8>)> {
     let modo = if x == Xlen::X32 { Mode::RISCV32 } else { Mode::RISCV64 };
     let mut u = Unicorn::new_with_data(Arch::RISCV, modo, Vec::<(u64, usize)>::new()).unwrap();
@@ -49,6 +61,7 @@ fn oraculo(code: &[u32], x: Xlen, regs: &Regs) -> Option<(Regs, u64, BTreeMap<u6
         u.reg_write(V::X0 as i32 + i as i32, regs[Reg::x(i).0 as usize]).unwrap();
         u.reg_write(V::F0 as i32 + i as i32, regs[Reg::v(i, false).0 as usize]).unwrap();
     }
+    if de_estado(code[0]) { u.reg_write(V::FCSR, regs[ESTADO]).unwrap() }
     u.emu_start(IP, u64::MAX, 0, code.len()).ok()?;
     let mut s = *regs;
     for i in 0..32 {
@@ -67,6 +80,11 @@ fn oraculo(code: &[u32], x: Xlen, regs: &Regs) -> Option<(Regs, u64, BTreeMap<u6
         u.mem_read(d, &mut b).unwrap();
         m.extend(b.into_iter().enumerate().map(|(i, x)| (d + i as u64, x)));
     }
+    if de_estado(p) {
+        let mut r = [0; Reg::TOTAL];
+        r[ESTADO] = u.reg_read(V::FCSR).unwrap() & BITS;
+        m.extend(estado_inicial(&r, if x == Xlen::X32 { 32 } else { 64 }, false));
+    }
     Some((s, pc, m))
 }
 
@@ -79,6 +97,7 @@ fn registros(p: u32, x: Xlen, s: u64) -> Regs {
     const F: [f64; 22] = [0.0, -0.0, 1.0, -1.5, 3e9, f64::INFINITY, f64::NEG_INFINITY, 1e300, 0.5, 2.5, -0.5, 0.49999999999999994,
         2147483648.0, -2147483648.0, 4294967295.5, 9223372036854775808.0, -9223372036854775808.0, 18446744073709551616.0, 1e-310, f64::NAN, -2.5, 16777217.0];
     let mut r = [0u64; Reg::TOTAL];
+    r[ESTADO] = mez(s ^ 5) & BITS;
     for i in 0..32u8 {
         let z = mez(s ^ (i as u64) << 40);
         let v = match z % 6 {
@@ -140,6 +159,7 @@ fn nan_igual(a: u64, b: u64) -> bool {
 
 fn propio(code: &[u32], x: Xlen, r0: &Regs) -> Option<(Regs, u64, BTreeMap<u64, u8>)> {
     let (mut r, mut m, mut pc) = (*r0, Mem::default(), IP);
+    if de_estado(code[0]) { m.0.extend(estado_inicial(r0, if x == Xlen::X32 { 32 } else { 64 }, false)) }
     let mut aqui = IP;
     for p in code {
         let mut g = Grafo::default();
@@ -351,6 +371,18 @@ fn nan_segun_la_especificacion() {
         assert_eq!(f(p, snan, uno)[v3], uno);
         assert_eq!(f(p, uno, snan)[v3], uno);
         assert_eq!(f(p, snan, snan)[v3], canon);
+    }
+}
+
+/// fcsr, frm y fflags, de todas las formas.
+#[test]
+fn estado_de_coma_flotante() {
+    for i in 0..6000u64 {
+        let p = (mez(i) as u32 & 0xf_ff80) | [1, 2, 3, 5, 6, 7][i as usize % 6] << 12 | (1 + i as u32 / 6 % 3) << 20 | 0x73;
+        let p = if i % 5 == 0 { p & !0xf_8000 } else { p };
+        for x in [Xlen::X32, Xlen::X64] {
+            assert_eq!(compara(&[p], x, &registros(p, x, mez(i ^ 0x55))), None, "{p:08x} {x:?}");
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-//! Semántica de SPARC: V8 (32 bits) y V9 (64 bits), siempre con el byte de más peso primero. Decodificador propio.
+//! Semántica de SPARC: V8, V8+ (V9 en programas de 32 bits) y V9 de 64, siempre con el byte de más peso primero. Decodificador propio.
 //!
 //! Un salto y su ranura de retardo se traducen juntos, como una instrucción de 8 bytes; si la ranura solo se ejecuta al
 //! saltar, en dos partes.
@@ -22,6 +22,8 @@ type R<X> = Result<X, NoSoportada>;
 pub struct Modo {
     /// V9 con registros y direcciones de 64 bits.
     pub x64: bool,
+    /// Con las instrucciones de V9; en 32 bits (V8+), salvo las que necesitan registros enteros de 64.
+    pub v9: bool,
 }
 /// Registro Y: mitad alta de los productos y dividendos de 32 bits.
 pub const Y: Reg = Reg(160);
@@ -68,6 +70,11 @@ impl V<'_> {
     fn un(&mut self, o: U, a: Id, w: u8) -> Id { self.t.g.un(o, a, w) }
     fn si(&mut self, c: Id, a: Id, b: Id) -> Id { self.t.g.si(c, a, b) }
     fn n_o(&mut self, a: Id) -> Id { self.t.g.no(a) }
+    /// Para lo que usa registros enteros de 64 bits.
+    fn exige64(&self) -> R<()> {
+        self.exige(!self.m.v9 || self.m.x64, "registros de 64 bits en un programa de 32")?;
+        self.exige(self.m.x64, "sin asignar")
+    }
     fn rd(&self) -> u32 { self.c(29, 25) }
     fn rs1(&self) -> u32 { self.c(18, 14) }
     fn rs2(&self) -> u32 { self.c(4, 0) }
@@ -176,7 +183,7 @@ impl V<'_> {
         match cual {
             0..=3 => Ok(self.cond_real(c, cual)),
             4 => Ok(self.cond(c, false)),
-            6 => { self.exige(self.m.x64, "condiciones de 64 bits")?; Ok(self.cond(c, true)) }
+            6 => { self.exige64()?; Ok(self.cond(c, true)) }
             _ => self.no("sin asignar"),
         }
     }
@@ -208,7 +215,7 @@ impl V<'_> {
     // ---- Coma flotante ----
     /// Registro doble que codifica un campo de 5 bits: en V9, el bit bajo es el 5.
     fn doble(&self, n: u32) -> R<Reg> {
-        self.exige(self.m.x64 || n & 1 == 0, "registro real impar")?;
+        self.exige(self.m.v9 || n & 1 == 0, "registro real impar")?;
         Ok(Reg::v(((n & 0x1e | (n & 1) << 5) / 2) as u8, false))
     }
     fn lee_f(&mut self, n: u32, w: u8) -> R<Id> {
@@ -247,7 +254,7 @@ impl V<'_> {
             0x01 | 0x02 | 0x05 | 0x06 | 0x09 | 0x0a | 0x29 | 0x2a => {
                 self.exige(rs1 == 0, "campo reservado")?;
                 // En V8 solo existen las de un registro simple.
-                self.exige(self.m.x64 || w == 32 || o > 0x20, "sin asignar")?;
+                self.exige(self.m.v9 || w == 32 || o > 0x20, "sin asignar")?;
                 let a = self.lee_f(rs2, w)?;
                 match o >> 2 { 0 => a, 1 => self.fneg(a), 2 => self.fabs(a), _ => self.un(U::FSqrt, a, w) }
             }
@@ -262,7 +269,7 @@ impl V<'_> {
             }
             0x81 | 0x82 | 0x84 | 0x88 | 0xc4 | 0xc6 | 0xc8 | 0xc9 | 0xd1 | 0xd2 => {
                 self.exige(rs1 == 0, "campo reservado")?;
-                self.exige(self.m.x64 || o > 0x90, "sin asignar")?;
+                self.exige(self.m.v9 || o > 0x90, "sin asignar")?;
                 match o {
                     0x81 | 0x82 => { let a = self.lee_f(rs2, w)?; self.a_int(a, 64) }
                     0xd1 | 0xd2 => { let a = self.lee_f(rs2, w)?; self.a_int(a, 32) }
@@ -277,12 +284,36 @@ impl V<'_> {
         };
         self.escribe_f(rd, v)
     }
+    /// Operaciones lógicas de VIS: los compiladores ponen así a cero un registro real o copian uno.
+    fn vis_logica(&mut self) -> R<()> {
+        let o = self.c(13, 5);
+        let w = if o & 1 == 1 { 32 } else { 64 };
+        // Los bits del código dicen con qué pares de bits de los operandos sale un uno: (0,0), (1,0), (0,1) y (1,1).
+        let k = o >> 1 & 15;
+        let (niega, k) = if matches!(k, 1 | 3 | 5 | 7 | 9 | 15) { (true, 15 - k) } else { (false, k) };
+        let a = if matches!(k, 0 | 12) { self.k(0, w) } else { self.lee_f(self.rs1(), w)? };
+        let b = if matches!(k, 0 | 10) { self.k(0, w) } else { self.lee_f(self.rs2(), w)? };
+        let (na, nb) = (self.un(U::Not, a, w), self.un(U::Not, b, w));
+        let v = match k {
+            2 => self.op(B::And, a, nb),
+            4 => self.op(B::And, na, b),
+            6 => self.op(B::Xor, a, b),
+            8 => self.op(B::And, a, b),
+            11 => self.op(B::Or, a, nb),
+            13 => self.op(B::Or, na, b),
+            14 => self.op(B::Or, a, b),
+            10 => a,
+            _ => b,
+        };
+        let v = if niega { self.un(U::Not, v, w) } else { v };
+        self.escribe_f(self.rd(), v)
+    }
     fn fpop2(&mut self) -> R<()> {
         let (rd, rs1, rs2, o) = (self.rd(), self.rs1(), self.rs2(), self.c(13, 5));
         let w = match o & 3 { 1 => 32, 2 => 64, _ => return self.no(if o & 3 == 3 { "coma flotante de 128 bits" } else { "sin asignar" }) };
         match o {
             0x51 | 0x52 | 0x55 | 0x56 => {
-                self.exige(rd < if self.m.x64 { 4 } else { 1 }, "sin asignar")?;
+                self.exige(rd < if self.m.v9 { 4 } else { 1 }, "sin asignar")?;
                 let (a, b) = (self.lee_f(rs1, w)?, self.lee_f(rs2, w)?);
                 let v = [self.op(B::FLt, a, b), self.op(B::FLt, b, a), self.op(B::FDesord, a, b), self.op(B::FEq, a, b)];
                 for (i, x) in v.into_iter().enumerate() {
@@ -292,13 +323,14 @@ impl V<'_> {
                 }
                 return Ok(());
             }
-            _ if !self.m.x64 => return self.no("sin asignar"),
+            _ if !self.m.v9 => return self.no("sin asignar"),
             _ => {}
         }
         // Copias condicionales de V9.
         let c = if o & 0x3f < 4 && !self.b(18) {
             self.cond9(self.c(17, 14), self.c(13, 11))?
         } else if o & 0x1c == 4 && !self.b(13) {
+            self.exige64()?;
             let a = self.lee(rs1, 64);
             self.cond_reg(self.c(12, 10), a)?
         } else {
@@ -312,7 +344,7 @@ impl V<'_> {
     fn estado(&mut self, d: Id, x: bool, pone: bool) -> R<()> {
         /// Excepciones, trampas habilitadas y redondeo.
         const RESTO: u64 = 0xcf80_03ff;
-        self.exige(!x || self.m.x64, "sin asignar")?;
+        self.exige(!x || self.m.v9, "sin asignar")?;
         let p = self.w;
         let cuantas = if x { 4 } else { 1 };
         let sitio = |n: u32| if n == 0 { 10 } else { 30 + 2 * n as u64 };
@@ -500,7 +532,7 @@ impl V<'_> {
         // Desplazamientos: con el bit 12, de 64 bits.
         if (0x25..=0x27).contains(&o) {
             let x = self.b(12);
-            self.exige(!x || self.m.x64, "sin asignar")?;
+            if x { self.exige64()? }
             self.exige(self.c(11, if self.b(13) { if x { 6 } else { 5 } } else { 5 }) == 0, "campo reservado")?;
             // SLL desplaza los 64 bits aunque cuente módulo 32.
             let e = if x || o == 0x25 { w } else { 32 };
@@ -514,6 +546,7 @@ impl V<'_> {
         match o {
             0x34 => { self.fpop1()?; return Ok(None) }
             0x35 => { self.fpop2()?; return Ok(None) }
+            0x36 if self.m.v9 && self.c(13, 5) >> 5 == 3 => { self.vis_logica()?; return Ok(None) }
             0x36 | 0x37 => return self.no("extensión del procesador (VIS o parecida)"),
             0x3a => return self.trampa(),
             _ => {}
@@ -540,7 +573,7 @@ impl V<'_> {
                 }
             }
             0x09 | 0x0d | 0x2d => {
-                self.exige(self.m.x64, "sin asignar")?;
+                self.exige64()?;
                 let (a, b) = (self.lee(rs1, 64), self.op2(64));
                 match o {
                     9 => self.op(B::Mul, a, b),
@@ -560,7 +593,7 @@ impl V<'_> {
                 0 => { self.exige(self.c(13, 0) == 0, "campo reservado")?; let y = self.t.g.reg(Y); self.un(U::Trunc, y, w) }
                 // STBAR y MEMBAR: un solo hilo.
                 15 if rd == 0 => return Ok(None),
-                5 if self.m.x64 => self.k(self.dir, 64),
+                5 if self.m.v9 => self.k(self.dir, w),
                 _ => return self.no("registro de estado"),
             },
             0x30 if rd == 0 => {
@@ -571,22 +604,25 @@ impl V<'_> {
                 return Ok(None);
             }
             0x30 => return self.no("registro de estado"),
-            0x2b if self.m.x64 => return Ok(None),
+            0x2b if self.m.v9 => return Ok(None),
             0x2c | 0x2f => {
-                self.exige(self.m.x64, "sin asignar")?;
+                self.exige(self.m.v9, "sin asignar")?;
                 let (c, b);
                 if o == 0x2c {
                     c = self.cond9(self.c(17, 14), self.c(12, 11) | (self.b(18) as u32) << 2)?;
-                    b = if self.b(13) { let i = self.cs(10, 0) as u64; self.k(i, 64) } else { self.exige(self.c(10, 5) == 0, "campo reservado")?; self.lee(self.rs2(), 64) };
+                    b = if self.b(13) { let i = self.cs(10, 0) as u64; self.k(i & masc(w), w) } else { self.exige(self.c(10, 5) == 0, "campo reservado")?; self.lee(self.rs2(), w) };
                 } else {
+                    self.exige64()?;
                     let a = self.lee(rs1, 64);
                     c = self.cond_reg(self.c(12, 10), a)?;
-                    b = if self.b(13) { let i = self.cs(9, 0) as u64; self.k(i, 64) } else { self.exige(self.c(9, 5) == 0, "campo reservado")?; self.lee(self.rs2(), 64) };
+                    b = if self.b(13) { let i = self.cs(9, 0) as u64; self.k(i & masc(w), w) } else { self.exige(self.c(9, 5) == 0, "campo reservado")?; self.lee(self.rs2(), w) };
                 }
-                let d = self.lee(rd, 64);
+                let d = self.lee(rd, w);
                 self.si(c, b, d)
             }
-            0x2e if self.m.x64 && rs1 == 0 => { let a = self.op2(64); self.un(U::Popcnt, a, 64) }
+            0x2e if self.m.v9 && rs1 == 0 => {
+                self.exige64()?;
+                let a = self.op2(64); self.un(U::Popcnt, a, 64) }
             0x3b => return Ok(None),
             0x3c | 0x3d => {
                 let (a, b) = (self.lee(rs1, w), self.op2(w));
@@ -601,15 +637,17 @@ impl V<'_> {
         Ok(None)
     }
     fn memoria(&mut self) -> R<()> {
-        let (rd, o, x64) = (self.rd(), self.c(24, 19), self.m.x64);
+        let (rd, o) = (self.rd(), self.c(24, 19));
         match o {
             0x00..=0x07 | 0x0d | 0x0f | 0x20 | 0x21 | 0x23 | 0x24 | 0x25 | 0x27 | 0x09 | 0x0a => {}
-            0x08 | 0x0b | 0x0e | 0x2d => self.exige(x64, "sin asignar")?,
+            0x08 | 0x0b | 0x0e => self.exige64()?,
+            0x2d => self.exige(self.m.v9, "sin asignar")?,
             0x22 | 0x26 | 0x32 | 0x36 => return self.no("coma flotante de 128 bits"),
             0x3c | 0x3e => {
                 // Solo sobre la memoria corriente.
                 self.exige(!self.b(13) && self.c(12, 5) == 0x80, "espacio de direcciones alternativo")?;
-                self.exige(x64, "sin asignar")?;
+                self.exige(self.m.v9, "sin asignar")?;
+                if o == 0x3e { self.exige64()? }
                 let w = if o == 0x3c { 32 } else { 64 };
                 let d = self.lee(self.rs1(), 64);
                 let (ant, b, n) = (self.lee_mem(d, w), self.lee(self.rs2(), w), self.lee(rd, w));
@@ -668,7 +706,7 @@ impl V<'_> {
         match (self.c(31, 30), self.c(24, 22)) {
             (0, o @ (1 | 2 | 5 | 6)) => {
                 let v9 = matches!(o, 1 | 5);
-                self.exige(!v9 || self.m.x64, "sin asignar")?;
+                self.exige(!v9 || self.m.v9, "sin asignar")?;
                 let c = self.c(28, 25);
                 s.destino = Ok(cerca(if v9 { self.cs(18, 0) } else { self.cs(21, 0) }));
                 let cual = self.c(21, 20);
@@ -686,7 +724,8 @@ impl V<'_> {
                 }
             }
             (0, 3) => {
-                self.exige(self.m.x64 && !self.b(28), "sin asignar")?;
+                self.exige(!self.b(28), "sin asignar")?;
+                self.exige64()?;
                 s.destino = Ok(cerca(signo((self.c(21, 20) << 14 | self.c(13, 0)) as u64, 16)));
                 let a = self.lee(self.rs1(), 64);
                 s.c = Some(self.cond_reg(self.c(27, 25), a)?);
@@ -697,7 +736,7 @@ impl V<'_> {
             }
             (2, _) if matches!(self.c(24, 19), 0x38 | 0x39) => {
                 s.recupera = self.b(19);
-                self.exige(!s.recupera || self.m.x64, "sin asignar")?;
+                self.exige(!s.recupera || self.m.v9, "sin asignar")?;
                 s.anula = false;
                 let (rd, rs1) = (if s.recupera { 0 } else { self.rd() }, self.rs1());
                 self.exige(rd == 0 || rd == O7, "enlace en otro registro")?;
@@ -737,6 +776,13 @@ pub fn largo(b: &[u8], m: Modo) -> Option<u8> {
     let p = palabra(b, 0)?;
     let n = if !es_salto(p) || sin_ranura(p) { 4 } else if estructura(b, m) { 12 } else { 8 };
     (b.len() >= n).then_some(n as u8)
+}
+
+/// Registro al que suma la dirección de la llamada `retl; add %o7, %r, %r`, si es lo que hay ahí.
+pub fn suma_pc(b: &[u8]) -> Option<u8> {
+    let (r, s) = (palabra(b, 0)?, palabra(b, 4)?);
+    let n = s >> 25 & 31;
+    (r == 0x81c3_e008 && matches!(s & !(31 << 25), x if x == 2 << 30 | O7 << 14 | n || x == 2 << 30 | n << 14 | O7) && !matches!(n, 0 | O6 | O7)).then_some(n as u8)
 }
 
 /// Traduce la instrucción de `b`, que está en `dir`, y su ranura de retardo si salta.

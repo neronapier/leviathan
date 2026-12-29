@@ -34,6 +34,9 @@ pub enum Arquitectura {
     Mips64,
     Ppc32,
     Ppc64,
+    Sparc32,
+    Sparc64,
+    M68k,
 }
 
 impl Arquitectura {
@@ -41,8 +44,8 @@ impl Arquitectura {
     pub fn alineacion(self) -> u64 {
         match self {
             Self::X86_64 | Self::X86 => 1,
-            Self::Arm64 | Self::Mips32 | Self::Mips64 | Self::Ppc32 | Self::Ppc64 => 4,
-            Self::Riscv64 | Self::Riscv32 | Self::Arm32 => 2,
+            Self::Arm64 | Self::Mips32 | Self::Mips64 | Self::Ppc32 | Self::Ppc64 | Self::Sparc32 | Self::Sparc64 => 4,
+            Self::Riscv64 | Self::Riscv32 | Self::Arm32 | Self::M68k => 2,
         }
     }
     pub(crate) fn es_x86(self) -> bool {
@@ -54,8 +57,11 @@ impl Arquitectura {
     pub(crate) fn es_ppc(self) -> bool {
         matches!(self, Self::Ppc32 | Self::Ppc64)
     }
+    pub(crate) fn es_sparc(self) -> bool {
+        matches!(self, Self::Sparc32 | Self::Sparc64)
+    }
     pub fn bytes_puntero(self) -> usize {
-        if matches!(self, Self::X86 | Self::Riscv32 | Self::Arm32 | Self::Mips32 | Self::Ppc32) { 4 } else { 8 }
+        if matches!(self, Self::X86 | Self::Riscv32 | Self::Arm32 | Self::Mips32 | Self::Ppc32 | Self::Sparc32 | Self::M68k) { 4 } else { 8 }
     }
 }
 
@@ -92,6 +98,12 @@ pub enum Abi {
     Ppc32,
     /// PowerPC de 64 bits, ELFv2.
     Ppc64 { mayor: bool },
+    /// SPARC V8, System V.
+    Sparc32,
+    /// SPARC V9.
+    Sparc64,
+    /// Motorola 68000, System V con los punteros devueltos en a0 y en d0.
+    M68k,
 }
 /// Variantes del convenio de MIPS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

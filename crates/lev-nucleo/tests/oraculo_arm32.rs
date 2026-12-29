@@ -25,11 +25,11 @@ fn byte(d: u64) -> u8 {
 struct Mem(BTreeMap<u64, u8>, bool);
 impl Memoria for Mem {
     fn leer(&mut self, d: u64, n: u8) -> Option<u64> {
-        self.1 |= d + n as u64 > ALTO;
+        self.1 |= d + n as u64 > ALTO && d != estado_fp(32);
         Some((0..n as u64).rev().fold(0u64, |a, i| a << 8 | *self.0.get(&(d + i)).unwrap_or(&byte(d + i)) as u64))
     }
     fn escribir(&mut self, d: u64, n: u8, v: u64) -> Option<()> {
-        self.1 |= d + n as u64 > ALTO;
+        self.1 |= d + n as u64 > ALTO && d != estado_fp(32);
         (0..n as u64).for_each(|i| { self.0.insert(d + i, (v >> (8 * i)) as u8); });
         Some(())
     }
@@ -47,6 +47,19 @@ impl Cod {
     }
 }
 
+/// Sitio de los registros de prueba con el estado de coma flotante, y sus bits que se comparan.
+const ESTADO: usize = Reg::TOTAL - 1;
+const BITS: u64 = 0x0fc0_009f;
+/// ¿Lee o cambia el estado de coma flotante?
+fn de_estado(c: &Cod) -> bool {
+    let v = |p: u32| p & 0x0fef_0fff == 0x0ee1_0a10 && p >> 12 & 15 != 15;
+    c.ps.iter().any(|(p, n)| *n == 4 && v(*p))
+}
+fn estado_inicial(r: &Regs, ptr: u8, mayor: bool) -> impl Iterator<Item = (u64, u8)> {
+    let v = r[ESTADO] as u32;
+    let b = if mayor { v.to_be_bytes() } else { v.to_le_bytes() };
+    (0..4).map(move |i| (estado_fp(ptr) + i as u64, b[i]))
+}
 /// `hasta`: dirección en que parar un bloque IT, porque las instrucciones que anula no se cuentan.
 fn oraculo(c: &Cod, regs: &Regs, hasta: u64) -> Res {
     let mut u = Unicorn::new_with_data(Arch::ARM, if c.thumb { Mode::THUMB } else { Mode::ARM }, Vec::<(u64, usize)>::new()).unwrap();
@@ -68,7 +81,7 @@ fn oraculo(c: &Cod, regs: &Regs, hasta: u64) -> Res {
     let nzcv = [Reg::OF, Reg::CF, Reg::ZF, Reg::SF];
     let fcc = [3, 2, 1, 0].map(arm32::fcc);
     u.reg_write(V::CPSR, ps | f(nzcv, 28) | f(ge, 16)).unwrap();
-    u.reg_write(V::FPSCR, f(fcc, 28)).unwrap();
+    u.reg_write(V::FPSCR, f(fcc, 28) | if de_estado(c) { regs[ESTADO] } else { 0 }).unwrap();
     let gpr = |i: u8| if i < 13 { V::R0 as i32 + i as i32 } else if i == 13 { V::SP as i32 } else { V::LR as i32 };
     for i in 0..15 {
         u.reg_write(gpr(i), regs[Reg::x(i).0 as usize]).unwrap();
@@ -101,12 +114,18 @@ fn oraculo(c: &Cod, regs: &Regs, hasta: u64) -> Res {
         if u.mem_read(d, &mut b).is_err() { return None; }
         m.extend(b.into_iter().enumerate().map(|(i, x)| (d + i as u64, x)));
     }
+    if de_estado(c) {
+        let mut r = [0; Reg::TOTAL];
+        r[ESTADO] = fs & BITS;
+        m.extend(estado_inicial(&r, 32, false));
+    }
     Some((s, pc, m))
 }
 
 fn propio(c: &Cod, r0: &Regs) -> Res {
     let (mut r, mut m) = (*r0, Mem::default());
     let b = c.bytes();
+    if de_estado(c) { m.0.extend(estado_inicial(r0, 32, false)) }
     m.0.extend(b.iter().enumerate().map(|(i, x)| (IP + i as u64, *x)));
     let (ini, fin) = (IP | c.thumb as u64, IP + b.len() as u64);
     let mut pc = ini;
@@ -192,6 +211,7 @@ fn registros(c: &Cod, s: u64) -> Regs {
     const F: [f64; 24] = [0.0, -0.0, 1.0, -1.5, 3e9, f64::INFINITY, f64::NEG_INFINITY, 1e300, 0.5, 2.5, -0.5, 0.49999999999999994,
         2147483648.0, -2147483648.0, 4294967295.5, 65535.7, -32768.5, 1.1754943508222875e-38, 1e-310, f64::NAN, -2.5, 16777217.0, 1e-39, 1.0842021724855044e-19];
     let mut r = [0u64; Reg::TOTAL];
+    r[ESTADO] = mez(s ^ 5) & BITS;
     for i in 0..15u8 {
         let z = mez(s ^ (i as u64) << 40);
         r[Reg::x(i).0 as usize] = 0xffff_ffff & match z % 7 {
@@ -530,4 +550,21 @@ fn reservas_en_pareja() {
         }
     }
     assert_eq!((bien, mal), (256, 512));
+}
+
+/// VMRS y VMSR sobre FPSCR, con y sin condición.
+#[test]
+fn estado_de_coma_flotante() {
+    for i in 0..6000u64 {
+        let z = mez(i) as u32;
+        let (thumb, rt) = (i % 2 == 0, [0, 1, 5, 12, 14][z as usize % 5]);
+        let cond = if thumb || i % 3 == 0 { 0xe } else { z >> 8 & 15 };
+        let p = (if cond == 15 { 14 } else { cond }) << 28 | 0x0ee1_0a10 | (z >> 12 & 1) << 20 | rt << 12;
+        let c = Cod::una(thumb, p);
+        let mut r = registros(&c, mez(i ^ 0x55));
+        // Longitud, paso y trampas: este procesador no los tiene.
+        let x = &mut r[Reg::x(rt as u8).0 as usize];
+        *x &= 0xf000_0000 | BITS;
+        assert_eq!(compara(&c, &r), None, "{p:08x} {thumb}");
+    }
 }

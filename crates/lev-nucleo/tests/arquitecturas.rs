@@ -2,7 +2,7 @@
 //! decompila y se verifica. Luego se altera el C a propósito y las alteraciones tienen que perder N2. N2 es
 //! evidencia, no demostración: las que solo distingue un presupuesto mucho mayor se cuentan, y han de ser menos del 1 %.
 mod comun;
-use comun::{muta::mutante, Prog};
+use comun::{enlazar::enlazar, muta::mutante, Prog};
 use lev_nucleo::{convenio::Convenio, func::*, generar::generar, programa::*, verificar::*};
 use rayon::prelude::*;
 use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
@@ -19,10 +19,22 @@ const CASOS: u64 = 200;
 
 fn compilar(fuente: &str, destino: &[&str], optimiza: &str) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
+    // clang no trae m68k: los objetos están hechos (véase `a_mano.s`).
+    if destino == ["m68k"] {
+        let o: &[u8] = if optimiza == "-O0" { include_bytes!("comun/m68k/propio-O0.o") } else { include_bytes!("comun/m68k/propio-O2.o") };
+        std::fs::write(d.path().join("p"), enlazar(o.to_vec())).unwrap();
+        return d;
+    }
     std::fs::write(d.path().join("p.c"), fuente).unwrap();
+    // `lld` no enlaza SPARC de 32 bits.
+    let aparte = destino[0].starts_with("--target=sparc-");
     let r = std::process::Command::new("clang").current_dir(d.path()).args(destino)
-        .args([optimiza, "-nostdlib", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-vectorize", "-fno-slp-vectorize", "-fuse-ld=lld", "-o", "p", "p.c"]).output().expect("hace falta clang");
+        .args([optimiza, "-nostdlib", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-vectorize", "-fno-slp-vectorize", if aparte { "-c" } else { "-fuse-ld=lld" }, "-o", "p", "p.c"]).output().expect("hace falta clang");
     assert!(r.status.success(), "{destino:?}: {}", String::from_utf8_lossy(&r.stderr));
+    if aparte {
+        let p = d.path().join("p");
+        std::fs::write(&p, enlazar(std::fs::read(&p).unwrap())).unwrap();
+    }
     d
 }
 
@@ -145,6 +157,30 @@ fn ppc64() {
 #[test]
 fn ppc64le() {
     comprueba(&[&["--target=powerpc64le-linux-gnu"], &TABLAS[..]].concat(), &[&COMUNES[..], &F0, &["hash"]].concat());
+}
+/// Para SPARC, LLVM no hace tablas de saltos: tras `x > 2`, `x <= 4` y `x != 3` aún compara con 4, y el lado contrario no se
+/// alcanza nunca.
+const SIN_TABLAS: [&str; 2] = ["elige", "busca"];
+/// En 32 bits los reales llegan en registros enteros: para compararlos se cargan en los reales, y f0 es también el de los
+/// resultados.
+#[test]
+fn sparc32() {
+    comprueba(&["--target=sparc-linux-gnu", "-fno-pic"], &[&COMUNES[..], &SIN_TABLAS, &F0, &["cmpf", "muchosf -O0"]].concat());
+}
+/// Sin instrucciones de V9.
+#[test]
+fn sparc32_v8() {
+    comprueba(&["--target=sparc-linux-gnu", "-mcpu=v8", "-fno-pic"], &[&COMUNES[..], &SIN_TABLAS, &F0, &["cmpf", "muchosf -O0"]].concat());
+}
+#[test]
+fn sparc64() {
+    comprueba(&["--target=sparcv9-linux-gnu", "-static", "-fno-pic"], &[&COMUNES[..], &SIN_TABLAS, &F0].concat());
+}
+/// Las funciones con reales están escritas a mano para el 68881; las demás son de LLVM. `cmpf` compara en fp0, que es también
+/// el de los resultados.
+#[test]
+fn m68k() {
+    comprueba(&["m68k"], &[&COMUNES[..], &["cmpf"]].concat());
 }
 /// Todas las alteraciones de unas divisiones y multiplicaciones fundidas: en ARM64, el mínimo entre -1 no da trampa, y al
 /// azar no sale nunca.

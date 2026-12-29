@@ -11,6 +11,9 @@ pub(super) fn constante(i: u32, w: u8) -> u64 {
     }
 }
 
+/// Bits de FPSCR que no son banderas ni están reservados.
+const RESTO_FPSCR: u64 = 0x0ff7_9f9f;
+
 impl A<'_> {
     /// Número de registro real: el bit suelto va arriba si es doble y abajo si es simple.
     fn nf(&self, hi: u32, bit: u32, w: u8) -> u32 {
@@ -137,7 +140,31 @@ impl A<'_> {
             self.exige(self.c(3, 0) == 0 && self.c(6, 5) == 0, "campo reservado")?;
             if o == 7 {
                 self.exige(!self.b(7), "campo reservado")?;
-                self.exige(carga && self.c(19, 16) == 1 && rt == 15, "FPSCR u otro registro de coma flotante")?;
+                self.exige(self.c(19, 16) == 1, "otro registro de coma flotante")?;
+                if rt != 15 {
+                    // Las banderas van en sus registros; el resto, en la palabra de estado.
+                    if carga {
+                        let v = self.lee_estado(32);
+                        let mut v = self.opk(B::And, v, RESTO_FPSCR);
+                        for i in 0..4 {
+                            let f = self.g.reg(fcc(i));
+                            let f = self.g.un(U::Zext, f, 32);
+                            let f = self.opk(B::Shl, f, 31 - i as u64);
+                            v = self.op(B::Or, v, f);
+                        }
+                        return self.pr(rt, v);
+                    }
+                    let v = self.x(rt, 32);
+                    for i in 0..4 {
+                        let f = self.opk(B::Shr, v, 31 - i as u64);
+                        let f = self.g.un(U::Trunc, f, 1);
+                        self.pon(fcc(i), f);
+                    }
+                    let v = self.opk(B::And, v, RESTO_FPSCR);
+                    self.pon_estado(32, v);
+                    return Ok(());
+                }
+                self.exige(carga, "registro 15 como origen")?;
                 for (i, r) in [Reg::SF, Reg::ZF, Reg::CF, Reg::OF].into_iter().enumerate() {
                     let v = self.g.reg(fcc(i as u32));
                     self.pon(r, v);

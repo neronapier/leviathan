@@ -14,7 +14,8 @@ const S: u64 = 0x6000_0000;
 /// Dirección a la que no se llega: en V9 el emulador no siempre se detiene en la de parada, y se cuentan instrucciones.
 const FIN: u64 = 0xffff_fff0;
 const NOP: u32 = 0x0100_0000;
-const MODOS: [Modo; 2] = [Modo { x64: false }, Modo { x64: true }];
+/// V8, V9 y V8+, que se ejecuta como V9 y se compara en 32 bits.
+const MODOS: [Modo; 3] = [Modo { x64: false, v9: false }, Modo { x64: true, v9: true }, Modo { x64: false, v9: true }];
 
 fn mez(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -100,9 +101,9 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs, todas: bool) -> Res {
     // El SPARC del emulador no admite varios hilos, ni con un emulador en cada uno.
     static UNO: Mutex<()> = Mutex::new(());
     let _uno = UNO.lock().unwrap_or_else(|e| e.into_inner());
-    let modo = if m.x64 { Mode::SPARC64 } else { Mode::SPARC32 } | Mode::BIG_ENDIAN;
+    let modo = if m.v9 { Mode::SPARC64 } else { Mode::SPARC32 } | Mode::BIG_ENDIAN;
     let mut u = Unicorn::new_with_data(Arch::SPARC, modo, Datos::default()).unwrap();
-    u.ctl_set_cpu_model(if m.x64 { Sparc64CpuModel::SUN_ULTRASPARC_T2 as i32 } else { Sparc32CpuModel::LEON3 as i32 }).unwrap();
+    u.ctl_set_cpu_model(if m.v9 { Sparc64CpuModel::SUN_ULTRASPARC_T2 as i32 } else { Sparc32CpuModel::LEON3 as i32 }).unwrap();
     u.ctl_set_tlb_type(TlbType::VIRTUAL).unwrap();
     let pag = |u: &mut Unicorn<Datos>, d: u64, nops: bool| {
         let b = d & !0x1fff;
@@ -110,44 +111,44 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs, todas: bool) -> Res {
     };
     pag(&mut u, IP, true);
     pag(&mut u, S, false);
-    let n = if m.x64 { 32 } else { 16 };
+    let n = if m.v9 { 32 } else { 16 };
     let (mut antes, mut luego) = (vec![], vec![]);
-    if m.x64 { antes.push(arit(0x30, 6, 0, 4)) }
+    if m.v9 { antes.push(arit(0x30, 6, 0, 4)) }
     for k in 0..n {
         antes.push(mem(0x23, real(k), 0x100 + 8 * k));
         luego.push(mem(0x27, real(k), 0x100 + 8 * k));
     }
-    let (lee, pone) = if m.x64 { (0x0b, 0x0e) } else { (0, 4) };
-    antes.extend([mem(0x21, m.x64 as u32, 0), mem(lee, 2, 8), arit(0x30, 0, 2, 0)]);
-    luego.extend([mem(0x25, m.x64 as u32, 0), arit(0x28, 2, 0, 0) & !(1 << 13), mem(pone, 2, 8)]);
-    if m.x64 {
+    let (lee, pone) = if m.v9 { (0x0b, 0x0e) } else { (0, 4) };
+    antes.extend([mem(0x21, m.v9 as u32, 0), mem(lee, 2, 8), arit(0x30, 0, 2, 0)]);
+    luego.extend([mem(0x25, m.v9 as u32, 0), arit(0x28, 2, 0, 0) & !(1 << 13), mem(pone, 2, 8)]);
+    if m.v9 {
         antes.extend([mem(lee, 2, 16), arit(0x30, 2, 2, 0)]);
         luego.extend([arit(0x28, 2, 2, 0) & !(1 << 13), mem(pone, 2, 16)]);
     }
     u.mem_write(IP, &bytes(c)).unwrap();
     u.mem_write(IP + 0xc00, &bytes(&luego)).unwrap();
-    let fsr = (0..if m.x64 { 4 } else { 1 }).fold(if de_estado(c) { regs[ESTADO] } else { 0 }, |a, n| {
+    let fsr = (0..if m.v9 { 4 } else { 1 }).fold(if de_estado(c) { regs[ESTADO] } else { 0 }, |a, n| {
         let que = (0..4).find(|q| regs[sparc::fcc(n, *q).0 as usize] != 0).unwrap();
         a | [1u64, 2, 3, 0][que as usize] << if n == 0 { 10 } else { 30 + 2 * n }
     });
     let cond = |r: [Reg; 4]| r.iter().fold(0, |a, r| a << 1 | regs[r.0 as usize]);
     let icc = cond([Reg::SF, Reg::ZF, Reg::OF, Reg::CF]);
-    let palabra = |u: &mut Unicorn<Datos>, d: u64, v: u64| if m.x64 { u.mem_write(d, &v.to_be_bytes()) } else { u.mem_write(d, &(v as u32).to_be_bytes()) }.unwrap();
+    let palabra = |u: &mut Unicorn<Datos>, d: u64, v: u64| if m.v9 { u.mem_write(d, &v.to_be_bytes()) } else { u.mem_write(d, &(v as u32).to_be_bytes()) }.unwrap();
     palabra(&mut u, S, fsr);
     palabra(&mut u, S + 8, regs[sparc::Y.0 as usize]);
     palabra(&mut u, S + 16, cond(sparc::XCC) << 4 | icc);
     for k in 0..n {
         u.mem_write(S + 0x100 + 8 * k as u64, &regs[Reg::v(k as u8, false).0 as usize].to_be_bytes()).unwrap();
     }
-    if !m.x64 {
+    if !m.v9 {
         // Modo supervisor y coma flotante.
         u.reg_write(V::PSR, 0x1080).unwrap();
     }
-    if m.x64 { activa_reales(&mut u) }
+    if m.v9 { activa_reales(&mut u) }
     u.mem_write(IP + 0x800, &bytes(&antes)).unwrap();
     u.reg_write(V::G1, S).unwrap();
     u.emu_start(IP + 0x800, FIN, 0, antes.len()).unwrap_or_else(|e| panic!("{e:?} en {:x} {m:?}", u.reg_read(V::PC).unwrap()));
-    if !m.x64 {
+    if !m.v9 {
         u.reg_write(V::PSR, 0x1080 | icc << 20).unwrap();
     }
     let sesgo = |k: u8| if m.x64 && matches!(k, 14 | 30) { sparc::SESGO } else { 0 };
@@ -182,14 +183,14 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs, todas: bool) -> Res {
     }
     let mut pon = |rs: [Reg; 4], v: u64| rs.into_iter().enumerate().for_each(|(i, r)| s[r.0 as usize] = v >> (3 - i) & 1);
     const ICC: [Reg; 4] = [Reg::SF, Reg::ZF, Reg::OF, Reg::CF];
-    if !m.x64 { pon(ICC, u.reg_read(V::PSR).unwrap() >> 20) }
+    if !m.v9 { pon(ICC, u.reg_read(V::PSR).unwrap() >> 20) }
     u.reg_write(V::G1, S).unwrap();
     u.emu_start(IP + 0xc00, FIN, 0, luego.len()).ok()?;
-    let palabra = |u: &Unicorn<Datos>, d: u64| { let mut b = [0; 8]; u.mem_read(d, &mut b).unwrap(); let v = u64::from_be_bytes(b); if m.x64 { v } else { v >> 32 } };
-    if m.x64 { let v = palabra(&u, S + 16); pon(ICC, v); pon(sparc::XCC, v >> 4) }
+    let palabra = |u: &Unicorn<Datos>, d: u64| { let mut b = [0; 8]; u.mem_read(d, &mut b).unwrap(); let v = u64::from_be_bytes(b); if m.v9 { v } else { v >> 32 } };
+    if m.v9 { let v = palabra(&u, S + 16); pon(ICC, v); pon(sparc::XCC, v >> 4) }
     s[sparc::Y.0 as usize] = palabra(&u, S + 8);
     let fsr = palabra(&u, S);
-    for n in 0..if m.x64 { 4 } else { 1 } {
+    for n in 0..if m.v9 { 4 } else { 1 } {
         let v = fsr >> if n == 0 { 10 } else { 30 + 2 * n } & 3;
         for q in 0..4 { s[sparc::fcc(n, q).0 as usize] = (v == [1, 2, 3, 0][q as usize]) as u64 }
     }
@@ -286,7 +287,7 @@ fn registros(c: &[u32], m: Modo, s: u64) -> Regs {
     const F: [f64; 22] = [0.0, -0.0, 1.0, -1.5, 3e9, f64::INFINITY, f64::NEG_INFINITY, 1e300, 0.5, 2.5, -0.5, 0.49999999999999994,
         2147483648.0, -2147483648.0, 2147483647.5, 9223372036854775808.0, -9223372036854775808.0, -2147483649.0, 1e-310, f64::NAN, -2.5, 16777217.0];
     let mut r = [0u64; Reg::TOTAL];
-    r[ESTADO] = mez(s ^ 5) & BITS & 0x3fff_ffff | if m.x64 { 0 } else { VERSION };
+    r[ESTADO] = mez(s ^ 5) & BITS & 0x3fff_ffff | if m.v9 { 0 } else { VERSION };
     let w = if m.x64 { u64::MAX } else { 0xffff_ffff };
     let general = |z: u64| {
         let v = match z % 7 {
@@ -333,7 +334,7 @@ fn forma(p: u32) -> u32 {
         0 if p >> 22 & 7 == 4 => 4 << 22,
         0 => p & 0xffc0_0000,
         1 => 1 << 30,
-        2 if matches!(op3(p), 0x34 | 0x35) => p & 0xc1f8_3fe0,
+        2 if matches!(op3(p), 0x34..=0x36) => p & 0xc1f8_3fe0,
         2 if matches!(op3(p), 0x2c | 0x2f) => p & 0xc1fc_3c00,
         2 if op3(p) == 0x3a => p & 0xfff8_207f,
         2 if (0x25..=0x27).contains(&op3(p)) => p & 0xc1f8_3000,
@@ -343,12 +344,16 @@ fn forma(p: u32) -> u32 {
 fn al_azar(i: u64, m: Modo) -> u32 {
     let (z, y) = (mez(i), mez(mez(i) ^ 3));
     let mut p = z as u32;
+    // Operaciones lógicas de VIS.
+    if m.v9 && y % 32 == 1 {
+        return p & 0x3e07_c01f | 2 << 30 | 0x36 << 19 | (0x60 | (y >> 8) as u32 & 31) << 5;
+    }
     // Reales con el código de operación entre los que existen.
     if y % 4 == 0 {
         let o = [0x01, 0x02, 0x05, 0x06, 0x09, 0x0a, 0x29, 0x2a, 0x41, 0x42, 0x45, 0x46, 0x49, 0x4a, 0x4d, 0x4e, 0x69, 0x81, 0x82, 0x84, 0x88, 0xc4, 0xc6, 0xc8, 0xc9, 0xd1, 0xd2, 0x51, 0x52, 0x55, 0x56][(y >> 8) as usize % 31];
         p = p & 0x3e07_c01f | 2 << 30 | if (0x51..0x57).contains(&o) { 0x35 } else { 0x34 } << 19 | o << 5;
         if !(0x41..0x80).contains(&o) { p &= !0x7_c000 }
-        if (0x51..0x57).contains(&o) { p &= if m.x64 { !(0x1c << 25) } else { !(0x1f << 25) } }
+        if (0x51..0x57).contains(&o) { p &= if m.v9 { !(0x1c << 25) } else { !(0x1f << 25) } }
         return p;
     }
     if y >> 16 & 1 == 0 && p >> 13 & 1 == 0 { p &= !0x1fe0 }
@@ -378,7 +383,7 @@ fn codigo(ruta: &str) -> (Modo, Vec<u32>) {
     let b = std::fs::read(ruta).unwrap();
     let o = object::File::parse(&*b).unwrap();
     let v = o.sections().filter(|s| s.kind() == object::SectionKind::Text && !s.name().unwrap_or("").starts_with(".plt")).flat_map(|s| s.data().unwrap().chunks_exact(4).map(|x| u32::from_be_bytes(x.try_into().unwrap())).collect::<Vec<_>>()).collect();
-    (Modo { x64: o.is_64() }, v)
+    (Modo { x64: o.is_64(), v9: true }, v)
 }
 
 #[test]
@@ -389,7 +394,7 @@ fn igual_que_el_emulador() {
     let mut huecos: HashMap<(usize, u32), Vec<u32>> = HashMap::new();
     for a in std::env::var("LEV_BINARIOS_SPARC").unwrap_or_default().split(':').filter(|x| !x.is_empty()) {
         let (m, ps) = codigo(a);
-        let k = m.x64 as usize;
+        let k = if m.x64 { 1 } else { 2 };
         let mut sin: HashMap<(&'static str, u32), (u64, u32)> = HashMap::new();
         for (i, p) in ps.iter().enumerate() {
             let salta = sparc::es_salto(*p) && !sparc::sin_ranura(*p);
