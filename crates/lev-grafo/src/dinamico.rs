@@ -63,6 +63,8 @@ pub struct Reglas {
     pub miembros_a_la_vista: bool,
     /// El objeto propio lo es por costumbre, no porque lo diga el lenguaje (Lua).
     pub yo_supuesto: bool,
+    /// Los hechos salen de mirar el texto, no de analizarlo: nada es seguro.
+    pub por_texto: bool,
 }
 pub struct Guion {
     pub modulo: String,
@@ -268,7 +270,7 @@ impl<'a> Mesa<'a> {
                 }
             };
         }
-        (r, cz, de)
+        (r, if self.g.reglas.por_texto { Deducida } else { cz }, de)
     }
 }
 
@@ -293,7 +295,7 @@ pub fn resolver(g: &Guion) -> Obra {
         if k > 0 { o.contiene(nodo[a.padre], nodo[k], Fuente::Sintaxis) }
         ruta[k] = if k > 0 && g.entrega.as_ref() == Some(&a.nombre) && a.padre == 0 { g.modulo.clone() } else { nombre };
     }
-    let bien = |o: &mut Obra, de: u32, que: Relacion, a: u32, cz: Certeza, f: Fuente| if de != NADA && a != NADA { o.une(de, que, a, cz, f) };
+    let bien = |o: &mut Obra, de: u32, que: Relacion, a: u32, cz: Certeza, f: Fuente| if de != NADA && a != NADA { o.une(de, que, a, if g.reglas.por_texto { Certeza::Deducida } else { cz }, f) };
     let variable = |o: &mut Obra, s: usize, x: &str, clase: Clase| {
         let n = format!("{}.{x}", ruta[s]);
         let id = format!("{}@{n}", if clase == Clase::Dato { 'd' } else { 'k' });
@@ -322,10 +324,16 @@ pub fn resolver(g: &Guion) -> Obra {
             // Dar valor a una variable la escribe, aunque valga lo mismo que otra cosa.
             if let (Relacion::Escribe, [x]) = (que, &c[..]) {
                 let s = m.ambito_de(k, x).unwrap_or(0);
+                // La variable que guarda una clase es la clase.
+                if m.ligados[s].get(x.as_str()).is_some_and(|l| l.iter().any(|v| matches!(v, Valor::Def(d) if g.ambitos[*d].que == Que::Clase))) { return }
                 let d = if s == 0 { dato(o, 0, x) } else if g.ambitos[s].que == Que::Clase { campo(o, s, x) } else { return };
                 return bien(o, de, que, d, Certeza::Segura, Fuente::Sintaxis);
             }
             let (r, cz, f) = m.resolver(k, c, 0);
+            // Sin `self.`, un nombre desconocido puede ser de la clase de la que se hereda, que está en otro archivo.
+            if g.reglas.miembros_a_la_vista && c.len() == 1 && matches!(r, Res::Fuera(_)) && de != NADA && m.ambito_de(k, &c[0]).is_none() && let Some(t) = m.clase_actual(k) && let Err(Some(b)) = m.miembro(t, &c[0]) {
+                return o.quiza.push((de, que, format!("{b}.{}", c[0]), c[0].clone()));
+            }
             // De `a.b.c` también se lee `a`, o se usa si es una clase.
             if c.len() > 1 && c[0] != SUPER {
                 match m.resolver(k, &c[..1], 0) {
@@ -398,7 +406,7 @@ mod pruebas {
     }
     #[test]
     fn nombres() {
-        let g = Guion { modulo: "m".into(), archivo: "m.py".into(), entrega: None, publica: vec![], reglas: Reglas { constructor: "__init__", miembros_a_la_vista: false, yo_supuesto: false }, ambitos: vec![
+        let g = Guion { modulo: "m".into(), archivo: "m.py".into(), entrega: None, publica: vec![], reglas: Reglas { constructor: "__init__", miembros_a_la_vista: false, yo_supuesto: false, por_texto: false }, ambitos: vec![
             a(Que::Modulo, "", 0, None, &[], &[], vec![Importa { modulo: "json".into(), nombre: None, como: Some("json".into()) }, Importa { modulo: "otro".into(), nombre: Some("leer".into()), como: Some("leer".into()) }, Escribe(c("total"))]),
             a(Que::Clase, "A", 0, None, &[], &[], vec![]),
             a(Que::Funcion, "__init__", 1, Some("self"), &["self"], &[], vec![Escribe(c("self.n"))]),
@@ -419,7 +427,7 @@ mod pruebas {
     }
     #[test]
     fn entre_archivos() {
-        let uno = |modulo: &str, hechos| resolver(&Guion { modulo: modulo.into(), archivo: format!("{modulo}.js"), entrega: None, publica: vec![], reglas: Reglas { constructor: "constructor", miembros_a_la_vista: false, yo_supuesto: false }, ambitos: vec![a(Que::Modulo, "", 0, None, &[], &[], hechos), a(Que::Funcion, "leer", 0, None, &[], &[], vec![])] });
+        let uno = |modulo: &str, hechos| resolver(&Guion { modulo: modulo.into(), archivo: format!("{modulo}.js"), entrega: None, publica: vec![], reglas: Reglas { constructor: "constructor", miembros_a_la_vista: false, yo_supuesto: false, por_texto: false }, ambitos: vec![a(Que::Modulo, "", 0, None, &[], &[], hechos), a(Que::Funcion, "leer", 0, None, &[], &[], vec![])] });
         let mut x = uno("programa", vec![Importa { modulo: "./util".into(), nombre: Some("leer".into()), como: Some("l".into()) }, Llama(c("l"))]);
         x.renombrar_modulo("programa", "src/app", "/");
         x.sumar(uno("src/util", vec![]));
@@ -427,7 +435,7 @@ mod pruebas {
     }
     #[test]
     fn ciclos() {
-        let g = Guion { modulo: "m".into(), archivo: "m".into(), entrega: None, publica: vec![], reglas: Reglas { constructor: "", miembros_a_la_vista: true, yo_supuesto: false }, ambitos: vec![
+        let g = Guion { modulo: "m".into(), archivo: "m".into(), entrega: None, publica: vec![], reglas: Reglas { constructor: "", miembros_a_la_vista: true, yo_supuesto: false, por_texto: false }, ambitos: vec![
             a(Que::Modulo, "", 0, None, &[], &[], vec![Ata(c("a"), c("b"), false), Ata(c("b"), c("a"), false), Llama(c("a.x.y")), Llama(vec![]), Lee(c(""))]),
             a(Que::Clase, "A", 0, None, &[], &["B"], vec![]), a(Que::Clase, "B", 0, None, &[], &["A", "B"], vec![Llama(c("super().x"))]),
         ] };

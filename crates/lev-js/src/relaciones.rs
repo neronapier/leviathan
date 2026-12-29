@@ -523,7 +523,7 @@ pub fn de(p: &Program, texto: &str, ruta: &str, pide: &Pide) -> Obra {
     let mut v = Visor { s: &s, nombres, lineas, pide, v: vec![Ambito { locales: vec!["this".into()], ..Default::default() }], k: 0, clases: FxHashMap::default(), viejas: w.1, publica: vec![], n: 0 };
     v.visit_program(p);
     let modulo = sin_ext(ruta).to_string();
-    let mut o = resolver(&Guion { modulo, archivo: ruta.into(), ambitos: v.v, reglas: Reglas { constructor: "constructor", miembros_a_la_vista: false, yo_supuesto: false }, entrega: None, publica: v.publica });
+    let mut o = resolver(&Guion { modulo, archivo: ruta.into(), ambitos: v.v, reglas: Reglas { constructor: "constructor", miembros_a_la_vista: false, yo_supuesto: false, por_texto: false }, entrega: None, publica: v.publica });
     if ruta.contains('/') { let m = sin_ext(ruta); o.renombrar_modulo(m, m, "/") }
     o
 }

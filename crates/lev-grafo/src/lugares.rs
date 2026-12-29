@@ -100,6 +100,7 @@ pub fn declaraciones(t: &str) -> Vec<Lugar> {
                     k += 1;
                 }
             }
+            T::Id("namespace") if en_clase.is_some() && viene.is_none() => viene = en_clase,
             T::Id("class" | "interface" | "enum" | "record" | "struct") if en_clase.is_some() && viene.is_none() => {
                 // `record struct X`, `enum class X`.
                 let mut q = k + 1;
