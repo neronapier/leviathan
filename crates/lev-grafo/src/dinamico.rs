@@ -17,6 +17,17 @@ pub enum Que {
 }
 /// `a.b.c`. Vacío al principio, un valor del que no se sabe nada: `f().x` es `["", "x"]`.
 pub type Camino = Vec<String>;
+/// Métodos que tienen los objetos del propio lenguaje: que el programa defina uno con ese nombre no dice que sea ese.
+const CORRIENTES: &[&str] = &[
+    "add", "append", "apply", "bind", "call", "catch", "charAt", "charCodeAt", "clear", "close", "concat", "copy", "count", "delete", "emit", "endswith", "entries", "every", "extend", "filter", "find", "findIndex",
+    "finally", "flush", "forEach", "format", "get", "has", "hasOwnProperty", "includes", "index", "indexOf", "insert", "items", "join", "keys", "length", "log", "lower", "map", "match", "next", "off", "on", "once", "open",
+    "pop", "push", "read", "reduce", "remove", "replace", "reverse", "search", "seek", "send", "set", "shift", "slice", "some", "sort", "splice", "split", "startswith", "strip", "sub", "substr", "substring", "test",
+    "then", "toFixed", "toLowerCase", "toString", "toUpperCase", "trim", "unshift", "update", "upper", "valueOf", "values", "write",
+];
+/// Topes contra archivos hechos para agotar la memoria: funciones dentro de funciones y partes de un camino.
+const MAX_RUTA: usize = 400;
+const MAX_SUBE: usize = 300;
+const MAX_CAMINO: usize = 32;
 /// Primer nombre de un camino que empieza en la clase de la que se hereda.
 pub const SUPER: &str = "super()";
 
@@ -60,10 +71,12 @@ pub struct Guion {
     pub reglas: Reglas,
     /// Tabla u objeto que el módulo entrega a quien lo pide: lo suyo se nombra como del módulo.
     pub entrega: Option<String>,
+    /// Con qué nombre da el módulo cada cosa suya; vacío, lo que da es la cosa misma.
+    pub publica: Vec<(String, Camino)>,
 }
 /// Los motores distinguen con `#…` las variables distintas que se llaman igual.
 fn corto(s: &str) -> &str {
-    s.split('#').next().unwrap_or(s)
+    s.char_indices().skip(1).find(|x| x.1 == '#').map_or(s, |x| &s[..x.0])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,26 +160,28 @@ impl<'a> Mesa<'a> {
     /// El ámbito donde está definido un nombre visto desde otro.
     fn ambito_de(&self, k: usize, x: &str) -> Option<usize> {
         let mut s = k;
-        loop {
+        for _ in 0..MAX_SUBE {
             // El cuerpo de una clase no lo ven sus métodos, salvo en los lenguajes en que sí.
             if (s == k || self.g.ambitos[s].que != Que::Clase || self.g.reglas.miembros_a_la_vista) && self.ligados[s].contains_key(x) { return Some(s) }
             if s == 0 { return None }
             s = self.g.ambitos[s].padre;
         }
+        self.ligados[0].contains_key(x).then_some(0)
     }
     /// La clase de `self`, si `x` es el objeto propio.
     fn clase_de_yo(&self, k: usize, x: &str) -> Option<usize> {
         let mut s = k;
-        while s != 0 {
+        for _ in 0..MAX_SUBE {
+            if s == 0 { break }
             let a = &self.g.ambitos[s];
             if a.yo.as_deref() == Some(x) { return (self.g.ambitos[a.padre].que == Que::Clase).then_some(a.padre) }
-            if a.que == Que::Funcion && a.locales.iter().any(|l| l == x) { return None }
+            if a.que != Que::Clase && a.locales.iter().any(|l| l == x) { return None }
             s = a.padre;
         }
         None
     }
     fn clase_actual(&self, mut k: usize) -> Option<usize> {
-        while k != 0 && self.g.ambitos[k].que != Que::Clase { k = self.g.ambitos[k].padre }
+        for _ in 0..MAX_SUBE { if k == 0 || self.g.ambitos[k].que == Que::Clase { break } k = self.g.ambitos[k].padre }
         (self.g.ambitos[k].que == Que::Clase).then_some(k)
     }
     /// Un miembro en la clase o en las que hereda. `Err(base)`: puede estar en una de fuera.
@@ -200,7 +215,7 @@ impl<'a> Mesa<'a> {
         use Certeza::*;
         let nada = (Res::Nada, Deducida, Fuente::Sintaxis);
         let Some((x, resto)) = c.split_first() else { return nada };
-        let (mut r, mut cz) = if x.is_empty() || hondo > 8 {
+        let (mut r, mut cz) = if x.is_empty() || hondo > 8 || c.len() > MAX_CAMINO {
             (Res::Nada, Deducida)
         } else if x == SUPER {
             match self.clase_actual(k).and_then(|c| self.bases[c].first().cloned()) { Some(Res::Clase(b)) => (Res::Clase(b), Segura), Some(Res::Fuera(s)) => (Res::Fuera(s), Segura), _ => (Res::Nada, Deducida) }
@@ -212,7 +227,8 @@ impl<'a> Mesa<'a> {
             let una = if l.len() == 1 { Segura } else { Deducida };
             let local = s != 0 && self.g.ambitos[s].que != Que::Clase;
             match l.iter().rev().find(|v| !matches!(v, Valor::Dato)).or(l.last()) {
-                None => (Res::Nada, Deducida),
+                None if local => (Res::Nada, Deducida),
+                None => (Res::Dato(s, x.clone()), Segura),
                 Some(Valor::Def(d)) => (if self.g.ambitos[*d].que == Que::Clase { Res::Clase(*d) } else { Res::Funcion(*d) }, una),
                 Some(Valor::Fuera(m, n)) => (Res::Fuera(n.map_or_else(|| m.to_string(), |n| format!("{m}.{n}"))), una),
                 Some(Valor::Alias(v, llama)) if l.len() == 1 && v.first() != Some(x) => {
@@ -248,7 +264,7 @@ impl<'a> Mesa<'a> {
                 _ => {
                     cz = Deducida;
                     de = Fuente::Nombre;
-                    match self.metodos.get(m.as_str()).map(|v| &v[..]) { Some([f]) if ultimo => Res::Funcion(*f), _ => Res::Nada }
+                    match self.metodos.get(m.as_str()).map(|v| &v[..]) { Some([f]) if ultimo && !CORRIENTES.contains(&m.as_str()) => Res::Funcion(*f), _ => Res::Nada }
                 }
             };
         }
@@ -263,12 +279,15 @@ pub fn resolver(g: &Guion) -> Obra {
     let m = Mesa::nueva(g);
     let archivo = o.archivo(&g.archivo);
     let mut nodo = vec![NADA; g.ambitos.len()];
+    let mut veces: FxHashMap<String, u32> = FxHashMap::default();
     let mut ruta: Vec<String> = vec![String::new(); g.ambitos.len()];
     for (k, a) in g.ambitos.iter().enumerate() {
-        if a.que == Que::Anonima || k > 0 && a.padre >= k { ruta[k] = ruta.get(a.padre).cloned().unwrap_or_default(); nodo[k] = nodo.get(a.padre).copied().unwrap_or(NADA); continue }
+        if a.que == Que::Anonima || k > 0 && (a.padre >= k || ruta[a.padre].len() > MAX_RUTA) { ruta[k] = ruta.get(a.padre).cloned().unwrap_or_default(); nodo[k] = nodo.get(a.padre).copied().unwrap_or(NADA); continue }
         let nombre = if k == 0 { g.modulo.clone() } else { format!("{}.{}", ruta[a.padre], corto(&a.nombre)) };
         let (c, letra) = match a.que { Que::Modulo => (Clase::Modulo, 'm'), Que::Clase => (Clase::Clase, 't'), _ => (Clase::Funcion, 'f') };
-        let id = (1..).map(|n| if n == 1 { format!("{letra}@{nombre}") } else { format!("{letra}@{nombre}~{n}") }).find(|i| o.hay(i).is_none()).unwrap_or_default();
+        let n0 = veces.entry(format!("{letra}@{nombre}")).or_insert(0u32);
+        *n0 += 1;
+        let id = (*n0..).map(|n| if n == 1 { format!("{letra}@{nombre}") } else { format!("{letra}@{nombre}~{n}") }).find(|i| o.hay(i).is_none()).unwrap_or_default();
         nodo[k] = o.nodo(c, &id, &nombre);
         o.situar(nodo[k], archivo, a.linea);
         if k > 0 { o.contiene(nodo[a.padre], nodo[k], Fuente::Sintaxis) }
@@ -325,6 +344,8 @@ pub fn resolver(g: &Guion) -> Obra {
                 Res::Dato(s, x) => { let d = dato(o, s, &x); bien(o, de, lee, d, cz, f) }
                 Res::Campo(s, x) => { let d = campo(o, s, &x); bien(o, de, lee, d, cz, f) }
                 Res::Fuera(s) => { let d = o.de_fuera(&s); bien(o, de, match que { Relacion::Lee => Relacion::Cita, q => q }, d, cz, f) }
+                // Quizá lo defina otro archivo.
+                Res::Nada if que == Relacion::Llama && c.len() > 1 && de != NADA && !CORRIENTES.contains(&c[c.len() - 1].as_str()) && !m.metodos.contains_key(c[c.len() - 1].as_str()) => o.por_nombre.push((de, c[c.len() - 1].clone())),
                 Res::Objeto(_) | Res::Nada => {}
             }
         };
@@ -337,6 +358,10 @@ pub fn resolver(g: &Guion) -> Obra {
                 Hecho::Importa { modulo, .. } => { let i = o.de_fuera(modulo); if nodo[0] != NADA { o.une(nodo[0], Relacion::Importa, i, Certeza::Segura, Fuente::Sintaxis) } }
             }
         }
+    }
+    for (n, c) in &g.publica {
+        let x = match m.resolver(0, c, 0).0 { Res::Funcion(x) | Res::Clase(x) => nodo[x], Res::Dato(0, x) => dato(&mut o, 0, &x), Res::Fuera(s) => o.de_fuera(&s), _ => NADA };
+        if x != NADA { o.publica.push((if n.is_empty() { g.modulo.clone() } else { format!("{}.{n}", g.modulo) }, x)) }
     }
     // Lo que solo se define y nadie toca también está en el programa.
     for (s, l) in m.ligados.iter().enumerate().filter(|(s, _)| *s == 0 || g.ambitos[*s].que == Que::Clase) {
@@ -373,7 +398,7 @@ mod pruebas {
     }
     #[test]
     fn nombres() {
-        let g = Guion { modulo: "m".into(), archivo: "m.py".into(), entrega: None, reglas: Reglas { constructor: "__init__", miembros_a_la_vista: false, yo_supuesto: false }, ambitos: vec![
+        let g = Guion { modulo: "m".into(), archivo: "m.py".into(), entrega: None, publica: vec![], reglas: Reglas { constructor: "__init__", miembros_a_la_vista: false, yo_supuesto: false }, ambitos: vec![
             a(Que::Modulo, "", 0, None, &[], &[], vec![Importa { modulo: "json".into(), nombre: None, como: Some("json".into()) }, Importa { modulo: "otro".into(), nombre: Some("leer".into()), como: Some("leer".into()) }, Escribe(c("total"))]),
             a(Que::Clase, "A", 0, None, &[], &[], vec![]),
             a(Que::Funcion, "__init__", 1, Some("self"), &["self"], &[], vec![Escribe(c("self.n"))]),
@@ -394,7 +419,7 @@ mod pruebas {
     }
     #[test]
     fn entre_archivos() {
-        let uno = |modulo: &str, hechos| resolver(&Guion { modulo: modulo.into(), archivo: format!("{modulo}.js"), entrega: None, reglas: Reglas { constructor: "constructor", miembros_a_la_vista: false, yo_supuesto: false }, ambitos: vec![a(Que::Modulo, "", 0, None, &[], &[], hechos), a(Que::Funcion, "leer", 0, None, &[], &[], vec![])] });
+        let uno = |modulo: &str, hechos| resolver(&Guion { modulo: modulo.into(), archivo: format!("{modulo}.js"), entrega: None, publica: vec![], reglas: Reglas { constructor: "constructor", miembros_a_la_vista: false, yo_supuesto: false }, ambitos: vec![a(Que::Modulo, "", 0, None, &[], &[], hechos), a(Que::Funcion, "leer", 0, None, &[], &[], vec![])] });
         let mut x = uno("programa", vec![Importa { modulo: "./util".into(), nombre: Some("leer".into()), como: Some("l".into()) }, Llama(c("l"))]);
         x.renombrar_modulo("programa", "src/app", "/");
         x.sumar(uno("src/util", vec![]));
@@ -402,7 +427,7 @@ mod pruebas {
     }
     #[test]
     fn ciclos() {
-        let g = Guion { modulo: "m".into(), archivo: "m".into(), entrega: None, reglas: Reglas { constructor: "", miembros_a_la_vista: true, yo_supuesto: false }, ambitos: vec![
+        let g = Guion { modulo: "m".into(), archivo: "m".into(), entrega: None, publica: vec![], reglas: Reglas { constructor: "", miembros_a_la_vista: true, yo_supuesto: false }, ambitos: vec![
             a(Que::Modulo, "", 0, None, &[], &[], vec![Ata(c("a"), c("b"), false), Ata(c("b"), c("a"), false), Llama(c("a.x.y")), Llama(vec![]), Lee(c(""))]),
             a(Que::Clase, "A", 0, None, &[], &["B"], vec![]), a(Que::Clase, "B", 0, None, &[], &["A", "B"], vec![Llama(c("super().x"))]),
         ] };

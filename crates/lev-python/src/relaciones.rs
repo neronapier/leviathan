@@ -229,7 +229,7 @@ pub fn grafo(m: &Modulo, c: &[Cuerpo], ruta: &str, texto: &str) -> Obra {
     v.cuerpo(0, m.raiz, 0);
     let perdidos = v.perdidos;
     let modulo = ruta.strip_suffix(".py").unwrap_or(ruta).to_string();
-    let mut g = Guion { modulo, archivo: ruta.into(), ambitos: v.v, reglas: Reglas { constructor: "__init__", miembros_a_la_vista: false, yo_supuesto: false }, entrega: None };
+    let mut g = Guion { modulo, archivo: ruta.into(), ambitos: v.v, reglas: Reglas { constructor: "__init__", miembros_a_la_vista: false, yo_supuesto: false }, entrega: None, publica: vec![] };
     situar(&mut g, texto, |l| {
         let l = l.trim_start();
         let r = l.strip_prefix("async ").unwrap_or(l);

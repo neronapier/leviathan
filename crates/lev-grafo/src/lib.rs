@@ -254,6 +254,10 @@ pub struct Obra {
     pub fronteras: Vec<Frontera>,
     /// Lo que otros programas pueden pedirle a este: (nombre, nodo).
     pub exporta: Vec<(String, u32)>,
+    /// Nombres con los que un archivo ofrece lo suyo a los demás del mismo programa: (nombre completo, nodo).
+    pub publica: Vec<(String, u32)>,
+    /// Llamadas a un método de un objeto del que no se sabe nada: (quién, nombre del método).
+    pub por_nombre: Vec<(u32, String)>,
     /// Funciones que registra como métodos de Java: (nombre, descriptor, nodo).
     pub registra: Vec<(String, String, u32)>,
     pub notas: Vec<String>,
@@ -314,6 +318,10 @@ impl Obra {
         }
         self.por_id = self.nodos.iter().enumerate().map(|(k, n)| (n.id.clone(), k as u32)).collect();
     }
+    /// El texto ha ganado estas líneas por delante.
+    pub fn bajar(&mut self, lineas: u32) {
+        for n in &mut self.nodos { if n.linea > 0 { n.linea += lineas } }
+    }
     /// Un módulo se llama según el sitio de su archivo, que el motor no conoce: cambia su nombre y lo que cuelga de él.
     /// Lo que pide por ruta relativa (`i@./util.leer`) se cuenta desde la carpeta de `nuevo`; `separador` es lo que va
     /// entre las partes de su nombre.
@@ -332,10 +340,11 @@ impl Obra {
                 n.id = format!("i@{}", n.nombre);
             }
         }
+        for x in &mut self.publica { if let Some(n) = cambia(&x.0) { x.0 = n } }
         self.por_id = self.nodos.iter().enumerate().map(|(k, n)| (n.id.clone(), k as u32)).collect();
     }
     /// Lo que un archivo pide a otro del mismo programa es lo que ese otro define.
-    fn unir_archivos(&mut self) {
+    pub fn unir_archivos(&mut self) {
         // Un módulo se pide con puntos o con barras. Los métodos de Java llevan detrás su descriptor: valen si solo hay uno.
         let mut de: FxHashMap<String, Option<u32>> = FxHashMap::default();
         let mut hay = false;
@@ -346,19 +355,55 @@ impl Obra {
                 _ => {}
             }
         }
+        let mut metodos: FxHashMap<&str, Option<u32>> = FxHashMap::default();
+        if !self.por_nombre.is_empty() {
+            for a in self.aristas.iter().filter(|a| a.que == Relacion::Contiene && self.nodos[a.de as usize].clase == Clase::Clase && self.nodos[a.a as usize].clase == Clase::Funcion) {
+                let n = self.nodos[a.a as usize].nombre.rsplit('.').next().unwrap_or_default();
+                metodos.entry(n).and_modify(|x| if *x != Some(a.a) { *x = None }).or_insert(Some(a.a));
+            }
+        }
+        let halladas: Vec<Arista> = self.por_nombre.iter().filter_map(|(de, n)| Some(Arista { de: *de, a: metodos.get(&n[..]).copied().flatten()?, que: Relacion::Llama, certeza: Certeza::Deducida, fuente: Fuente::Nombre, veces: 1 })).collect();
+        self.aristas.extend(halladas);
+        self.por_nombre.clear();
         if !hay || de.is_empty() { return }
+        let da: FxHashMap<String, u32> = self.publica.iter().filter(|x| x.1 != NADA).map(|(n, x)| (n.replace('/', "."), *x)).collect();
+        let busca = |r: &str, hondo: bool| -> Option<u32> {
+            let r = r.replace('/', ".");
+            if let Some(x) = da.get(&r) { return Some(*x) }
+            if let Some(Some(x)) = de.get(&r) { return Some(*x) }
+            // `modulo.cosa.miembro`, donde `cosa` se llama de otra manera por dentro.
+            let (a, b) = r.rsplit_once('.').filter(|_| hondo)?;
+            let (_, dentro) = self.nodos[*da.get(a)? as usize].id.split_once('@')?;
+            de.get(&format!("{}.{b}", dentro.replace('/', "."))).copied().flatten()
+        };
         let mut es: Vec<u32> = (0..self.nodos.len() as u32).collect();
         for (k, n) in self.nodos.iter().enumerate() {
             let Some(r) = n.id.strip_prefix("i@") else { continue };
-            if let Some(Some(x)) = de.get(&r.replace('/', ".")) { es[k] = *x }
+            if let Some(x) = busca(r, true) { es[k] = x }
         }
+        // Lo que un archivo da puede venir a su vez de otro.
+        for k in 0..es.len() { for _ in 0..8 { let x = es[es[k] as usize]; if x == es[k] { break } es[k] = x } }
+        for k in 0..es.len() { if es[es[k] as usize] != es[k] { es[k] = k as u32 } }
+        // Un módulo se importa entero aunque lo que dé sea una sola cosa.
+        let modulos: FxHashMap<u32, u32> = self.aristas.iter().filter(|a| a.que == Relacion::Importa && es[a.a as usize] != a.a).filter_map(|a| {
+            let r = self.nodos[a.a as usize].id.strip_prefix("i@")?;
+            Some((a.a, de.get(&r.replace('/', ".")).copied().flatten()?))
+        }).collect();
+        for a in self.aristas.iter_mut().filter(|a| a.que == Relacion::Importa) { if let Some(x) = modulos.get(&a.a) { a.a = *x } }
         for a in &mut self.aristas { (a.de, a.a) = (es[a.de as usize], es[a.a as usize]) }
         // Quien crea un objeto de una clase de otro archivo la usa; si llama a la clase, llama a su constructor.
-        for a in self.aristas.iter_mut().filter(|a| a.que == Relacion::Llama && matches!(self.nodos[a.a as usize].clase, Clase::Clase | Clase::Tipo)) { a.que = Relacion::Usa }
+        let mut nuevas = vec![];
+        for a in self.aristas.iter_mut().filter(|a| a.que == Relacion::Llama && matches!(self.nodos[a.a as usize].clase, Clase::Clase | Clase::Tipo)) {
+            a.que = Relacion::Usa;
+            let c = self.nodos[a.a as usize].id.get(2..).unwrap_or_default();
+            if let Some(f) = ["__init__", "constructor"].iter().find_map(|x| self.por_id.get(&format!("f@{c}.{x}"))) { nuevas.push(Arista { a: *f, que: Relacion::Llama, ..a.clone() }) }
+        }
+        self.aristas.extend(nuevas);
         let quedan: Vec<u32> = { let mut k = 0; es.iter().enumerate().map(|(i, x)| if *x == i as u32 { k += 1; k - 1 } else { NADA }).collect() };
         self.fronteras.retain_mut(|f| { f.nodo = quedan[f.nodo as usize]; f.nodo != NADA });
         for x in &mut self.exporta { x.1 = quedan[x.1 as usize] }
         for x in &mut self.registra { x.2 = quedan[x.2 as usize] }
+        for x in &mut self.publica { x.1 = quedan[x.1 as usize] }
         for a in &mut self.aristas { (a.de, a.a) = (quedan[a.de as usize], quedan[a.a as usize]) }
         let mut k = 0;
         self.nodos.retain(|_| { k += 1; quedan[k - 1] != NADA });
@@ -381,6 +426,8 @@ impl Obra {
         self.fronteras.extend(o.fronteras.into_iter().map(|f| Frontera { nodo: pos[f.nodo as usize], ..f }));
         self.exporta.extend(o.exporta.into_iter().map(|(n, k)| (n, pos[k as usize])));
         self.registra.extend(o.registra.into_iter().map(|(n, d, k)| (n, d, pos[k as usize])));
+        self.por_nombre.extend(o.por_nombre.into_iter().map(|(k, n)| (pos[k as usize], n)));
+        self.publica.extend(o.publica.into_iter().map(|(n, k)| (n, if k == NADA { NADA } else { pos[k as usize] })));
         self.notas.extend(o.notas);
     }
     pub fn acabar(self) -> Grafo {

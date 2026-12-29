@@ -229,7 +229,7 @@ pub fn grafo(t: &Trozo, f: &[Funcion], ruta: &str, texto: &str) -> Obra {
     v.funcion(Que::Modulo, "", 0, v.t.raiz, sups_raiz(t), 0);
     if v.v.is_empty() { v.v.push(Ambito::default()) }
     let modulo = ruta.strip_suffix(".lua").unwrap_or(ruta).to_string();
-    let mut g = Guion { modulo, archivo: ruta.into(), ambitos: v.v, reglas: Reglas { constructor: "", miembros_a_la_vista: false, yo_supuesto: true }, entrega: v.entrega };
+    let mut g = Guion { modulo, archivo: ruta.into(), ambitos: v.v, reglas: Reglas { constructor: "", miembros_a_la_vista: false, yo_supuesto: true }, entrega: v.entrega, publica: vec![] };
     situar(&mut g, texto, |l| {
         let l = l.trim_start();
         let l = l.strip_prefix("local ").unwrap_or(l);
