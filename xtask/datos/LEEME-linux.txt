@@ -1,4 +1,4 @@
-Leviathan @VERSION@ para Linux
+Leviathan @VERSION@@EDICION@ para Linux
 Commit @COMMIT@
 
 Sin instalar:   bin/leviathan             abre la ventana

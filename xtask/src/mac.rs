@@ -11,9 +11,9 @@ pub fn hacer(o: &Obra) -> Result<Vec<String>> {
     let mut hechos = Vec::new();
     for (destino, arq, minima) in DESTINOS {
         let b = std::fs::read(o.compila(&cargo, destino, Enlace { entorno: vec![("MACOSX_DEPLOYMENT_TARGET", minima.into())], ..Default::default() })?)?;
-        let n = format!("leviathan-{}-macos-{arq}.zip", o.version);
+        let n = format!("{}-{}-macos-{arq}.zip", o.nombre(), o.version);
         let mut p = app(o, b, minima)?;
-        p.push(Pieza("LEEME.txt".into(), o.dato("LEEME-mac.txt")?.into(), false));
+        p.push(Pieza("LEEME.txt".into(), o.leeme("mac")?.into(), false));
         p.push(Pieza("LICENCIAS.txt".into(), o.licencias(&cargo, destino)?.into(), false));
         std::fs::write(o.salida.join(&n), zip(&format!("leviathan-{}/", o.version), &p)?)?;
         hechos.push(n);

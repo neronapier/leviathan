@@ -1,0 +1,25 @@
+Firmas del CRT de Windows (prototipos.bin) | cabeceras de MinGW-w64 14.0.0 | ZPL-2.1, MIT y dominio público | https://github.com/mingw-w64/mingw-w64
+Firmas de zlib (prototipos.bin) | zlib.h de zlib-ng 2.3.3 | Zlib | https://github.com/zlib-ng/zlib-ng
+Firmas de libcap (prototipos.bin) | sys/capability.h de libcap 2.78 | BSD-3-Clause OR GPL-2.0-only; se usa con la primera | https://git.kernel.org/pub/scm/libs/libcap/libcap.git
+
+== Lo que está en duda ==
+
+De lo siguiente se sabe el origen, pero no está claro qué licencia se aplica o hasta dónde alcanza. Se dice aquí para que lo
+decida quien vaya a distribuir el programa; hasta entonces no debe darse por resuelto. Los textos de la LGPL, de la GPL y de
+los términos de Microsoft no se incluyen: hay que añadirlos si se decide que se aplican.
+
+Firmas de Windows (prototipos.bin) | Windows.Win32.winmd 63.0.31, 18 083 funciones, tomado de microsoft/windows-rs
+    El repositorio https://github.com/microsoft/win32metadata declara MIT sus metadatos y windows-rs se publica como MIT o
+    Apache-2.0; pero avisan de que no cambian la licencia de las cabeceras del SDK de las que salen, y el paquete NuGet
+    Microsoft.Windows.SDK.Win32Metadata declara los términos del SDK de Windows, que limitan qué se puede distribuir.
+Firmas de los controladores de Windows (prototipos.bin) | Windows.Wdk.winmd 0.13.25, 2 487 funciones, del mismo sitio
+    Lo mismo, con https://github.com/microsoft/wdkmetadata (MIT) y el paquete Microsoft.Windows.WDK.Win32Metadata.
+Firmas de Linux (prototipos.bin) | cabeceras de glibc 2.44 y crypt.h de libxcrypt 4.5.2
+    LGPL-2.1 o posterior: https://sourceware.org/git/glibc.git y https://github.com/besser82/libxcrypt. No está claro que una
+    tabla de nombres y tipos de parámetros sea obra derivada de las cabeceras.
+Interfaz pública de Java (jdk25.idx) | módulos de Eclipse Temurin 25.0.5.1+2, 7 348 clases, sin su código
+    GPL-2.0 con «Classpath exception»: https://github.com/openjdk/jdk25u. La excepción permite enlazar con esas clases, y solo
+    vale en los archivos que la nombran; no está claro que alcance a un índice de sus firmas.
+Descompresor de Oodle Kraken (kraken.rs) | escrito para Leviathan, sin que conste de dónde salió el conocimiento del formato
+    Coincide en fórmulas, constantes y límites con https://github.com/powzix/ooz (GPL-3.0 o posterior), aunque su organización
+    es otra. No se puede presentar como escrito sin conocer ese programa.
