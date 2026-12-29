@@ -354,10 +354,8 @@ impl App {
             let caja = Rect::from_min_size(egui::pos2(r.center().x - ancho / 2.0, r.top() + (r.height() * 0.2).max(24.0)), Vec2::new(ancho, r.height() * 0.8));
             let mut u = ui.new_child(egui::UiBuilder::new().max_rect(caja).layout(Layout::top_down(Align::Min)));
             let ui = &mut u;
-            let (e, _) = ui.allocate_exact_size(Vec2::new(112.0, 64.0), Sense::hover());
-            tema::emblema(ui.painter(), e.center(), 112.0, q);
-            ui.add_space(8.0);
-            ui.label(RichText::new("Leviathan").font(media(34.0)));
+            tema::logotipo(ui, 96.0, q);
+            ui.add_space(16.0);
             ui.label(RichText::new(if se_puede_soltar() { "Suelta aquí un programa o un paquete. El formato se reconoce por el contenido, no por la extensión." } else { "Abre un programa o un paquete. El formato se reconoce por el contenido, no por la extensión." }).color(q.tenue));
             ui.add_space(12.0);
             let boton = Button::new(RichText::new("Abrir programa").font(media(14.0)).color(q.sobre_acento)).fill(q.acento);
