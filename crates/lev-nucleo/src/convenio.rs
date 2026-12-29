@@ -194,7 +194,7 @@ pub static GO_X64: Convenio = Convenio {
 };
 pub static GO_X64_PILA: Convenio = Convenio {
     enteros: &[Reg::MARCO, Reg::RDX, Reg(14)], fijos: 0, flotantes: &[], volatiles: &VOL_GO64_PILA, guardados: &[Reg::RBP],
-    go: Some(Go { clase: ClaseGo::Pila, ent: &[], flot: &[], ceros: &[], ..GO64 }), ..GO_X64
+    go: Some(Go { clase: ClaseGo::Pila, ent: &[], flot: &[], ceros: &[Reg::DF], ..GO64 }), ..GO_X64
 };
 /// Devuelve en R11 el hueco del búfer de la barrera de escritura; de lo demás solo toca los registros vectoriales.
 pub static GO_X64_BARRERA: Convenio = Convenio {

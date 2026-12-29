@@ -166,7 +166,8 @@ impl Gen<'_> {
         self.f.parametros().into_iter().enumerate().map(|(k, (l, _))| {
             let nodo = Nodo::Reg(self.f.conv.registro(l));
             let flot = matches!(l, Lugar::Flotante(_));
-            let t = self.tipo_hoja(us.get(&nodo), flot, 64);
+            // Un `_Bool` recibiría si el argumento es distinto de cero, y un `double` llegaría en otro registro.
+            let t = match self.tipo_hoja(us.get(&nodo), flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if matches!(l, Lugar::Entero(_)) => Ty::N(w), t => t };
             let v = (format!("param_{}", k + 1), t);
             for i in 0..self.f.g.tam() as u32 {
                 if self.f.g.n(Id(i)) == nodo {
