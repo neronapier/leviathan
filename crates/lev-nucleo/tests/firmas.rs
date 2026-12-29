@@ -402,3 +402,70 @@ fn un_float_constante_sobre_medio_double_sigue_siendo_float() {
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Flotante(32), "{c}");
 }
+/// `return x == 5 ? 1 : 114;` con el 114 puesto por la misma condición por la que después se salta, como hace un bloque IT de
+/// Thumb: lo que hubiera antes en EAX no cuenta.
+#[test]
+fn lo_elegido_por_la_condicion_del_salto_ya_se_sabe() {
+    let p = dos(
+        |a| {
+            let mut l = a.create_label();
+            a.mov(ecx, 114).unwrap(); a.cmp(edi, 5).unwrap(); a.cmovne(eax, ecx).unwrap(); a.jne(l).unwrap(); a.mov(eax, 1).unwrap();
+            a.set_label(&mut l).unwrap(); a.ret().unwrap()
+        },
+        |a, f| { a.sub(rsp, 8).unwrap(); a.call(f).unwrap(); a.add(eax, 1).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap() },
+    );
+    let (f, c) = texto(&p, 0);
+    assert!(f.ret == Ret::Entero(32) && c.contains("114") && !c.contains("registro") && !c.contains("indefinido"), "{c}");
+}
+/// `return x != x ? NAN : x * x;`, con el NAN puesto a través de W0: que esa constante siga allí no la hace el resultado.
+#[test]
+fn la_constante_de_paso_de_un_real_no_es_un_entero_devuelto() {
+    // fcmp s0, s0; b.vs 1f; mov w0, #0x3f800000; fmul s0, s0, s0; ret; 1: mov w0, #0x7fc00000; fmov s0, w0; ret
+    let p = arm64(&[&[0x1e202000, 0x54000086, 0x52a7f000, 0x1e200800, RET, 0x52aff800, 0x1e270000, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    // Comparar con el menor `double` normal, de un solo bit: mov x0, 1 << 52; fmov d1, x0; fcmp d0, d1; b.vs 1f; fmul d0, d0, d0; ret; 1: fadd d0, d0, d0; ret
+    let p = arm64(&[&[0xd2e00200, 0x9e670001, 0x1e612000, 0x54000066, 0x1e600800, RET, 0x1e602800, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(64), "{c}");
+    // Con un cero o un uno, en cambio, puede ser el resultado.
+    let p = arm64(&[&[0x1e202000, 0x54000086, 0x52800000, 0x1e200800, RET, 0x52800020, 0x1e270000, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert!(matches!(f.ret, Ret::Entero(_)), "{c}");
+}
+/// En SPARC V9 cada posición tiene su sitio: hasta la decimosexta, un real va en su registro, y un entero, de la séptima en adelante, en la pila.
+#[test]
+fn los_reales_de_sparc_tras_el_sexto_argumento() {
+    // faddd %f0, %f12, %f0. Y: ldx [%sp + 2047 + 128 + 56], %o0; std %f12, [%o0].
+    let (suma, guarda) = ([0x81c3e008, 0x81a0084c], [0xd05ba8b7, 0x81c3e008, 0xd93a2000]);
+    let p = palabras(&[&suma.map(u32::swap_bytes), &guarda.map(u32::swap_bytes)], None, &SPARC64);
+    let (f, c) = texto(&p, 0);
+    assert_eq!((f.ret, f.parametros().len()), (Ret::Flotante(64), 7), "{c}");
+    assert!(c.contains("return param_1 + param_7"), "{c}");
+    let (f, c) = texto(&p, 1);
+    assert_eq!(f.parametros()[6..], [(Lugar::Flotante(6), 64), (Lugar::Pila(184), 64)], "{c}");
+    // Una variable que en un camino no se ha puesto no es el noveno parámetro: if (%o1) %f16 = %f0 + %f0; return %f0 + %f16.
+    let p = palabras(&[&[0x02ca4003u32, 0x01000000, 0xa1a00840, 0x81c3e008, 0x81a00850].map(u32::swap_bytes)], None, &SPARC64);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.parametros().len(), 2, "{c}");
+}
+/// En SPARC un `float` deja sin poner la mitad baja de %d0: si pasa en una salida, lo que devuelve otra función también lo es.
+#[test]
+fn un_float_de_sparc_junto_a_otra_llamada() {
+    // fadds %f1, %f3, %f0. Y: if (%i2) return f0(); return (*%i3)(); Y otra que guarda en [%i0] el %f0 de la segunda.
+    let suma = [0x81c3e008, 0x81a04823];
+    let dos = [0x9de3bf50, 0x02ce8006, 0x01000000, 0x7ffffffb, 0x01000000, 0x81c7e008, 0x81e80000, 0x9fc6e000, 0x01000000, 0x81c7e008, 0x81e80000];
+    let usa = [0x9de3bf50, 0x7ffffff4, 0x01000000, 0xc1262000, 0x81c7e008, 0x81e80000];
+    let p = palabras(&[&suma.map(u32::swap_bytes), &dos.map(u32::swap_bytes), &usa.map(u32::swap_bytes)], None, &SPARC64);
+    let (f, c) = texto(&p, 1);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+}
+/// Mirar el signo de un `float` que devuelve otra función no lo convierte a `double`.
+#[test]
+fn el_signo_de_un_float_devuelto() {
+    // fmul s0, s0, s0; ret. Y: bl f0; fmov w1, s0; tst w1, 0x80000000; b.eq +8; fadd s0, s0, s0; repone y vuelve.
+    let p = arm64(&[&[0x1e200800, RET], &[ABRE, bl(3, 0), 0x1e260001, 0x7201003f, 0x54000040, 0x1e202800, CIERRA, RET]], None);
+    let (f, c) = texto(&p, 1);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    assert!(!c.contains("double"), "{c}");
+}

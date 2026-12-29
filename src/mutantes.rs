@@ -21,7 +21,8 @@ fn mide() {
     let cada: usize = v("CADA").map_or(1, |c| c.parse().unwrap());
     let mut todo = vec![];
     for ruta in rutas.split(':') {
-        let p = Prog::con(Arc::new(Comun::nuevo(lev_binario::cargar(&std::fs::read(ruta).unwrap()).unwrap())), Default::default(), Default::default());
+        let b = std::fs::read(ruta).unwrap();
+        let p = Prog::con(Arc::new(Comun::nuevo(lev_binario::cargar(&b).unwrap(), &b)), Default::default(), Default::default());
         let nom = ruta.rsplit('/').next().unwrap();
         let dirs: Vec<u64> = p.bin.funciones.iter().map(|f| f.dir).filter(|d| p.nombres.contains_key(d) && p.codigo(*d).is_some()).collect();
         p.estabilizar(&dirs);

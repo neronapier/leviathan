@@ -7,6 +7,14 @@ use unicorn_engine::{Arch, Arm64CpuModel, HookType, Mode, Prot, RegisterARM64 as
 
 type Regs = [u64; Reg::TOTAL];
 const IP: u64 = 0x2000_0000;
+/// Sitio de los registros de prueba con FPCR y FPSR, y sus bits que se comparan: las trampas y lo que solo sirve a AArch32 no.
+const ESTADO: usize = Reg::TOTAL - 1;
+const DE_FPCR: u64 = 0x07c8_0000;
+const DE_FPSR: u64 = 0x0800_009f;
+fn de_estado(p: u32) -> bool { p & 0xffdf_ffc0 == 0xd51b_4400 }
+fn estado_inicial(r: &Regs) -> impl Iterator<Item = (u64, u8)> {
+    (r[ESTADO] as u32).to_le_bytes().into_iter().enumerate().map(|(i, b)| (estado_fp(64) + i as u64, b))
+}
 
 fn mez(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
@@ -23,13 +31,13 @@ struct Mem(BTreeMap<u64, u8>);
 impl Memoria for Mem {
     fn leer(&mut self, d: u64, n: u8) -> Option<u64> {
         (0..n as u64).rev().try_fold(0u64, |a, i| {
-            let d = d.checked_add(i).filter(|d| *d < 1 << 47)?;
+            let d = d.checked_add(i).filter(|x| *x < 1 << 47 || d == estado_fp(64))?;
             Some(a << 8 | *self.0.get(&d).unwrap_or(&byte(d)) as u64)
         })
     }
     fn escribir(&mut self, d: u64, n: u8, v: u64) -> Option<()> {
         for i in 0..n as u64 {
-            self.0.insert(d.checked_add(i).filter(|d| *d < 1 << 47)?, (v >> (8 * i)) as u8);
+            self.0.insert(d.checked_add(i).filter(|x| *x < 1 << 47 || d == estado_fp(64))?, (v >> (8 * i)) as u8);
         }
         Some(())
     }
@@ -69,6 +77,10 @@ fn oraculo(code: &[u32], regs: &Regs) -> Option<(Regs, u64, BTreeMap<u64, u8>)> 
     }
     u.reg_write(A::NZCV, NZCV.iter().fold(0, |a, (r, b)| a | regs[r.0 as usize] << b)).unwrap();
     u.reg_write(A::TPIDR_EL0, regs[Reg::TPIDR.0 as usize]).unwrap();
+    if de_estado(code[0]) {
+        u.reg_write(A::FPCR, regs[ESTADO] & DE_FPCR).unwrap();
+        u.reg_write(A::FPSR, regs[ESTADO] & DE_FPSR).unwrap();
+    }
     u.emu_start(IP, u64::MAX, 0, code.len()).ok()?;
     let mut s = *regs;
     for i in 0..32 {
@@ -89,6 +101,11 @@ fn oraculo(code: &[u32], regs: &Regs) -> Option<(Regs, u64, BTreeMap<u64, u8>)> 
         let mut b = vec![0; n];
         u.mem_read(d, &mut b).unwrap();
         m.extend(b.into_iter().enumerate().map(|(i, x)| (d + i as u64, x)));
+    }
+    if de_estado(code[0]) {
+        s[ESTADO] = u.reg_read(A::FPCR).unwrap() | u.reg_read(A::FPSR).unwrap();
+        m.extend(estado_inicial(&s));
+        s[ESTADO] = regs[ESTADO];
     }
     Some((s, pc, m))
 }
@@ -137,6 +154,11 @@ fn registros(p: u32, s: u64) -> Regs {
         r[x0 + rn] = base;
     }
     r[Reg::MON_TAM.0 as usize] = 0;
+    if de_estado(p) {
+        r[ESTADO] &= DE_FPCR | DE_FPSR;
+        // El procesador del oráculo no tiene todos los campos.
+        if p & 31 != 31 { r[x0 + (p & 31) as usize] &= 0xffff_ffff_0000_0000 | DE_FPCR | DE_FPSR }
+    }
     r
 }
 
@@ -170,6 +192,7 @@ fn nan_igual(a: u64, b: u64) -> bool {
 /// Ejecuta las palabras una tras otra con la semántica propia.
 fn propio(code: &[u32], r0: &Regs) -> Option<(Regs, u64, BTreeMap<u64, u8>)> {
     let (mut r, mut m, mut pc) = (*r0, Mem::default(), IP);
+    if de_estado(code[0]) { m.0.extend(estado_inicial(r0)) }
     for (i, p) in code.iter().enumerate() {
         let mut g = Grafo::default();
         let pasos = arm64::traducir(&mut g, IP + 4 * i as u64, *p).unwrap();
@@ -318,6 +341,19 @@ fn semantica_igual_al_oraculo() {
     }
     println!("{} ejecuciones, {} formas con diferencias", hechos.load(Relaxed), f.len());
     assert!(f.is_empty());
+}
+
+/// MRS y MSR sobre FPCR y FPSR, solas y una tras otra: cambiar uno no toca el otro.
+#[test]
+fn estado_de_coma_flotante() {
+    for i in 0..6000u64 {
+        let z = mez(i) as u32;
+        let una = |z: u32| 0xd51b_4400 | (z & 1) << 21 | (z >> 1 & 1) << 5 | [0, 1, 5, 30, 31][(z >> 2) as usize % 5];
+        let c = [una(z), una(z >> 8), una(z >> 16)];
+        let mut r = registros(c[0], mez(i ^ 0x55));
+        for p in c { if p & 31 != 31 { r[Reg::x((p & 31) as u8).0 as usize] &= DE_FPCR | DE_FPSR } }
+        assert_eq!(compara(&c[..1 + i as usize % 3], &r), None, "{c:08x?}");
+    }
 }
 
 /// Carga y guarda exclusivas seguidas, para que el monitor esté cerrado sobre la misma dirección.

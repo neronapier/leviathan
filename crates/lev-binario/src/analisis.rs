@@ -429,6 +429,8 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
 fn barrer_huecos(cx: &Contexto, m: &mut Maquina, a: &mut Analisis, ini: u64, tope: u64, maximo: u32) {
     let mut ocupado = a.bloques.clone();
     ocupado.extend_from_slice(&a.tablas);
+    // Las tablas pueden estar fuera, en los datos: lo que hay hasta ellas no es de esta función.
+    ocupado.retain(|o| o.0 >= ini && o.0 < tope);
     fundir(&mut ocupado);
     ocupado.push((tope, tope));
     let paso = cx.bin.arquitectura.alineacion();

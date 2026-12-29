@@ -1,7 +1,7 @@
 //! Semántica de ARM64 (AArch64), con decodificador propio. Lo que no se conoce con exactitud se rechaza.
 //!
 //! Supuestos, los mismos que en x86: redondeo al más cercano (FPCR = 0), sin observar las banderas
-//! acumuladas de FPSR (leerlas se rechaza) y sin fijar la carga útil de los NaN. Las exclusivas y
+//! acumuladas de FPSR (leer o cambiar los dos: `ir::estado_fp`) y sin fijar la carga útil de los NaN. Las exclusivas y
 //! atómicas se modelan para un solo hilo. Las firmas de puntero del espacio HINT no hacen nada, como
 //! en un procesador sin PAC; firmar y autenticar en pareja da el mismo resultado.
 use crate::ir::*;
@@ -10,6 +10,9 @@ use crate::ir::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NoSoportada(pub u32, pub &'static str);
 type R<T> = Result<T, NoSoportada>;
+/// Bits de control de la palabra de estado de coma flotante, y banderas acumuladas.
+const DE_FPCR: u64 = 0x07ff_9f00;
+const DE_FPSR: u64 = 0xf800_009f;
 
 /// Lo comparten `arm32` y `riscv`, que se apoyan en sus operaciones sobre registros y reales.
 pub(crate) struct T<'a> {
@@ -365,6 +368,22 @@ impl<'a> T<'a> {
         if p & 0xffff_ffe0 == 0xd51b_d040 {
             let v = self.x(self.rd(), 64);
             self.pon(Reg::TPIDR, v);
+            return Ok(());
+        }
+        // FPCR y FPSR: sus campos no coinciden, así que hacen los dos de una palabra, como en FPSCR.
+        if p & 0xffdf_ffc0 == 0xd51b_4400 {
+            let campos = if self.b(5) { DE_FPSR } else { DE_FPCR };
+            let todo = self.lee_estado(64);
+            if self.b(21) {
+                let v = self.opk(B::And, todo, campos);
+                let v = self.g.un(U::Zext, v, 64);
+                self.pon_x(self.rd(), v);
+            } else {
+                let v = self.x(self.rd(), 32);
+                let (v, resto) = (self.opk(B::And, v, campos), self.opk(B::And, todo, masc(32) & !campos));
+                let v = self.op(B::Or, v, resto);
+                self.pon_estado(64, v);
+            }
             return Ok(());
         }
         self.no("registro o instrucción de sistema")

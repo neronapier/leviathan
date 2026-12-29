@@ -190,6 +190,7 @@ impl Grafo {
     pub fn w(&self, i: Id) -> u8 {
         self.nodos[i.0 as usize].1
     }
+    pub fn nodos(&self) -> impl Iterator<Item = Nodo> + '_ { self.nodos.iter().map(|x| x.0) }
     pub fn tam(&self) -> usize {
         self.nodos.len()
     }

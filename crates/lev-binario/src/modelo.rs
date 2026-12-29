@@ -260,6 +260,8 @@ pub struct Binario {
     pub mayor: bool,
     /// Valor del registro de datos globales (`gp`), fijo en todo el programa.
     pub gp: Option<u64>,
+    /// Trae datos propios de cada hilo (`PT_TLS`).
+    pub hilo: bool,
     pub base: u64,
     pub entrada: Option<u64>,
     /// Ordenadas por dirección y sin solaparse.
