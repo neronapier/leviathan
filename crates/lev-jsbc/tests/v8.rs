@@ -12,7 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const VERSIONES: [&str; 5] = ["10.2", "11.3", "12.4", "13.6", "14.6"];
+/// Carpetas de muestras: las de Electron, que comprime los punteros, empiezan por `e`.
+const VERSIONES: [&str; 9] = ["10.2", "11.3", "12.4", "13.6", "14.6", "e12.4", "e13.6", "e14.6", "e15.6"];
+/// Los motores de `LEV_NODES` cuya versión tiene tabla (y las muestras guardadas): ahí un rechazo es un fallo.
+const ADMITIDOS: [&str; 18] = ["18.20.8", "20.20.2", "22.24.0", "24.24.0", "26.14.0", "e30.5.1", "e36.9.5", "e41.10.7", "e45.8.2", "10.2", "11.3", "12.4", "13.6", "14.6", "e12.4", "e13.6", "e14.6", "e15.6"];
 
 fn datos() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/datos") }
 fn carpeta(n: &str) -> PathBuf {
@@ -49,11 +52,11 @@ fn compila(node: &Path, js: &Path, sal: &Path) -> Vec<u8> {
 }
 
 #[derive(Debug, PartialEq)]
-enum Res { Igual, Incompleta(String), Tiempo, Mal(String) }
+enum Res { Igual, Incompleta(String), Tiempo, NoAdmitida, Mal(String) }
 
 /// Una función que no se recupera se declara: no cuenta como igual, aunque la salida coincida.
 fn comprueba(b: &[u8], node: &Path, orig: &Path, sal: &Path) -> Res {
-    let s = match decompilar(b) { Ok(s) => s, Err(e) => return Res::Mal(e) };
+    let s = match decompilar(b) { Ok(s) => s, Err(e) if e.contains("no se ha contrastado") => return Res::NoAdmitida, Err(e) => return Res::Mal(e) };
     let t = &s.archivos[0].texto;
     std::fs::write(sal, t).unwrap();
     if let Some(n) = s.notas.iter().find(|n| n.contains("no recuperadas")) { return Res::Incompleta(n.clone()) }
@@ -64,15 +67,21 @@ fn comprueba(b: &[u8], node: &Path, orig: &Path, sal: &Path) -> Res {
 }
 
 fn cuenta(res: &[(String, String, Res)], incompletas: usize, tiempos: usize) {
-    let mut c: std::collections::BTreeMap<&str, [usize; 4]> = Default::default();
-    for (v, _, r) in res { c.entry(v).or_default()[match r { Res::Igual => 0, Res::Incompleta(_) => 1, Res::Tiempo => 2, Res::Mal(_) => 3 }] += 1 }
-    for (v, [i, n, t, m]) in &c {
+    let mut c: std::collections::BTreeMap<&str, [usize; 5]> = Default::default();
+    for (v, _, r) in res { c.entry(v).or_default()[match r { Res::Igual => 0, Res::Incompleta(_) => 1, Res::Tiempo => 2, Res::Mal(_) => 3, Res::NoAdmitida => 4 }] += 1 }
+    for (v, [i, n, t, m, no]) in &c {
+        if *no > 0 {
+            // Se cuenta aparte, pero solo si de verdad no se admite: ni a medias, ni una de las que tienen tabla.
+            println!("{v}: versión no admitida, {no} programas sin comparar");
+            assert!(i + n + t + m == 0 && !ADMITIDOS.contains(v), "{v}: se admite y {no} programas se han rechazado");
+            continue;
+        }
         println!("{v}: {i} iguales, {n} con funciones no recuperadas, {t} agotan el tiempo, {m} mal");
         assert!(*i > 0, "{v}: nada que comparar");
     }
     let mal: Vec<String> = res.iter().filter_map(|(v, n, r)| if let Res::Mal(e) = r { Some(format!("{v} {n}: {e}")) } else { None }).collect();
     assert!(mal.is_empty(), "{} mal\n{}", mal.len(), mal.iter().take(10).cloned().collect::<Vec<_>>().join("\n"));
-    let quejas: Vec<&(String, String, Res)> = res.iter().filter(|r| !matches!(r.2, Res::Igual)).collect();
+    let quejas: Vec<&(String, String, Res)> = res.iter().filter(|r| !matches!(r.2, Res::Igual | Res::NoAdmitida)).collect();
     let n = quejas.iter().filter(|r| matches!(r.2, Res::Tiempo)).count();
     assert!(quejas.len() - n <= incompletas && n <= tiempos, "{:?}", &quejas[..quejas.len().min(10)]);
 }
@@ -188,7 +197,7 @@ fn compilacion_desconocida() {
         let b = std::fs::read(r).unwrap();
         let bien = decompilar(&b).unwrap();
         let mut c = b.clone();
-        c[16] ^= 0xff;
+        c[if v == "e15.6" { 44 } else { 16 }] ^= 0xff;
         let s = decompilar(&c).unwrap();
         assert!(!s.notas.iter().any(|n| n.contains("no recuperadas")), "{v} {p}: {:?}", s.notas);
         assert!(!bien.archivos[0].texto.contains("$lectura_"), "{v} {p}");
@@ -219,7 +228,7 @@ fn entradas_danadas() {
         let mut x = 0x9e37_79b9_7f4a_7c15u64.wrapping_mul(k as u64 + 1);
         let mut az = |m: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x % m as u64) as usize };
         // La longitud declarada se corrige, para que el corte llegue al lector de objetos y no se quede en la cabecera.
-        let (campo, ini) = if *v == "10.2" { (16, 24) } else { (20, 32) };
+        let (campo, ini) = match *v { "10.2" => (16, 24), "e15.6" => (48, 56), _ => (20, 32) };
         for _ in 0..vueltas {
             let i = az(b.len());
             casos.push((format!("{v}/{n} cortado en {i}"), b[..i].to_vec()));
@@ -285,16 +294,16 @@ fn versiones_no_admitidas() {
     for x in [&b"\x01\x02\xde\xc0"[..], &[0xa9, 6, 0xde, 0xc0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4], b"function f() {}", b"", &[0; 200]] { assert_eq!(reconocer(x), None) }
 }
 
-/// Con punteros comprimidos los objetos miden otra cosa. Se dice, y no se intenta leer con las posiciones de siempre.
+/// Si los objetos no miden lo que en ninguna compilación conocida, se dice, y no se intenta leer con las posiciones de siempre.
 #[test]
 fn otra_disposicion() {
-    for (v, ini, palabras) in [("10.2", 24, 9u8), ("14.6", 32, 12)] {
+    for (v, ini, palabras) in [("10.2", 24, 9u8), ("14.6", 32, 10), ("e14.6", 32, 13), ("e15.6", 56, 10)] {
         let mut b = std::fs::read(datos().join("v8").join(v).join("clases.jsc")).unwrap();
         assert!(b[ini] <= 3 && b[ini + 1] & 3 == 0);
         b[ini + 1] = palabras << 2;
         assert_eq!(reconocer(&b), Some(V8));
         let e = decompilar(&b).unwrap_err();
-        assert!(e.contains("punteros comprimidos") && e.contains(&format!("{palabras} palabras")) && e.contains("no se decompila"), "{v}: {e}");
+        assert!(e.contains("otra disposición de la memoria") && e.contains(&format!("{palabras} palabras")) && e.contains("no se decompila"), "{v}: {e}");
         assert_eq!(lev_jsbc::describir(&b).unwrap().1, Some(e));
     }
 }
@@ -306,13 +315,17 @@ fn otras_cabeceras() {
     let envuelta = |b: &[u8]| [[0x8adf_dbb2u32, 1234, b.len() as u32, 5, 6].map(u32::to_le_bytes).concat(), b.to_vec()].concat();
     assert_eq!(reconocer(&envuelta(&b)), Some(V8));
     assert_eq!(decompilar(&envuelta(&b)), decompilar(&b));
-    // Con la forma de la 15.6 de Electron, que además calcula de otra manera el hash de su versión.
+    // La 15.6 de Electron lleva en el hash una huella de sus parches: se reconocen las publicadas, y las demás no se adivinan.
+    let e45 = std::fs::read(datos().join("v8/e15.6/clases.jsc")).unwrap();
+    let s = decompilar(&e45).unwrap();
+    assert!(s.notas[0].contains("15.6.75.113") && s.notas[0].contains("Electron") && s.notas[0].contains("45.8.2"), "{:?}", s.notas);
+    assert_eq!(decompilar(&envuelta(&e45)).unwrap().archivos[0].texto, s.archivos[0].texto);
     let datos = [&[1u8, 0x30][..], &[0; 62]].concat();
-    let c = [&0xc0de_06d6u32.to_le_bytes()[..], &0xa8f9_71f4u32.to_le_bytes(), &[7; 32], &[1; 8], &(datos.len() as u32).to_le_bytes(), &[0; 4], &datos].concat();
+    let c = [&0xc0de_06d6u32.to_le_bytes()[..], &0xa8f9_71f5u32.to_le_bytes(), &[7; 32], &[1; 8], &(datos.len() as u32).to_le_bytes(), &[0; 4], &datos].concat();
     for c in [envuelta(&c), c] {
         assert_eq!(reconocer(&c), Some(V8));
         let e = decompilar(&c).unwrap_err();
-        assert!(e.contains("a8f971f4") && e.contains("no se ha podido deducir") && e.contains("no se decompila") && !e.contains("dañado") && !e.contains("caracteres"), "{e}");
+        assert!(e.contains("a8f971f5") && e.contains("no se ha podido deducir") && e.contains("huella") && e.contains("no se decompila") && !e.contains("dañado") && !e.contains("caracteres"), "{e}");
     }
     for n in 0..60 { let _ = decompilar(&envuelta(&b)[..n]); }
 }
