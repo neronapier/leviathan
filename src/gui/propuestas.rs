@@ -2,7 +2,7 @@
 //!
 //! El modelo se lleva en otro hilo, que habla con su proceso. Aquí solo llegan propuestas ya comprobadas, y ninguna se
 //! aplica sin que se acepte.
-use super::paneles::{lista, vacio};
+use super::paneles::{cuantos, lista, vacio};
 use super::{tema, App, Aviso, Detalle, Dialogo, Pedido};
 use crate::ia::{self, proceso::{self, Ajustes, Fallo}, DeFuncion, Encargo, Idioma, Propuestas, Suceso};
 use eframe::egui::{self, text::LayoutJob, Align, Button, Frame, Key, Layout, Rect, RichText, Sense, Ui, Vec2};
@@ -189,7 +189,7 @@ impl App {
                         Err(Fallo::Cancelado) => self.consola.push((false, format!("IA: cancelado tras {} de {} funciones; lo ya propuesto se conserva", m.hechas, m.total))),
                         Err(Fallo::Proceso(e) | Fallo::Pregunta(e)) => self.error = Some(format!("La IA no ha podido seguir: {e}. El análisis no se ha tocado; puedes volver a pedirlo o elegir otro modelo.")),
                         Ok(()) if m.hechas == m.fallos => self.error = Some("La IA no ha podido leer esta función. El motivo está en Consola.".into()),
-                        Ok(()) => self.consola.push((false, format!("IA: {} propuestas para {} funciones en {t:.1} s{}", m.propuestas, m.hechas, if m.fallos > 0 { format!("; {} no se han podido leer", m.fallos) } else { String::new() }))),
+                        Ok(()) => self.consola.push((false, format!("IA: {} para {} en {t:.1} s{}", cuantos(m.propuestas, "propuesta", "propuestas"), cuantos(m.hechas, "función", "funciones"), if m.fallos > 0 { format!("; {} no se han podido leer", m.fallos) } else { String::new() }))),
                     }
                 }
                 Noticia::Bajado(h, t) => if let Some(m) = &mut self.ia.marcha { m.baja = Some((h, t)) },
@@ -268,7 +268,7 @@ impl App {
                     Some((_, 0)) => "Empezando la descarga".into(),
                     Some((h, t)) => format!("Descargando el modelo: {:.1} de {:.1} GB", h as f64 / 1e9, t as f64 / 1e9),
                     None if m.hechas == 0 => format!("Cargando el modelo y leyendo {}", m.que),
-                    None => format!("Leídas {} de {} funciones, {} propuestas", m.hechas, m.total, m.propuestas),
+                    None => format!("Leídas {} de {}, {}", m.hechas, cuantos(m.total, "función", "funciones"), cuantos(m.propuestas, "propuesta", "propuestas")),
                 };
                 ui.scope(|ui| {
                     ui.set_max_width((ui.available_width() - 330.0).max(120.0));
@@ -316,7 +316,7 @@ impl App {
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add_space(8.0);
-                    let t = match filas.len() { 1 => "1 propuesta de la IA, sin aplicar".into(), n => format!("{n} propuestas de la IA, sin aplicar") };
+                    let t = cuantos(filas.len(), "propuesta", "propuestas") + " de la IA, sin aplicar";
                     ui.add(egui::Label::new(RichText::new(t).color(q.tenue)).truncate()).on_hover_text(format!("Modelo: {}", filas[0].modelo));
                 });
             });

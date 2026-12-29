@@ -297,7 +297,7 @@ impl Encargo {
 pub fn una_linea(t: &str, tope: usize) -> String {
     let raro = |c: char| c.is_control() || matches!(c, '\\' | '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff0}'..='\u{ffff}' | '\u{e0000}'..='\u{e0fff}');
     let t: String = t.chars().map(|c| if raro(c) { ' ' } else { c }).collect();
-    let t = t.split_whitespace().collect::<Vec<_>>().join(" ").replace("*/", "* /").replace("/*", "/ *").replace("??/", "?");
+    let t = t.replace("**", "").split_whitespace().collect::<Vec<_>>().join(" ").replace("*/", "* /").replace("/*", "/ *").replace("??/", "?");
     if t.chars().count() <= tope { return t }
     let corto: String = t.chars().take(tope).collect();
     corto.rsplit_once(' ').map_or(corto.clone(), |x| x.0.into()) + "…"

@@ -135,7 +135,7 @@ const LARGO: usize = 4000;
 const NATIVO: &[(Accion, &str, &str)] = &[(Accion::Ir, "Ir a la función", "Intro"), (Accion::Renombrar, "Renombrar…", "L"), (Accion::Firma, "Cambiar firma…", "Y"), (Accion::Comentar, "Comentar…", ";")];
 const GESTIONADO: &[(Accion, &str, &str)] = &[(Accion::Ir, "Ir a donde se define", "Intro"), (Accion::Renombrar, "Renombrar…", "L")];
 
-fn cuantos(n: usize, uno: &str, varios: &str) -> String {
+pub(super) fn cuantos(n: usize, uno: &str, varios: &str) -> String {
     format!("{n} {}", if n == 1 { uno } else { varios })
 }
 

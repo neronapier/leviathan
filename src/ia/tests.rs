@@ -13,6 +13,7 @@ fn un_texto_no_sale_de_su_linea() {
     assert!(!t.contains("*/") && !t.contains("/*") && !t.contains('\\') && !t.contains("??/") && !t.contains(['\n', '\u{202e}', '\u{1b}']), "{t}");
     assert_eq!(una_linea("uno dos tres", 8), "uno dos…");
     assert_eq!(resumen("unknown"), None);
+    assert_eq!(resumen("**La función `fun_1210` copia ***/ una cadena.** ** *").as_deref(), Some("Copia * / una cadena. *"));
     assert_eq!(resumen("La función `fun_1210` busca una cuenta.").as_deref(), Some("Busca una cuenta."));
 }
 
