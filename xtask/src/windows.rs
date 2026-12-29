@@ -1,5 +1,5 @@
 //! Windows x86-64: instalador por usuario y versión portátil.
-use crate::{Enlace, Obra, Pieza, ejecuta, herramientas, icono, zip};
+use crate::{Enlace, Obra, Pieza, Programa, ejecuta, herramientas, icono, zip};
 use anyhow::{Context, Result, ensure};
 use std::process::Command;
 
@@ -16,12 +16,15 @@ pub fn hacer(o: &Obra) -> Result<Vec<String>> {
     std::fs::write(m.join("leviathan.rc"), o.dato("leviathan.rc")?.replace("@CUATRO@", &cuatro))?;
     ejecuta(Command::new(&zig).current_dir(&m).args(["rc", "/:auto-includes", "none", "/c", "65001", "leviathan.rc", "leviathan.res"]))?;
     let extra = vec!["-C".into(), format!("link-arg={}", m.join("leviathan.res").display())];
-    let b = std::fs::read(o.compila(&cargo, DESTINO, Enlace { zig: "x86_64-windows-gnu", extra, ..Default::default() })?)?;
+    let b = std::fs::read(o.compila(Programa::Leviathan, &cargo, DESTINO, Enlace { zig: "x86_64-windows-gnu", extra, ..Default::default() })?)?;
     propias(&b)?;
+    let ia = std::fs::read(o.compila(Programa::Ia, &cargo, DESTINO, Enlace { zig: "x86_64-windows-gnu", ..Default::default() })?)?;
+    propias(&ia)?;
     let piezas = [
         // La orden `leviathan` de una consola encuentra antes el .com, que escribe en ella; el .exe es el de la ventana.
         Pieza("leviathan.com".into(), de_consola(&b)?, true),
         Pieza("leviathan.exe".into(), b, true),
+        Pieza("leviathan-ia.exe".into(), ia, true),
         Pieza("LEEME.txt".into(), dos(&o.leeme("windows")?), false),
         Pieza("LICENCIAS.txt".into(), dos(&o.licencias(&cargo, DESTINO)?), false),
     ];

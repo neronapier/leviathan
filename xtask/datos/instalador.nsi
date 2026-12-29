@@ -99,9 +99,11 @@ FunctionEnd
 Section
   !insertmacro UNCERRADO "leviathan.exe"
   !insertmacro UNCERRADO "leviathan.com"
+  !insertmacro UNCERRADO "leviathan-ia.exe"
   SetOutPath "$INSTDIR"
   File leviathan.exe
   File leviathan.com
+  File leviathan-ia.exe
   File LEEME.txt
   File LICENCIAS.txt
   WriteUninstaller "$INSTDIR\desinstalar.exe"
@@ -145,8 +147,10 @@ SectionEnd
 Section "Uninstall"
   !insertmacro UNCERRADO "leviathan.exe"
   !insertmacro UNCERRADO "leviathan.com"
+  !insertmacro UNCERRADO "leviathan-ia.exe"
   Delete "$INSTDIR\leviathan.exe"
   Delete "$INSTDIR\leviathan.com"
+  Delete "$INSTDIR\leviathan-ia.exe"
   Delete "$INSTDIR\LEEME.txt"
   Delete "$INSTDIR\LICENCIAS.txt"
   Delete "$INSTDIR\desinstalar.exe"

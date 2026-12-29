@@ -61,7 +61,18 @@ const TABLAS: &[Algoritmo] = &[
     a("deflate", "longitudes de DEFLATE (zlib, gzip)", "", 0, &[3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31]),
     a("deflate", "distancias de DEFLATE (zlib, gzip)", "", 0, &[1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97]),
     a("deflate", "orden de los códigos de longitud de DEFLATE (zlib, gzip)", "", 0, &[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2]),
+    // Cuánto se avanza al copiar un trozo que se pisa a sí mismo. Las dos solo coinciden en los cuatro primeros valores.
+    a("lz4", "tabla para copiar solapes al descomprimir LZ4", "", 0, &[0, 1, 2, 1, 0, 4, 4, 4]),
+    a("zstd", "tabla para copiar solapes al descomprimir Zstandard", "", 0, &[0, 1, 2, 1, 4, 4, 4, 4]),
 ];
+/// Compresores que se confunden al nombrarlos. Van aparte porque sus nombres solo se desmienten entre ellos: un programa
+/// de gzip o de LZ4 también calcula resúmenes, y ahí esas palabras no contradicen nada.
+const COMPRESORES: &[(&str, &str)] = &[("deflate", "deflate inflate"), ("lz4", "lz4"), ("zstd", "zstd zstandard")];
+fn otro_compresor(v: &[&'static Algoritmo], ps: &[String]) -> Option<&'static str> {
+    let suyos: Vec<_> = COMPRESORES.iter().filter(|c| v.iter().any(|a| a.nombre == c.0)).collect();
+    if suyos.is_empty() { return None }
+    COMPRESORES.iter().filter(|c| !suyos.contains(c)).flat_map(|c| c.1.split(' ')).find(|n| ps.iter().any(|w| w.starts_with(n)))
+}
 
 /// Un número y las formas en que un compilador puede haberlo escrito.
 fn formas(k: u64) -> impl Iterator<Item = u64> {
@@ -114,7 +125,6 @@ fn nombra(w: &str) -> Option<&'static str> {
 }
 /// El algoritmo que se nombra en un nombre o una frase y que no puede ser, porque las constantes son de otro.
 pub fn desmentido(v: &[&'static Algoritmo], texto: &str) -> Option<&'static str> {
-    if v.iter().all(|a| a.vale.is_empty()) { return None }
     let mut ps: Vec<String> = vec![];
     for w in texto.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()) {
         // `sha_256`, «SHA-256».
@@ -123,6 +133,8 @@ pub fn desmentido(v: &[&'static Algoritmo], texto: &str) -> Option<&'static str>
             _ => ps.push(w.to_ascii_lowercase()),
         }
     }
+    if let Some(n) = otro_compresor(v, &ps) { return Some(n) }
+    if v.iter().all(|a| a.vale.is_empty()) { return None }
     ps.iter().filter_map(|w| nombra(w)).find(|n| !v.iter().any(|a| a.vale.split_whitespace().any(|x| x == *n)))
 }
 
@@ -167,6 +179,12 @@ mod tests {
             ("sha256_print", None), ("print_sha_256", None), ("sha_hash", None), ("blake2s_init", None), ("hash_string", None), ("shape_of_team", None), ("steal", None), ("mdl", None)] {
             assert_eq!(desmentido(&v, t), no, "{t}");
         }
+        let lz4 = en_tabla(&[0, 1, 2, 1, 0, 4, 4, 4]);
+        let zlib = en_tabla(&[16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]);
+        assert_eq!((nombres(lz4.clone()), nombres(en_tabla(&[0, 1, 2, 1, 4, 4, 4, 4]))), (vec!["lz4"], vec!["zstd"]));
+        for (v, t, no) in [(&lz4, "inflate_block", Some("inflate")), (&lz4, "Descomprime datos DEFLATE.", Some("deflate")), (&lz4, "lz4_decompress", None), (&lz4, "decompress_block", None), (&zlib, "inflate_table", None), (&zlib, "lz4_decode", Some("lz4")),
+            // Las tramas de LZ4 llevan un resumen xxHash: que se nombre no es un error.
+            (&en_valores([0x9e3779b1, 0x85ebca77]), "lz4_frame", None)] { assert_eq!(desmentido(v, t), no, "{t}") }
         // Sin constantes de nadie, o con las de algo que no se nombra, no se dice nada.
         assert_eq!(desmentido(&[], "md5_hash"), None);
         assert_eq!(desmentido(&en_valores([1103515245, 12345]), "md5_hash"), None);

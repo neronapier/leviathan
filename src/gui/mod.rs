@@ -329,8 +329,8 @@ impl App {
                     let r = self.de_carpeta(&de).and_then(|v| v.carpeta_exportable().ok_or_else(|| "no tiene código que exportar".into())).and_then(|(de, nombre)| copiar_nueva(&de, &p, &nombre).map_err(|e| e.to_string()));
                     self.exportado("", &p, r);
                 }
-                Aviso::Servidor(p) => if let Some(Dialogo::Ia { con, error }) = &mut self.dialogo { (con.servidor, con.abierto, *error) = (Some(p), false, None) },
-                Aviso::Modelo(p) => if let Some(Dialogo::Ia { con, error }) = &mut self.dialogo { (con.modelo, con.abierto, *error) = (Some(p), false, None) },
+                Aviso::Servidor(p) => if let Some(Dialogo::Ia { con, error }) = &mut self.dialogo { (con.servidor, con.abierto, *error) = (Some(p), false, None) } else { self.elegida_ia(crate::ia::proceso::Pieza::Servidor, p) },
+                Aviso::Modelo(p) => if let Some(Dialogo::Ia { con, error }) = &mut self.dialogo { (con.modelo, con.abierto, *error) = (Some(p), false, None) } else { self.elegida_ia(crate::ia::proceso::Pieza::Modelo, p) },
                 Aviso::ExportarGrafo(p) => {
                     let r = self.exportar_grafo(&p);
                     self.exportado("el grafo ", &p.clone(), r.map(|()| p));
