@@ -1,0 +1,514 @@
+# Orden de los campos de las clases de Unity que más interesan como recursos, para los archivos que no traen su descripción.
+#   tipo nombre[|] [desde..hasta]
+# «|» alinea a 4 bytes detrás del campo. El intervalo son versiones de Unity; «hasta» no entra. «~» es un espacio.
+# Un cambio de una versión a otra que no esté aquí no da datos falsos: el objeto no se consume entero y se descarta.
+
+estructura Vector2f
+f32 x
+f32 y
+estructura Vector3f
+f32 x
+f32 y
+f32 z
+estructura Vector4f
+f32 x
+f32 y
+f32 z
+f32 w
+estructura Quaternionf
+f32 x
+f32 y
+f32 z
+f32 w
+estructura Rectf
+f32 x
+f32 y
+f32 width
+f32 height
+estructura ColorRGBA
+f32 r
+f32 g
+f32 b
+f32 a
+estructura AABB
+Vector3f m_Center
+Vector3f m_Extent
+estructura MinMaxAABB
+Vector3f m_Min
+Vector3f m_Max
+estructura GUID
+u32 data[0]
+u32 data[1]
+u32 data[2]
+u32 data[3]
+estructura Matrix4x4f
+Vector4f fila0
+Vector4f fila1
+Vector4f fila2
+Vector4f fila3
+
+estructura SubMesh
+u32 firstByte
+u32 indexCount
+i32 topology
+u32 baseVertex 2017.3..
+u32 firstVertex
+u32 vertexCount
+AABB localAABB
+estructura ChannelInfo
+u8 stream
+u8 offset
+u8 format
+u8 dimension
+estructura VertexData
+i32 m_CurrentChannels ..2018.1
+u32 m_VertexCount
+vector<ChannelInfo> m_Channels|
+bytes m_DataSize|
+estructura BoneWeights4
+f32 weight[0]
+f32 weight[1]
+f32 weight[2]
+f32 weight[3]
+i32 boneIndex[0]
+i32 boneIndex[1]
+i32 boneIndex[2]
+i32 boneIndex[3]
+estructura BlendShapeVertex
+Vector3f vertex
+Vector3f normal
+Vector3f tangent
+u32 index
+estructura MeshBlendShape
+u32 firstVertex
+u32 vertexCount
+bool hasNormals
+bool hasTangents|
+estructura MeshBlendShapeChannel
+str name
+u32 nameHash
+i32 frameIndex
+i32 frameCount
+estructura BlendShapeData
+vector<BlendShapeVertex> vertices|
+vector<MeshBlendShape> shapes|
+vector<MeshBlendShapeChannel> channels|
+vector<f32> fullWeights|
+estructura StreamingInfo
+u32 offset ..2020.1
+u64 offset 2020.1..
+u32 size
+str path
+
+estructura SpriteVertex
+Vector3f pos
+estructura SecondarySpriteTexture
+PPtr<Texture2D> texture
+str name
+estructura SpriteBone
+str name
+str guid 2021.1..
+Vector3f position
+Quaternionf rotation
+f32 length
+i32 parentId
+u32 color 2021.1..
+estructura SpriteRenderData
+PPtr<Texture2D> texture
+PPtr<Texture2D> alphaTexture 5.2..
+vector<SecondarySpriteTexture> secondaryTextures| 2019.1..
+vector<SpriteVertex> vertices ..5.6
+vector<u16> indices| ..5.6
+vector<SubMesh> m_SubMeshes| 5.6..
+vector<u8> m_IndexBuffer| 5.6..
+VertexData m_VertexData 5.6..
+vector<Matrix4x4f> m_Bindpose| 2018.1..
+vector<BoneWeights4> m_SourceSkin| 2018.1..2018.2
+BlendShapeData m_BlendShapes 6000.5..
+Rectf textureRect
+Vector2f textureRectOffset
+Vector2f atlasRectOffset 5.4.6..5.5
+Vector2f atlasRectOffset 5.5.3..
+u32 settingsRaw
+Vector4f uvTransform
+f32 downscaleMultiplier 2017.1..
+clase 213 Sprite
+str m_Name
+Rectf m_Rect
+Vector2f m_Offset
+Vector4f m_Border
+f32 m_PixelsToUnits
+Vector2f m_Pivot 5.4.2..
+u32 m_Extrude
+bool m_IsPolygon| 5.3..6000.5
+pair<GUID,i64> m_RenderDataKey 2017.1..
+vector<str> m_AtlasTags| 2017.1..
+PPtr<SpriteAtlas> m_SpriteAtlas 2017.1..
+SpriteRenderData m_RD|
+vector<vector<Vector2f>> m_PhysicsShape| 2017.1..
+vector<SpriteBone> m_Bones| 2018.1..
+vector<PPtr<MonoBehaviour>> m_ScriptableObjects| 2023.1..
+
+estructura SpriteInstanceData
+str spriteName
+Rectf rect
+Vector4f border
+Vector2f pivot
+f32 pixelsToUnits
+i32 m_IndexFormat
+vector<SubMesh> m_SubMeshes|
+vector<u8> m_IndexBuffer|
+VertexData m_VertexData
+vector<Matrix4x4f> m_Bindpose|
+BlendShapeData m_BlendShapes
+vector<SpriteBone> spriteBones|
+vector<vector<Vector2f>> physicsShape|
+estructura SpriteAtlasData
+PPtr<Texture2D> texture
+PPtr<Texture2D> alphaTexture
+Rectf textureRect
+Vector2f textureRectOffset
+Vector2f atlasRectOffset 2017.1.1..
+Vector4f uvTransform
+f32 downscaleMultiplier
+u32 settingsRaw
+vector<SecondarySpriteTexture> secondaryTextures| 2020.2..
+SpriteInstanceData spriteInstanceData 6000.6..
+clase 687078895 SpriteAtlas
+str m_Name
+vector<PPtr<Sprite>> m_PackedSprites| ..6000.6
+vector<str> m_PackedSpriteNamesToIndex| ..6000.6
+map<pair<GUID,i64>,SpriteAtlasData> m_RenderDataMap
+str m_Tag
+bool m_IsVariant|
+GUID m_Guid| 6000.5..
+
+estructura Decimales
+u32 m_NumItems
+f32 m_Range
+f32 m_Start
+vector<u8> m_Data|
+u8 m_BitSize|
+estructura Enteros
+u32 m_NumItems
+vector<u8> m_Data|
+u8 m_BitSize|
+estructura CompressedMesh
+Decimales m_Vertices
+Decimales m_UV
+Decimales m_Normals
+Decimales m_Tangents
+Enteros m_Weights
+Enteros m_NormalSigns
+Enteros m_TangentSigns
+Decimales m_FloatColors
+Enteros m_BoneIndices
+Enteros m_Triangles
+u32 m_UVInfo
+estructura MeshLodRange
+u32 m_IndexStart
+u32 m_IndexCount
+estructura MeshLodSubMesh
+vector<MeshLodRange> m_Levels|
+estructura MeshLodInfo
+f32 m_LodSlope
+f32 m_LodBias
+i32 m_NumLevels
+vector<MeshLodSubMesh> m_SubMeshes|
+clase 43 Mesh
+str m_Name
+vector<SubMesh> m_SubMeshes|
+BlendShapeData m_Shapes
+vector<Matrix4x4f> m_BindPose|
+vector<u32> m_BoneNameHashes|
+u32 m_RootBoneNameHash
+vector<MinMaxAABB> m_BonesAABB| 2019.1..
+vector<u32> m_VariableBoneCountWeights| 2019.1..
+u8 m_MeshCompression
+bool m_IsReadable
+bool m_KeepVertices
+bool m_KeepIndices|
+i32 m_IndexFormat 2017.3..
+vector<u8> m_IndexBuffer|
+vector<BoneWeights4> m_Skin| ..2018.2
+VertexData m_VertexData
+CompressedMesh m_CompressedMesh
+AABB m_LocalAABB
+i32 m_MeshUsageFlags ..6000.6
+i32 m_CookingOptions 2022.1..
+bool m_PreBakeConvexCollisionMesh 6000.6..
+bool m_PreBakeTriangleCollisionMesh| 6000.6..
+vector<u8> m_BakedConvexCollisionMesh|
+vector<u8> m_BakedTriangleCollisionMesh|
+f32 m_MeshMetrics[0] 2018.2..
+f32 m_MeshMetrics[1] 2018.2..
+StreamingInfo m_StreamData 2018.3..
+MeshLodInfo m_MeshLodInfo 6000.2..
+
+estructura UnityTexEnv
+PPtr<Texture> m_Texture
+Vector2f m_Scale
+Vector2f m_Offset
+estructura BuildTextureStackReference
+str groupName
+str itemName
+estructura UnityPropertySheet
+map<str,UnityTexEnv> m_TexEnvs
+map<str,i32> m_Ints 2021.1..
+map<str,f32> m_Floats
+map<str,ColorRGBA> m_Colors
+clase 21 Material
+str m_Name
+PPtr<Shader> m_Shader
+str m_ShaderKeywords ..2021.2.18
+vector<str> m_ValidKeywords| 2021.2.18..
+vector<str> m_InvalidKeywords| 2021.2.18..
+u32 m_LightmapFlags
+bool m_EnableInstancingVariants| 5.6..5.6.2
+bool m_EnableInstancingVariants 5.6.2..
+bool m_DoubleSidedGI| 5.6.2..
+i32 m_CustomRenderQueue
+map<str,str> stringTagMap 5.1..
+vector<str> disabledShaderPasses| 5.6..
+UnityPropertySheet m_SavedProperties
+vector<BuildTextureStackReference> m_BuildTextureStacks| 2020.1..
+
+estructura CharacterInfo
+u32 index
+Rectf uv
+Rectf vert
+f32 advance
+bool flipped|
+clase 128 Font
+str m_Name
+f32 m_LineSpacing
+PPtr<Material> m_DefaultMaterial
+f32 m_FontSize
+PPtr<Texture> m_Texture
+i32 m_AsciiStartOffset
+f32 m_Tracking
+i32 m_CharacterSpacing
+i32 m_CharacterPadding
+i32 m_ConvertCase
+vector<CharacterInfo> m_CharacterRects|
+map<pair<u16,u16>,f32> m_KerningValues
+f32 m_PixelScale|
+vector<u8> m_FontData|
+f32 m_Ascent
+f32 m_Descent
+u32 m_DefaultStyle
+vector<str> m_FontNames|
+vector<PPtr<Font>> m_FallbackFonts|
+i32 m_FontRenderingMode
+bool m_UseLegacyBoundsCalculation 5.6.5..2017.1
+bool m_UseLegacyBoundsCalculation 2017.1.2..
+bool m_ShouldRoundAdvanceValue 2018.1..
+
+estructura StreamedResource
+str m_Source
+u64 m_Offset
+u64 m_Size
+clase 329 VideoClip
+str m_Name
+str m_OriginalPath
+u32 m_ProxyWidth
+u32 m_ProxyHeight
+u32 Width
+u32 Height
+u32 m_PixelAspecRatioNum 2017.2..
+u32 m_PixelAspecRatioDen 2017.2..
+f64 m_FrameRate
+u64 m_FrameCount
+i32 m_Format
+vector<u16> m_AudioChannelCount|
+vector<u32> m_AudioSampleRate|
+vector<str> m_AudioLanguage|
+vector<PPtr<Shader>> m_VideoShaders| 2020.1..
+StreamedResource m_ExternalResources
+bool m_HasSplitAlpha
+bool m_sRGB 2019.2..
+
+estructura GLTextureSettings
+i32 m_FilterMode
+i32 m_Aniso
+f32 m_MipBias
+i32 m_WrapU
+i32 m_WrapV 2017.1..
+i32 m_WrapW 2017.1..
+clase 89 Cubemap
+str m_Name
+i32 m_ForcedFallbackFormat 2017.3..2023.2
+bool m_DownscaleFallback| 2017.3..2020.2
+bool m_DownscaleFallback 2020.2..2023.2
+bool m_IsAlphaChannelOptional| 2020.2..
+i32 m_Width
+i32 m_Height
+u32 m_CompleteImageSize
+i32 m_MipsStripped 2020.1..
+i32 m_TextureFormat
+bool m_MipMap ..5.2
+i32 m_MipCount 5.2..
+bool m_IsReadable ..5.5
+bool m_ReadAllowed| ..5.5
+bool m_IsReadable| 5.5..2018.2
+bool m_IsReadable 2018.2..
+bool m_IsPreProcessed 2020.1..
+bool m_IgnoreMasterTextureLimit 2019.3..2022.2
+bool m_IsPreProcessed 2019.4.9..2020.1
+bool m_IgnoreMipmapLimit| 2022.2..
+str m_MipmapLimitGroupName 2022.2..
+bool m_StreamingMipmaps| 2018.2..
+i32 m_StreamingMipmapsPriority| 2018.2..
+i32 m_ImageCount
+i32 m_TextureDimension
+GLTextureSettings m_TextureSettings
+i32 m_LightmapFormat
+i32 m_ColorSpace
+vector<u8> m_PlatformBlob| 2020.2..
+bytes image~data|
+StreamingInfo m_StreamData 5.3..
+vector<PPtr<Texture2D>> m_SourceTextures|
+clase 187 Texture2DArray
+str m_Name
+i32 m_ForcedFallbackFormat 2017.3..2023.2
+bool m_DownscaleFallback| 2017.3..2020.2
+bool m_DownscaleFallback 2020.2..2023.2
+bool m_IsAlphaChannelOptional| 2020.2..
+i32 m_ColorSpace 2019.1..
+i32 m_Format 2019.1..
+i32 m_Width
+i32 m_Height
+i32 m_Depth
+i32 m_Format ..2019.1
+i32 m_MipCount
+i32 m_MipsStripped 2023.2..
+u32 m_DataSize
+GLTextureSettings m_TextureSettings
+i32 m_ColorSpace ..2019.1
+i32 m_UsageMode 2020.2..
+bool m_IsReadable| ..2023.2
+bool m_IsReadable 2023.2..
+bool m_IgnoreMipmapLimit| 2023.2..
+str m_MipmapLimitGroupName 2023.2..
+bytes image~data|
+StreamingInfo m_StreamData 5.6..
+clase 117 Texture3D
+str m_Name
+i32 m_ForcedFallbackFormat 2017.3..2023.2
+bool m_DownscaleFallback| 2017.3..2020.2
+bool m_DownscaleFallback 2020.2..2023.2
+bool m_IsAlphaChannelOptional| 2020.2..
+i32 m_ColorSpace 2019.1..
+i32 m_Format 2019.1..
+i32 m_Width
+i32 m_Height
+i32 m_Depth
+i32 m_Format ..2019.1
+bool m_MipMap| ..5.2
+i32 m_MipCount| 5.2..
+u32 m_DataSize
+GLTextureSettings m_TextureSettings
+i32 m_UsageMode 2020.2..
+bool m_IsReadable| 5.4..
+bytes image~data|
+StreamingInfo m_StreamData 5.6..
+
+estructura StaticBatchInfo
+u16 firstSubMesh
+u16 subMeshCount
+clase 23 MeshRenderer
+PPtr<GameObject> m_GameObject
+bool m_Enabled| ..5.4
+bool m_Enabled 5.4..
+u8 m_CastShadows
+bool m_ReceiveShadows| ..5.4
+u8 m_ReceiveShadows 5.4..
+u8 m_DynamicOccludee 2017.2..
+u8 m_StaticShadowCaster 2021.1..
+u8 m_MotionVectors 5.4..
+u8 m_LightProbeUsage 5.4..
+u8 m_ReflectionProbeUsage| 5.4..2019.3
+u8 m_ReflectionProbeUsage 2019.3..
+u8 m_RayTracingMode| 2019.3..2020.1
+u8 m_RayTracingMode 2020.1..
+u8 m_RayTraceProcedural| 2020.1..2023.2
+u8 m_RayTraceProcedural 2023.2..
+u8 m_RayTracingAccelStructBuildFlagsOverride 2023.2..
+u8 m_RayTracingAccelStructBuildFlags| 2023.2..2023.3
+u8 m_RayTracingAccelStructBuildFlags 2023.3..
+u8 m_SmallMeshCulling| 2023.3..
+i16 m_ForceMeshLod| 6000.2..
+f32 m_MeshLodSelectionBias 6000.2..
+u32 m_RenderingLayerMask 2018.1..
+i32 m_RendererPriority 2018.3..
+u16 m_LightmapIndex
+u16 m_LightmapIndexDynamic
+Vector4f m_LightmapTilingOffset
+Vector4f m_LightmapTilingOffsetDynamic
+vector<PPtr<Material>> m_Materials ..2017.1
+vector<PPtr<Material>> m_Materials| 2017.1..
+vector<u32> m_SubsetIndices ..5.5
+StaticBatchInfo m_StaticBatchInfo 5.5..
+PPtr<Transform> m_StaticBatchRoot
+bool m_UseLightProbes| ..5.4
+i32 m_ReflectionProbeUsage ..5.4
+PPtr<Transform> m_ProbeAnchor
+PPtr<GameObject> m_LightProbeVolumeOverride| 5.4..
+i32 m_SortingLayerID
+i16 m_SortingLayer 5.6..
+i16 m_SortingOrder|
+i32 m_MaskInteraction| 6000.3..
+PPtr<Mesh> m_AdditionalVertexStreams
+PPtr<Mesh> m_EnlightenVertexStream 2020.1..
+clase 137 SkinnedMeshRenderer
+PPtr<GameObject> m_GameObject
+bool m_Enabled| ..5.4
+bool m_Enabled 5.4..
+u8 m_CastShadows
+bool m_ReceiveShadows| ..5.4
+u8 m_ReceiveShadows 5.4..
+u8 m_DynamicOccludee 2017.2..
+u8 m_StaticShadowCaster 2021.1..
+u8 m_MotionVectors 5.4..
+u8 m_LightProbeUsage 5.4..
+u8 m_ReflectionProbeUsage| 5.4..2019.3
+u8 m_ReflectionProbeUsage 2019.3..
+u8 m_RayTracingMode| 2019.3..2020.1
+u8 m_RayTracingMode 2020.1..
+u8 m_RayTraceProcedural| 2020.1..2023.2
+u8 m_RayTraceProcedural 2023.2..
+u8 m_RayTracingAccelStructBuildFlagsOverride 2023.2..
+u8 m_RayTracingAccelStructBuildFlags| 2023.2..2023.3
+u8 m_RayTracingAccelStructBuildFlags 2023.3..
+u8 m_SmallMeshCulling| 2023.3..
+i16 m_ForceMeshLod| 6000.2..
+f32 m_MeshLodSelectionBias 6000.2..
+u32 m_RenderingLayerMask 2018.1..
+i32 m_RendererPriority 2018.3..
+u16 m_LightmapIndex
+u16 m_LightmapIndexDynamic
+Vector4f m_LightmapTilingOffset
+Vector4f m_LightmapTilingOffsetDynamic
+vector<PPtr<Material>> m_Materials ..2017.1
+vector<PPtr<Material>> m_Materials| 2017.1..
+vector<u32> m_SubsetIndices ..5.5
+StaticBatchInfo m_StaticBatchInfo 5.5..
+PPtr<Transform> m_StaticBatchRoot
+bool m_UseLightProbes| ..5.4
+i32 m_ReflectionProbeUsage ..5.4
+PPtr<Transform> m_ProbeAnchor
+PPtr<GameObject> m_LightProbeVolumeOverride| 5.4..
+i32 m_SortingLayerID
+i16 m_SortingLayer 5.6..
+i16 m_SortingOrder|
+i32 m_MaskInteraction| 6000.3..
+i32 m_Quality
+bool m_UpdateWhenOffscreen| ..5.4
+bool m_UpdateWhenOffscreen 5.4..
+bool m_SkinnedMotionVectors| 5.4..
+PPtr<Mesh> m_Mesh
+vector<PPtr<Transform>> m_Bones|
+vector<f32> m_BlendShapeWeights|
+PPtr<Transform> m_RootBone
+AABB m_AABB
+bool m_DirtyAABB|

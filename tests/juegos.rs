@@ -193,6 +193,34 @@ fn nativo_del_juego() {
     });
     carpeta_y_zip(&[("faro/gameinfo.txt", so::FICHA.to_vec()), ("faro/bin/linux64/server.so", b.clone()), ("bin/linux64/engine.so", b)], &|docs, _| assert_eq!(nativos(docs), ["server.so"]));
 }
+/// Quien abre solo el ejecutable de un juego se entera de dónde están sus recursos, y un archivo de recursos se abre solo.
+#[test]
+fn ejecutable_y_recursos_sueltos() {
+    // Archivo de objetos de Unity, formato 22, sin ningún objeto.
+    let m = [&b"2021.3.30f1\0"[..], &19u32.to_le_bytes(), &[0; 17]].concat();
+    let fin = (48 + m.len()) as u64;
+    let serie = [&[0; 8][..], &22u32.to_be_bytes(), &[0; 8], &(m.len() as u32).to_be_bytes(), &fin.to_be_bytes(), &fin.to_be_bytes(), &[0; 8], &m].concat();
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir(d.path().join("Faro_Data")).unwrap();
+    let suelto = d.path().join("Faro_Data/globalgamemanagers");
+    std::fs::write(&suelto, &serie).unwrap();
+    let docs = abrir(&suelto, &d.path().join("s1"));
+    assert_eq!((docs[0].ficha.formato.as_str(), docs[0].ficha.compilador.as_str()), ("Juego de Unity", "Unity 2021.3.30f1"));
+    assert_eq!(leviathan::ficha::analizar(&serie).formato, "Archivo de objetos de Unity");
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        eprintln!("sin gcc: se omite");
+        return;
+    }
+    let c = d.path().join("faro.c");
+    std::fs::write(&c, "int main(int n, char **a) { return n * 3; }\n").unwrap();
+    for (n, avisa) in [("Faro.x86_64", true), ("otro", false)] {
+        let e = d.path().join(n);
+        assert!(std::process::Command::new("gcc").args(["-O1", "-o"]).arg(&e).arg(&c).status().unwrap().success());
+        let docs = abrir(&e, &d.path().join(format!("s-{n}")));
+        let Contenido::Nativo { aviso, .. } = &docs[0].contenido else { panic!("no es nativo") };
+        assert_eq!(aviso.as_deref().is_some_and(|a| a.contains("un juego de Unity") && a.contains("abre la carpeta")), avisa, "{aviso:?}");
+    }
+}
 #[test]
 fn quien_es_del_juego() {
     use leviathan::juegos::nativo_propio;

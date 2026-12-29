@@ -6,7 +6,7 @@ use crate::identificar::{identificar_bytes, Clase};
 use crate::modelo::Programa;
 use crate::juegos;
 use crate::motores::{self, Salida};
-use lev_juegos::{Arbol, Carpeta, Memoria};
+use lev_juegos::{Arbol, Carpeta, Memoria, Suelto};
 use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
 use lev_comun::grafo::{Grafo, Obra};
@@ -318,12 +318,14 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                 }
             }
         } else if juegos::contenedor(&b) {
-            let a = Memoria::nueva([(nombre.clone(), b)]);
+            let a = Suelto::nuevo(ruta, b);
             juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
-            for (r, d) in a.soltar().filter(|_| juego.is_none()) {
-                desempaquetar(r, d, 0, &mut us, &mut rs, &mut avisos, ctl)?;
+            if juego.is_none() {
+                avisos.extend(juegos::aviso_de_carpeta(ruta));
+                desempaquetar(nombre.clone(), a.soltar().1, 0, &mut us, &mut rs, &mut avisos, ctl)?;
             }
         } else {
+            if matches!(identificar_bytes(&b).clase, Clase::Nativo | Clase::Bytecode) { avisos.extend(juegos::aviso_de_carpeta(ruta)) }
             desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
         }
     }
@@ -371,9 +373,13 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
         None
     });
     ctl.comprobar()?;
-    if let (Some(Documento { contenido: Contenido::Nativo { aviso, .. }, .. }), false) = (docs.first_mut(), avisos.is_empty()) {
-        let v: Vec<String> = aviso.take().into_iter().chain(avisos).collect();
-        *aviso = Some(v.join("; "));
+    match docs.first_mut().map(|d| &mut d.contenido) {
+        Some(Contenido::Nativo { aviso, .. }) if !avisos.is_empty() => {
+            let v: Vec<String> = aviso.take().into_iter().chain(avisos).collect();
+            *aviso = Some(v.join("; "));
+        }
+        Some(Contenido::Fuentes(s)) => s.notas.append(&mut avisos),
+        _ => {}
     }
     Ok((docs, proyecto))
 }

@@ -37,7 +37,8 @@ pub fn lenguaje(m: Motor) -> &'static str {
 
 /// ¿Merece la pena mirar si un archivo suelto es de un juego? Evita copiar en memoria cualquier otro.
 pub fn contenedor(b: &[u8]) -> bool {
-    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!", b"VBSP", b"VTF\0", b"GMAD", b"\x34\x12\xaa\x55", b"CryXmlB\0", b"CrChF", b"CryTek\0\0"].iter().any(|m| b.starts_with(m))
+    [&b"GDPC"[..], b"RPA-", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!", b"VBSP", b"VTF\0", b"GMAD", b"\x34\x12\xaa\x55", b"CryXmlB\0", b"CrChF", b"CryTek\0\0"].iter().any(|m| b.starts_with(m))
+        || lev_juegos::unity::es(b)
         // Un PCK o un PAK llevan la firma al final, también detrás de un ejecutable.
         || b.len() > 300 && [&b"GDPC"[..], &0x5A6F12E1u32.to_le_bytes()].iter().any(|m| memchr::memmem::find(&b[b.len() - 300..], m).is_some())
 }
@@ -63,6 +64,12 @@ pub fn entregado(ds: &[Deteccion], b: &[u8]) -> bool {
         },
         None => false,
     }
+}
+
+/// Aviso para quien abre solo el ejecutable de un juego: sus recursos están en los archivos de al lado.
+pub fn aviso_de_carpeta(ejecutable: &Path) -> Option<String> {
+    let (m, d) = lev_juegos::junto(ejecutable)?;
+    Some(format!("es el ejecutable de un juego de {}: sus guiones y recursos están aparte. Para verlos, abre la carpeta del juego: {}", nombre(m), d.display()))
 }
 
 /// Un programa nativo mayor que esto se señala, pero no se decompila junto con el juego: tardaría horas.
