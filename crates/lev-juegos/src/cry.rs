@@ -33,6 +33,8 @@ pub fn con_motor(a: &dyn Arbol) -> bool {
     })
 }
 
+/// Tope del texto que se escribe por archivo.
+const MAX_TEXTO: usize = 256 << 20;
 /// XML binario a texto.
 pub fn xml(b: &[u8]) -> Res<String> {
     let n = |i: usize| le32(b, 8 + i * 4).map(|x| x as usize);
@@ -49,14 +51,15 @@ pub fn xml(b: &[u8]) -> Res<String> {
     let nombre = |t: String| if !t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || "_-.:".contains(c)) { Ok(t) } else { Err("nombre de etiqueta imposible".to_string()) };
     let mut o = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
     let mut vistos = vec![false; nn];
+    let (mut sangria, mut citados) = (0usize, 0usize);
     // Nodo y, si ya se abrió, la etiqueta que falta por cerrar.
     let mut pila: Vec<(usize, Option<String>)> = vec![(0, None)];
     while let Some((i, cierre)) = pila.pop() {
-        let sangria = pila.iter().filter(|x| x.1.is_some()).count();
-        if sangria > 512 || o.len() > 512 << 20 {
+        if sangria > 512 || o.len() > MAX_TEXTO {
             return Err("XML demasiado hondo o grande".into());
         }
         if let Some(t) = cierre {
+            sangria -= 1;
             _ = writeln!(o, "{}</{t}>", " ".repeat(sangria));
             continue;
         }
@@ -69,6 +72,10 @@ pub fn xml(b: &[u8]) -> Res<String> {
         let (ka, kh, a0, h0) = (corto(8), corto(10), le32(x, 16)? as usize, le32(x, 20)? as usize);
         _ = write!(o, "{}<{etiqueta}", " ".repeat(sangria));
         for k in 0..ka {
+            // Muchos atributos pueden citar un mismo texto enorme.
+            if o.len() > MAX_TEXTO {
+                return Err("XML demasiado grande".into());
+            }
             let a = tramo(atributos, a0.saturating_add(k).saturating_mul(8), 8)?;
             _ = write!(o, " {}=\"{}\"", nombre(texto(le32(a, 0)?)?)?, escapa(&texto(le32(a, 4)?)?));
         }
@@ -77,6 +84,12 @@ pub fn xml(b: &[u8]) -> Res<String> {
             (0, false) => _ = writeln!(o, ">{dentro}</{etiqueta}>"),
             _ => {
                 _ = writeln!(o, ">{dentro}");
+                // Cada nodo tiene un solo padre.
+                citados += kh;
+                if citados > nn {
+                    return Err("nodos con varios padres".into());
+                }
+                sangria += 1;
                 pila.push((i, Some(etiqueta)));
                 for k in (0..kh).rev() {
                     pila.push((le32(hijos, h0.saturating_add(k).saturating_mul(4))? as usize, None));
@@ -159,6 +172,7 @@ pub fn cgf(b: &[u8]) -> Res<String> {
         let con_uv = uv.len() == puntos.len();
         if con_uv { for t in &uv { _ = writeln!(o, "vt {} {}", t[0], 1.0 - t[1]) } }
         for t in 0..n / 3 {
+            if o.len() > MAX_TEXTO { return Err("malla demasiado grande".into()) }
             o.push('f');
             for j in 0..3 {
                 let i = match k { 2 => u16::from_le_bytes([d[(t * 3 + j) * 2], d[(t * 3 + j) * 2 + 1]]) as usize, 4 => le32(d, (t * 3 + j) * 4)? as usize, _ => return Err("índices sin conversión".into()) };
@@ -169,7 +183,6 @@ pub fn cgf(b: &[u8]) -> Res<String> {
             o.push('\n');
         }
         base += vertices;
-        if o.len() > 512 << 20 { return Err("malla demasiado grande".into()) }
     }
     if mallas == 0 { Err("sin mallas: solo esqueleto, animación o geometría en otro archivo".into()) } else { Ok(o) }
 }
@@ -239,7 +252,7 @@ fn pak(a: &dyn Arbol, r: &str, inf: &mut Informe, salida: &mut dyn FnMut(Extraid
     let mut t = String::from("ruta,bytes\n");
     x.entradas.iter().for_each(|e| t += &format!("{},{}\n", csv(&e.ruta), e.datos.len()));
     salida(Extraido { ruta: format!("{base}/indice.csv"), datos: t.into_bytes() });
-    for g in x.entradas.chunks(64) {
+    for g in lotes(&x.entradas, |e| e.datos.len() as u64) {
         let h: Vec<_> = g.par_iter().map(|e| {
             let mut i = Informe::default();
             let r = format!("{base}/{}", ruta_segura(&e.ruta));

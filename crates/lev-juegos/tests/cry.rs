@@ -67,6 +67,19 @@ fn textura_partida() {
     let p = image::load_from_memory(&s.iter().find(|x| x.ruta == "t.dds.abierto/textura.png").unwrap().datos).unwrap().into_rgba8();
     assert!(p.width() == 4 && p.pixels().all(|x| x.0 == [255, 0, 0, 255]));
 }
+/// Archivos de pocos MB que pedirían decenas de GB, y uno ancho pero correcto.
+#[test]
+fn xml_que_se_multiplica() {
+    let (s, i) = abre(vec![("a.xml", cry::xml_hostil(1, 0, 60_000, 1 << 20))]);
+    assert!(dice(&i, "XML demasiado grande") && !s.iter().any(|x| x.ruta.contains("texto")), "{:?}", i.notas);
+    let (_, i) = abre(vec![("b.xml", cry::xml_hostil(60_000, 50_000, 0, 1))]);
+    assert!(dice(&i, "nodos con varios padres"), "{:?}", i.notas);
+    let mut b = cry::xml_hostil(60_001, 60_000, 0, 1);
+    // Solo la raíz conserva los hijos.
+    (1..60_001).for_each(|n| b[44 + n * 28 + 10..][..2].fill(0));
+    let (s, _) = abre(vec![("c.xml", b)]);
+    assert_eq!(texto(&s, "c.xml.texto.xml").lines().count(), 60_003);
+}
 #[test]
 fn hostiles() {
     let base = [("a.xml", cry::xml()), ("b.cgf", cry::cgf()), ("c.pak", cry::pak(&[("a.xml", &cry::xml(), 0), ("../../b.cgf", &cry::cgf(), 0)]))];

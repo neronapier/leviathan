@@ -58,4 +58,18 @@ pub fn cgf() -> Vec<u8> {
     v.into_iter().for_each(|x| o.extend(x.2));
     o
 }
+/// XML hostil: `n` nodos con `hijos` hijos cada uno (los mismos) y `atr` atributos que citan un texto de `t` letras.
+pub fn xml_hostil(n: u32, hijos: u16, atr: u16, t: usize) -> Vec<u8> {
+    let letras = [&b"\0a\0"[..], &vec![b'x'; t], b"\0"].concat();
+    let mut o = b"CryXmlB\0".to_vec();
+    let (pn, pa) = (44, 44 + n as usize * 28);
+    let ph = pa + atr as usize * 8;
+    let pt = ph + hijos as usize * 4;
+    for x in [pt + letras.len(), pn, n as usize, pa, atr as usize, ph, hijos as usize, pt, letras.len()] { o.extend((x as u32).to_le_bytes()) }
+    for _ in 0..n { o.extend([&1u32.to_le_bytes()[..], &[0; 4], &atr.to_le_bytes(), &hijos.to_le_bytes(), &[0; 16]].concat()) }
+    for _ in 0..atr { o.extend([1u32.to_le_bytes(), 3u32.to_le_bytes()].concat()) }
+    for i in 0..hijos as u32 { o.extend((i + 1).to_le_bytes()) }
+    o.extend(letras);
+    o
+}
 pub const PROYECTO: &[u8] = b"{ \"version\": 4, \"info\": { \"name\": \"Faro\" }, \"require\": { \"engine\": \"engine-5.7\" } }";
