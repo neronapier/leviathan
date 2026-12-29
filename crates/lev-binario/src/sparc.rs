@@ -428,6 +428,25 @@ mod pruebas {
         assert!(matches!(tablas[..], [Tabla::Relativa { dir: 0x5000, ancho: 4, signo: true, base: 0x5000, .. }]), "{tablas:x?}");
     }
 
+    /// La tabla está en los datos, detrás de otras funciones: lo que hay entre medias no es de esta.
+    #[test]
+    fn el_repaso_no_pasa_del_final() {
+        // Lo mismo, con dos casos (ret; restore) y, tras el final, una llamada de otra función.
+        let mut cod = vec![0x9de3_bf50u32, 0x2f00_0010, 0x4000_003e, 0xae05_e000, 0xee77_a7d7, 0xc25f_a7d7, 0xa420_6008, 0xc444_8002, 0x81c4_8002, 0x0100_0000];
+        cod.extend([0x81c7_e008, 0x81e8_0000, 0x81c7_e008, 0x81e8_0000, 0, 0, 0x4000_0030, 0x0100_0000]);
+        cod.resize(0x40, 0);
+        cod.extend([0x81c3_e008, 0xae03_c017]);
+        let region = |nombre: &str, dir, v: &[u32], x| {
+            let datos: Vec<u8> = v.iter().flat_map(|p| p.to_be_bytes()).collect();
+            crate::modelo::Region { nombre: nombre.into(), dir, tam: datos.len() as u64, datos, r: true, w: false, x }
+        };
+        let regiones = vec![region(".text", 0x1000, &cod, true), region(".rodata", 0x5000, &[-0x3fd8i32 as u32, -0x3fd0i32 as u32, 0, 0], false)];
+        let bin = Binario { arquitectura: crate::modelo::Arquitectura::Sparc64, mayor: true, regiones, ..Default::default() };
+        let cx = Contexto { bin: &bin, got: None, ranuras: &Default::default(), no_retornan: &Default::default(), datos_citados: &[] };
+        let a = crate::analisis::analizar(&cx, 0x1000, 0x1038, true, &[], u32::MAX);
+        assert_eq!((&a.tablas[..], &a.bloques[..], &a.dudosas[..]), (&[(0x5000, 0x5008)][..], &[(0x1000, 0x1038)][..], &[][..]));
+    }
+
     #[test]
     fn textos() {
         for (p, x64, n, o) in [
