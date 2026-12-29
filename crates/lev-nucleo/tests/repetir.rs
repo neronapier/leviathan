@@ -89,3 +89,24 @@ fn repetir_da_lo_mismo_que_comparar() {
     }
     assert!(iguales >= 5 && malas >= 20, "{iguales} iguales y {malas} distintas");
 }
+
+/// Un registro que no es parámetro es en C una variable sin iniciar: si importa, no basta con que coincidan.
+#[test]
+fn lo_que_hubiera_en_un_registro_no_se_certifica() {
+    type Arma = fn(&mut CodeAssembler);
+    let casos: [(Arma, bool); 4] = [
+        (|a| { a.lea(rax, ptr(rdi + r10)).unwrap(); a.ret().unwrap() }, true),
+        (|a| { a.mov(dword_ptr(rdi), r11d).unwrap(); a.ret().unwrap() }, true),
+        // Sin declarar en el C dónde está el bloque del hilo.
+        (|a| { a.mov(rax, qword_ptr(0x30).fs()).unwrap(); a.ret().unwrap() }, true),
+        (|a| { a.lea(rax, ptr(rdi + r10)).unwrap(); a.sub(rax, r10).unwrap(); a.ret().unwrap() }, false),
+    ];
+    for (k, (arma, importa)) in casos.into_iter().enumerate() {
+        let (p, f, c) = monta(vec![], arma);
+        let (r, g) = comparar_grabando(&p, &f, &c, 200);
+        for r in [&r, &comparar_otro(&p, &f, &c, &g)] {
+            assert!(r.dif.is_none(), "{k}: {:?}", r.dif);
+            assert_eq!(limitaciones(r, 30, 1.0).iter().any(|x| x.contains("al entrar en registros")), importa, "{k}: {:?}\n{}", limitaciones(r, 30, 1.0), c.escribir());
+        }
+    }
+}

@@ -359,7 +359,7 @@ impl Vista {
             dirs.remove(0);
         }
         if let Some((r, _)) = self.notas.resumenes.get(&clave(f.dir)) {
-            lineas.insert(0, format!("// Resumen propuesto por la IA: {}", crate::ia::una_linea(r, 240)));
+            lineas.insert(0, format!("// {}: {}", crate::ia::SIN_COMPROBAR, crate::ia::una_linea(r, 240)));
             dirs.insert(0, vec![]);
         }
         Abierta::nueva(lineas, dirs)

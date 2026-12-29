@@ -546,7 +546,8 @@ pub(crate) fn funcion(p: &Prog, v: &Vista, f: &Func) -> m::Funcion {
         let Instr::X86(i) = i else { continue };
         for k in (0..i.op_count()).filter(|k| matches!(i.op_kind(*k), OpKind::Immediate16 | OpKind::Immediate32 | OpKind::Immediate64 | OpKind::Immediate32to64)) {
             let c = i.immediate(k);
-            let c = if (c as i64) < 0 { c as u32 as u64 } else { c };
+            // De 32 bits con signo, son 32 bits; de 64, pueden ser dos valores juntos.
+            let c = if (c as i64) < 0 && i.op_kind(k) != OpKind::Immediate64 { c as u32 as u64 } else { c };
             if c > 255 && !v.es_direccion(c) { ks.insert(c); }
         }
     }

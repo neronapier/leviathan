@@ -1,7 +1,14 @@
 //! Lo que se dicen Leviathan y este proceso: un objeto JSON por línea.
 use serde::{Deserialize, Serialize};
 
-/// Una petición: el texto que lee el modelo y un formulario que rellena. El modelo no escribe nada fuera de sus huecos.
+/// Lo que llega: una pregunta, o que se deje la que está en marcha.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Orden {
+    Cancelar { cancelar: u64 },
+    Pregunta(Box<Peticion>),
+}
+/// Lo que lee el modelo y los huecos que rellena. No puede contestar nada fuera de ellos.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Peticion {
     pub id: u64,
@@ -9,19 +16,23 @@ pub struct Peticion {
     /// Material sin confianza: puede llevar cualquier cosa.
     pub texto: String,
     pub huecos: Vec<Hueco>,
+    /// Cuánto razona: `low`, `medium`, `high`… Vacío, lo que haga por su cuenta.
+    #[serde(default)]
+    pub esfuerzo: String,
+    /// Trozos de palabra que puede pensar.
+    #[serde(default)]
+    pub pensar: u32,
+    #[serde(default)]
+    pub temperatura: f32,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Hueco {
-    /// Lo que va escrito delante. Con `de`, `{}` es lo que se puso en aquel hueco.
-    pub antes: String,
+    /// Cómo se llama en la pregunta.
+    pub clave: String,
     pub clase: Clase,
-    /// Trozos de palabra que puede ocupar.
-    pub tope: usize,
-    /// Explica lo que se puso en ese hueco, anterior: solo se rellena si llegó a la confianza `si`.
+    /// Que diga también por qué.
     #[serde(default)]
-    pub de: Option<usize>,
-    #[serde(default)]
-    pub si: f32,
+    pub motivo: bool,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,8 +46,8 @@ pub enum Clase {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Relleno {
     pub texto: String,
-    /// Probabilidad que el modelo da a lo escrito, entre 0 y 1.
-    pub confianza: f32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub motivo: String,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Respuesta {
@@ -45,14 +56,16 @@ pub struct Respuesta {
     pub huecos: Vec<Relleno>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Trozos de palabra leídos y escritos, con lo pensado.
+    #[serde(default)]
+    pub leidos: u64,
+    #[serde(default)]
+    pub escritos: u64,
 }
 /// Lo primero que dice, cuando ya puede atender.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Listo {
     pub listo: bool,
     pub modelo: String,
-    pub licencia: String,
     pub donde: String,
-    /// Trozos de palabra que caben en una petición.
-    pub cabe: usize,
 }

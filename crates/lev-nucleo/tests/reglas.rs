@@ -101,3 +101,18 @@ fn los_nodos_compartidos_no_se_repiten() {
     assert_eq!(g.w(bajo), 32);
     assert!(g.tam() < 5_000, "{}", g.tam());
 }
+
+/// Lo que se recorta con dos desplazamientos se ve como un valor corto: `(x << 48) >> 46` son sus 16 bits bajos por 4.
+#[test]
+fn dos_desplazamientos_recortan() {
+    let mut g = Grafo::default();
+    let r = g.reg(Reg(0));
+    let corto = g.un(U::Trunc, r, 16);
+    let corto = g.un(U::Zext, corto, 64);
+    for (abajo, op, n) in [(46, B::Shl, 2), (50, B::Shr, 2)] {
+        let (a, b, n) = (g.k(48, 64), g.k(abajo, 64), g.k(n, 64));
+        let x = simple::bin(&mut g, B::Shl, r, a);
+        let (x, y) = (simple::bin(&mut g, B::Shr, x, b), g.bin(op, corto, n));
+        assert_eq!(x, y, "{}", ver(&g, x));
+    }
+}

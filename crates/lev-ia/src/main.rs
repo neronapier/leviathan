@@ -1,18 +1,19 @@
 //! La IA local de Leviathan, en un proceso aparte.
 //!
-//! `leviathan-ia servir --modelo m.gguf` lee peticiones por su entrada y contesta por su salida, un objeto JSON por línea.
-//! No abre conexiones, no escribe archivos y no ejecuta nada: solo devuelve texto, que quien pregunta comprueba y enseña.
-//! `leviathan-ia descargar` es lo único que usa la red, solo cuando se le pide y sin recibir nada de ningún programa.
+//! `leviathan-ia servir …` lee preguntas por su entrada y contesta por su salida, un objeto JSON por línea. No lleva el
+//! modelo: se lo pregunta a un `llama-server` de este equipo, que arranca y cierra él mismo o que ya estaba abierto. No
+//! habla con ningún otro sitio y no escribe archivos: solo devuelve texto, que quien pregunta comprueba y enseña.
 #![forbid(unsafe_code)]
-mod descargar;
-mod motor;
+mod http;
 mod protocolo;
-mod qwen3moe;
+mod servidor;
 
 use anyhow::{bail, Context, Result};
-use protocolo::{Listo, Peticion, Respuesta};
+use protocolo::{Listo, Orden, Peticion, Respuesta};
+use servidor::{Cual, Servidor};
 use std::io::{BufRead, Read, Write};
-use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{mpsc, Arc};
 
 /// Lo que ocupa como mucho una petición.
 const LINEA: u64 = 4 << 20;
@@ -24,42 +25,59 @@ fn decir(x: &impl serde::Serialize) -> Result<()> {
     Ok(s.flush()?)
 }
 
-fn servir(modelo: &std::path::Path, cpu: bool) -> Result<()> {
-    let mut m = motor::Motor::cargar(modelo, motor::aparato(cpu))?;
-    decir(&Listo { listo: true, modelo: m.modelo.clone(), licencia: m.licencia.clone(), donde: motor::describir(&m.aparato).into(), cabe: m.cabe() })?;
-    let mut e = std::io::stdin().lock();
-    loop {
-        let mut l = vec![];
-        if e.by_ref().take(LINEA).read_until(b'\n', &mut l)? == 0 { return Ok(()) }
-        if l.last() != Some(&b'\n') && l.len() as u64 == LINEA { bail!("petición demasiado larga") }
-        let r = match serde_json::from_slice::<Peticion>(&l) {
-            Ok(p) => match m.rellenar(&p) {
-                Ok(huecos) => Respuesta { id: p.id, huecos, error: None },
-                Err(x) => Respuesta { id: p.id, error: Some(format!("{x:#}")), ..Default::default() },
+fn servir(c: &Cual) -> Result<()> {
+    let (hilo, fin, cancelada) = (http::Hilo::default(), Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
+    let (tx, rx) = mpsc::channel::<Result<Box<Peticion>, String>>();
+    // Escucha siempre: mientras se espera al modelo puede llegar que se deje, o que Leviathan se ha cerrado.
+    let (h, f, k) = (hilo.clone(), fin.clone(), cancelada.clone());
+    std::thread::spawn(move || {
+        let mut e = std::io::stdin().lock();
+        loop {
+            let mut l = vec![];
+            if !e.by_ref().take(LINEA).read_until(b'\n', &mut l).is_ok_and(|n| n > 0) || l.last() != Some(&b'\n') { break }
+            let r = match serde_json::from_slice::<Orden>(&l) {
+                Ok(Orden::Cancelar { cancelar }) => { k.store(cancelar, Relaxed); http::cortar(&h); continue }
+                Ok(Orden::Pregunta(p)) => Ok(p),
+                Err(x) => Err(format!("petición que no se entiende: {x}")),
+            };
+            if tx.send(r).is_err() { break }
+        }
+        f.store(true, Relaxed);
+        drop(tx);
+        // Por si se estaba conectando justo ahora.
+        for _ in 0..20 { http::cortar(&h); std::thread::sleep(std::time::Duration::from_millis(50)); }
+    });
+    let s = Servidor::abrir(c, hilo, &fin)?;
+    decir(&Listo { listo: true, modelo: s.modelo.clone(), donde: s.donde.clone() })?;
+    for p in rx {
+        if fin.load(Relaxed) { break }
+        let mal = |id, e| Respuesta { id, error: Some(e), ..Default::default() };
+        let r = match p {
+            Err(e) => mal(0, e),
+            Ok(p) if cancelada.load(Relaxed) == p.id => mal(p.id, "cancelado".into()),
+            Ok(p) => match s.preguntar(&p) {
+                Ok(r) => r,
+                Err(_) if cancelada.load(Relaxed) == p.id => mal(p.id, "cancelado".into()),
+                Err(e) if fin.load(Relaxed) || !s.vive() => return Err(e),
+                Err(e) => mal(p.id, format!("{e:#}")),
             },
-            Err(x) => Respuesta { error: Some(format!("petición que no se entiende: {x}")), ..Default::default() },
         };
         decir(&r)?;
     }
+    Ok(())
 }
 
-const USO: &str = "uso: leviathan-ia servir --modelo <archivo.gguf> [--cpu]\n     leviathan-ia modelos\n     leviathan-ia descargar <modelo> <carpeta>";
+const USO: &str = "uso: leviathan-ia servir --servidor <llama-server> --modelo <archivo.gguf> [--cpu]\n     leviathan-ia servir --direccion http://127.0.0.1:<puerto> [--nombre <modelo>]";
 
 fn principal() -> Result<()> {
     let a: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    match a.first().and_then(|x| x.to_str()) {
-        Some("servir") => {
-            let k = a.iter().position(|x| x == "--modelo").context(USO)?;
-            servir(&PathBuf::from(a.get(k + 1).context(USO)?), a.iter().any(|x| x == "--cpu"))
-        }
-        Some("modelos") => decir(&descargar::MODELOS),
-        Some("descargar") => {
-            let (m, c) = (a.get(1).and_then(|x| x.to_str()).context(USO)?, a.get(2).context(USO)?);
-            descargar::descargar(m, std::path::Path::new(c), &mut |hecho, total| decir(&serde_json::json!({ "hecho": hecho, "total": total })))
-                .and_then(|r| decir(&serde_json::json!({ "archivo": r })))
-        }
-        _ => bail!(USO),
-    }
+    if a.first().is_none_or(|x| x != "servir") { bail!(USO) }
+    let dice = |n: &str| a.iter().position(|x| x == n).and_then(|k| a.get(k + 1));
+    let c = match dice("--direccion") {
+        Some(d) => Cual::Abierto { en: http::Direccion::leer(&d.to_string_lossy())?, nombre: dice("--nombre").map(|n| n.to_string_lossy().into_owned()) },
+        None => Cual::Propio { programa: dice("--servidor").context(USO)?.into(), modelo: dice("--modelo").context(USO)?.into(), cpu: a.iter().any(|x| x == "--cpu") },
+    };
+    servir(&c)
 }
 
 fn main() {
