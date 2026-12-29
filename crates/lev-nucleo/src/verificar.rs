@@ -18,6 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 /// Programa cargado: lo que necesita el verificador además de lo que pide `func`.
 pub trait Imagen: Entorno + Sync {
@@ -117,6 +118,10 @@ impl Entrada {
         }
         e.fijas.sort_unstable_by_key(|x| x.0);
         e
+    }
+    /// Palabras de memoria fijadas.
+    fn memoria(&self) -> FxHashMap<u64, u64> {
+        self.fijas.iter().filter_map(|(c, v)| if let Celda::Mem(d) = c { Some((*d, *v)) } else { None }).collect()
     }
     fn huella(&self) -> u64 {
         let mut h = FxHasher::default();
@@ -791,6 +796,22 @@ struct Ctx<'a> {
     marco: (i64, i64),
 }
 impl<'a> Ctx<'a> {
+    fn nuevo(p: &'a dyn Imagen, f: &'a Func) -> Self {
+        let (min, max) = (f.promovidas.first().copied().unwrap_or(0), f.promovidas.last().copied().unwrap_or(-1));
+        let mut prom = vec![false; (max - min + 1) as usize];
+        f.promovidas.iter().for_each(|d| prom[(d - min) as usize] = true);
+        let marco = f.marco.map_or((0, 0), |(d, n)| (d, d + n as i64));
+        let conv = f.conv;
+        let ps = f.parametros();
+        let mapa = if ps.iter().any(|(l, _)| conv.registro(*l) == Reg::MARCO) { &MAPA_GO } else { Mapa::de(conv) };
+        let fijas = f.b.iter().flat_map(|b| &b.ef).filter_map(|(d, e)| match e {
+            Ef::Llamar { a: Objetivo::Directo(_) | Objetivo::Importada(_), firma, .. } => Some((*d, firma.as_ref().map_or(0, |f| f.limpia))),
+            _ => None,
+        }).collect();
+        // Saltos por puntero que `func` tomó por llamadas finales: ahí un destino desconocido es otra función.
+        let finales = f.b.iter().filter(|b| b.ef.iter().any(|(d, e)| *d == b.fin_dir && matches!(e, Ef::Llamar { .. }))).map(|b| b.fin_dir).collect();
+        Ctx { finales, conv, mapa, fijas, p, f, base: RefCell::default(), prom, prom0: min, marco }
+    }
     /// Primer bit, en una palabra de 8 bytes, del dato de `n` que empieza en su byte `o`.
     fn bit(&self, o: u64, n: u64) -> u32 {
         self.conv.bits_en(8, o as i64, n as i64) as u32
@@ -1103,7 +1124,7 @@ struct Forzada {
     paso: usize,
     destino: Option<u64>,
     /// Llamadas de la ejecución de partida.
-    base: Vec<Registro>,
+    base: Rc<Vec<Registro>>,
     limite: u32,
     notado: bool,
 }
@@ -1113,7 +1134,7 @@ struct Partida {
     fin: Fin1,
     visto: Vec<u64>,
     huella: u64,
-    reg: Vec<Registro>,
+    reg: Rc<Vec<Registro>>,
     pasos: u32,
 }
 struct Original<'c, 'a> {
@@ -2033,25 +2054,168 @@ pub fn comparar<'a>(p: &'a dyn Imagen, dir: u64, f: &'a Func, c: &FuncionC, caso
     comparar_con(p, dir, f, c, Esfuerzo { casos, trabajo: casos * 5_000, semilla: 0 })
 }
 pub fn comparar_con<'a>(p: &'a dyn Imagen, _dir: u64, f: &'a Func, c: &FuncionC, esf: Esfuerzo) -> Resultado {
+    en_los_dos_modos(p, f, c, esf, &mut None)
+}
+fn en_los_dos_modos<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, graba: &mut Option<Grabacion>) -> Resultado {
     // Si el original pasa por encima de una variable y aun así todo coincide, la entrada vale. Pero en
     // cuanto una de ellas no coincide, ninguna de esa clase cuenta.
-    intentar(p, f, c, esf, false).or_else(|| intentar(p, f, c, esf, true)).expect("el modo estricto siempre termina")
+    intentar(p, f, c, esf, false, graba).or_else(|| intentar(p, f, c, esf, true, graba)).expect("el modo estricto siempre termina")
 }
-fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, estricto: bool) -> Option<Resultado> {
-    let (min, max) = (f.promovidas.first().copied().unwrap_or(0), f.promovidas.last().copied().unwrap_or(-1));
-    let mut prom = vec![false; (max - min + 1) as usize];
-    f.promovidas.iter().for_each(|d| prom[(d - min) as usize] = true);
-    let marco = f.marco.map_or((0, 0), |(d, n)| (d, d + n as i64));
-    let conv = f.conv;
+
+// ---- Repetición con otro C de la misma función ----
+
+/// Lo que hizo el original en cada caso comparado. Las entradas que se prueban dependen del original y, del C, solo de si
+/// coincide y de qué argumentos da a las llamadas sin firma: otro C que se porte igual caso por caso tendría el mismo
+/// resultado, sin buscar entradas ni ejecutar el original otra vez.
+pub struct Grabacion {
+    casos: Vec<Caso>,
+    pasa: FxHashMap<u64, Vec<(bool, u8)>>,
+    resultado: Resultado,
+    esf: Esfuerzo,
+    /// Lo que ocupa, más o menos; si es demasiado, se deja de grabar y no vale para repetir.
+    bytes: usize,
+}
+struct Caso {
+    en: Entrada,
+    args: Vec<u64>,
+    canario: u64,
+    fin: Fin1,
+    pasos: u32,
+    huella: u64,
+    /// Los registros de `de_salida`.
+    regs: Vec<u64>,
+    reg: Rc<Vec<Registro>>,
+    /// Argumentos que no coincidieron: llamada, sitio, si resultó ser un resto y los pasos con que se fijó el tope del C.
+    culpas: Vec<(usize, usize, bool, u32)>,
+    /// Tras descartar los restos, pasos con que se vio que ya no quedaba ninguno.
+    limpio: Option<u32>,
+    mal: bool,
+}
+const MAX_GRABADO: usize = 48 << 20;
+impl Grabacion {
+    fn anade(&mut self, c: Caso) {
+        self.bytes += size_of::<Caso>() + 8 * (c.args.len() + c.regs.len()) + 24 * c.en.fijas.len()
+            + c.reg.iter().map(|r| size_of::<Registro>() + 8 * (r.en.len() + r.fl.len() + r.escritos.len() + r.varios.len()) + 16 * (r.marco.len() + r.deja.len())).sum::<usize>();
+        if self.bytes > MAX_GRABADO { self.casos = vec![] } else { self.casos.push(c) }
+    }
+}
+/// Como `comparar`, y guarda lo necesario para comprobar después otro C de la misma función.
+pub fn comparar_grabando<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, casos: u64) -> (Resultado, Grabacion) {
+    let esf = Esfuerzo { casos, trabajo: casos * 5_000, semilla: 0 };
+    let mut g = Some(Grabacion { casos: vec![], pasa: pasa(c), resultado: Resultado::default(), esf, bytes: 0 });
+    let r = en_los_dos_modos(p, f, c, esf, &mut g);
+    let mut g = g.expect("solo se rellena");
+    g.resultado = r.clone();
+    (r, g)
+}
+/// Lo mismo que daría `comparar` con este C.
+pub fn comparar_otro<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, g: &Grabacion) -> Resultado {
+    repetir(p, f, c, g).unwrap_or_else(|| en_los_dos_modos(p, f, c, g.esf, &mut None))
+}
+/// `None` si en algún caso no se porta como el C con el que se grabó.
+fn repetir<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, g: &Grabacion) -> Option<Resultado> {
+    if g.bytes > MAX_GRABADO || g.resultado.dif.is_some() || pasa(c) != g.pasa {
+        return None;
+    }
+    let cx = Ctx::nuevo(p, f);
     let ps = f.parametros();
-    let mapa = if ps.iter().any(|(l, _)| conv.registro(*l) == Reg::MARCO) { &MAPA_GO } else { Mapa::de(conv) };
-    let fijas = f.b.iter().flat_map(|b| &b.ef).filter_map(|(d, e)| match e {
-        Ef::Llamar { a: Objetivo::Directo(_) | Objetivo::Importada(_), firma, .. } => Some((*d, firma.as_ref().map_or(0, |f| f.limpia))),
-        _ => None,
-    }).collect();
-    // Saltos por puntero que `func` tomó por llamadas finales: ahí un destino desconocido es otra función.
-    let finales = f.b.iter().filter(|b| b.ef.iter().any(|(d, e)| *d == b.fin_dir && matches!(e, Ef::Llamar { .. }))).map(|b| b.fin_dir).collect();
-    let cx = Ctx { finales, conv, mapa, fijas, p, f, base: RefCell::default(), prom, prom0: min, marco };
+    let salida = de_salida(f, cx.conv);
+    for x in &g.casos {
+        let ini = iniciales(&x.en, f, cx.conv, &ps);
+        let fijas = x.en.memoria();
+        let nueva = || Mem { cx: &cx, en: &x.en, fijas: &fijas, pal: FxHashMap::default(), huella: 0, relleno: 0 };
+        let corre = |reg: &[Registro], pasos: u32| correr_c(c, &x.args, &ini, x.canario, nueva(), reg, pasos);
+        let mut regs = [0; Reg::TOTAL];
+        salida.iter().zip(&x.regs).for_each(|(r, v)| regs[r.0 as usize] = *v);
+        // Los restos se van descartando en el mismo orden.
+        let mut propio;
+        let mut reg: &[Registro] = &x.reg;
+        if !x.culpas.is_empty() {
+            propio = x.reg.to_vec();
+            propio.iter_mut().for_each(|r| r.libres.clear());
+            for (k, sitio, resto, pasos) in &x.culpas {
+                if corre(&propio, *pasos).culpa != Some((*k, *sitio)) { return None }
+                if *resto { propio[*k].libres.push(*sitio) }
+            }
+            reg = &propio;
+        }
+        if x.limpio.is_some_and(|n| corre(reg, n).culpa.is_some()) { return None }
+        let h = corre(reg, x.pasos);
+        if x.culpas.last().is_none_or(|c| c.2) && h.culpa.is_some() { return None }
+        if (difiere(f, cx.conv, x.fin, &regs, &h, reg.len()).is_some() || h.m.huella != x.huella) != x.mal { return None }
+    }
+    let mut r = Resultado { dudas: dudas(f), ..g.resultado.clone() };
+    r.dudas.extend(incoherencias(f, c));
+    Some(r)
+}
+/// Registros del original que mira `difiere`.
+fn de_salida(f: &Func, conv: &Convenio) -> Vec<Reg> {
+    let mut v = vec![conv.ent, conv.seg, conv.segundo(f.ret), Reg::st(0, false), Reg::st(0, true)];
+    v.extend(conv.flot);
+    if let Ret::Varios(e, f) = f.ret { v.extend(conv.resultados((e, f))) }
+    v
+}
+/// Registros al empezar.
+fn iniciales(en: &Entrada, f: &Func, conv: &Convenio, ps: &[(Lugar, u8)]) -> Banco {
+    let mut ini = en.regs(conv);
+    f.valores.iter().for_each(|(r, v)| ini[r.0 as usize] = *v);
+    if conv.encajado {
+        // Un `float` llega con los 32 bits altos a uno.
+        ps.iter().filter(|p| p.1 == 32 && matches!(p.0, Lugar::Flotante(_))).for_each(|p| ini[conv.registro(p.0).0 as usize] |= 0xffff_ffff << 32);
+    }
+    ini
+}
+/// Una ejecución del C, y cómo quedó todo.
+struct Corrida<'c, 'a> {
+    fin: FinC,
+    mal: Option<String>,
+    culpa: Option<(usize, usize)>,
+    llamadas: usize,
+    m: Mem<'c, 'a>,
+}
+fn correr_c<'c, 'a>(c: &FuncionC, args: &[u64], ini: &Banco, canario: u64, m: Mem<'c, 'a>, reg: &[Registro], pasos: u32) -> Corrida<'c, 'a> {
+    let mut m2 = Copia { m, contra: reg, k: 0, mal: None, culpa: None, traza: None };
+    let fin = ejecutar(c, args, &|q| if q == Reg::CANARIO { canario } else { ini[q.0 as usize] }, &mut m2, 100 * pasos as u64 + 10_000);
+    Corrida { fin, mal: m2.mal, culpa: m2.culpa, llamadas: m2.k, m: m2.m }
+}
+/// En qué no coinciden, aparte de la memoria.
+fn difiere(f: &Func, conv: &Convenio, fin1: Fin1, regs: &Banco, h: &Corrida, llamadas: usize) -> Option<String> {
+    let flot = conv.flot.map_or(0, |r| r.0 as usize);
+    let mut mal = h.mal.clone();
+    let fin2 = &h.fin;
+    if mal.is_none() {
+        mal = match (fin1, fin2) {
+            (Fin1::Vuelve, FinC::Retorna(v)) => match (f.ret, v) {
+                (Ret::Entero(w), Some(v)) if *v != devuelto(conv, regs, w) => Some(format!("devuelve {v:x} y era {:x}", devuelto(conv, regs, w))),
+                (Ret::Flotante(w), Some(v)) if conv.flot.is_none() => {
+                    let (st, va) = ((regs[Reg::st(0, false).0 as usize], regs[Reg::st(0, true).0 as usize]), ampliado(*v, w));
+                    (st != va).then(|| format!("devuelve {va:x?} y era {st:x?}"))
+                }
+                (Ret::Flotante(w), Some(v)) if *v != regs[flot] & masc(w) => Some(format!("devuelve {v:x} y era {:x}", regs[flot] & masc(w))),
+                (Ret::Entero(32), _) if conv.corto == Corto::Signo && regs[conv.ent.0 as usize] as i32 as u64 != regs[conv.ent.0 as usize] => Some(format!("devuelve {:x}, que no cabe en 32 bits con signo", regs[conv.ent.0 as usize])),
+                (Ret::Flotante(32), _) if conv.encajado && regs[flot] >> 32 != 0xffff_ffff => Some(format!("devuelve {:x}, que no es un `float`", regs[flot])),
+                (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::ParFlot | Ret::Real80 | Ret::Varios(..), None) => Some("no devuelve nada".into()),
+                _ => None,
+            },
+            (Fin1::Vuelve, FinC::RetornaPar(a, b)) if [*a, *b][..] == observable(f, conv, regs) => None,
+            (Fin1::Vuelve, FinC::RetornaVarios(v)) if *v == observable(f, conv, regs) => None,
+            (Fin1::Vuelve, FinC::RetornaVarios(v)) => Some(format!("devuelve {v:x?} y era {:x?}", observable(f, conv, regs))),
+            (Fin1::Vuelve, FinC::RetornaPar(a, b)) => Some(format!("devuelve {a:x}:{b:x} y era {:x?}", observable(f, conv, regs))),
+            (Fin1::NoVuelve | Fin1::Trampa, FinC::Trampa) => None,
+            (_, FinC::Indefinido) => Some("el C hace algo que el lenguaje no define (una conversión que no cabe, una división o un desplazamiento)".into()),
+            (_, FinC::Trampa) => Some("el C se detiene en una trampa y el original sigue".into()),
+            _ => Some(format!("termina de otra forma: {fin2:?}")),
+        };
+    }
+    if mal.is_none() && h.llamadas != llamadas {
+        mal = Some(format!("{} llamadas en vez de {}", h.llamadas, llamadas));
+    }
+    mal
+}
+fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, estricto: bool, graba: &mut Option<Grabacion>) -> Option<Resultado> {
+    let cx = Ctx::nuevo(p, f);
+    let (conv, mapa) = (cx.conv, cx.mapa);
+    let ps = f.parametros();
     let mut o = Original {
         cx: &cx, ins: FxHashMap::default(), sitios: vec![], por_sitio: FxHashMap::default(), tablas: FxHashMap::default(), destinos: FxHashMap::default(), val: vec![], sim: vec![], or: Origen::default(), sregs: [0; Reg::TOTAL],
         som: FxHashMap::default(), leidas: vec![], camino: vec![], saltos: vec![], pasadas: FxHashSet::default(), reg: vec![], fuera: false, pasos: 0, ip: 0, traza: None, forzada: None, pasa: pasa(c),
@@ -2074,7 +2238,6 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         }
     }
     o.or.queda = DESPEJE * 100;
-    let flot = conv.flot.map_or(0, |r| r.0 as usize);
     let conserva: Vec<usize> = conv.guardados.iter().filter(|r| Some(**r) != conv.enlace).map(|r| r.0 as usize).collect();
     let mut busca = Busca::nueva(f, esf.semilla, mapa);
     let mut vistas: FxHashSet<u64> = FxHashSet::default();
@@ -2089,13 +2252,8 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         }
         corridas += 1;
         let en = busca.siguiente(&o.sitios);
-        let mut ini = en.regs(conv);
-        f.valores.iter().for_each(|(r, v)| ini[r.0 as usize] = *v);
-        if conv.encajado {
-            // Un `float` llega con los 32 bits altos a uno.
-            ps.iter().filter(|p| p.1 == 32 && matches!(p.0, Lugar::Flotante(_))).for_each(|p| ini[conv.registro(p.0).0 as usize] |= 0xffff_ffff << 32);
-        }
-        let fijas: FxHashMap<u64, u64> = en.fijas.iter().filter_map(|(c, v)| if let Celda::Mem(d) = c { Some((*d, *v)) } else { None }).collect();
+        let ini = iniciales(&en, f, conv, &ps);
+        let fijas = en.memoria();
         let nueva = || Mem { cx: &cx, en: &en, fijas: &fijas, pal: FxHashMap::default(), huella: 0, relleno: 0 };
         let mut m1 = nueva();
         let args: Vec<u64> = ps.iter().map(|(l, w)| match *l {
@@ -2122,62 +2280,42 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         let canario = canario.map_or(0, |d| m1.lee(d, conv.ptr / 8));
         // Un argumento deducido puede ser un resto. Si el original, con otra basura en la pila, pasa ahí otra cosa,
         // ese dato no significa nada y no se compara; si pasa lo mismo, la diferencia es de verdad.
-        let mut repetido = false;
-        for _ in 0..8 {
-            let mut m2 = Copia { m: nueva(), contra: &reg1, k: 0, mal: None, culpa: None, traza: None };
-            ejecutar(c, &args, &|q| if q == Reg::CANARIO { canario } else { ini[q.0 as usize] }, &mut m2, 100 * o.pasos as u64 + 10_000);
-            let Some((k, sitio)) = m2.culpa else { break };
+        let (mut culpas, mut limpio) = (vec![], None);
+        let corre = |reg: &[Registro], pasos: u32| correr_c(c, &args, &ini, canario, nueva(), reg, pasos);
+        let mut m2 = corre(&reg1, o.pasos);
+        while let (Some((k, sitio)), true) = (m2.culpa, culpas.len() < 8) {
             let valor = |r: &Registro| r.en.iter().chain(&r.fl).nth(sitio).copied();
             let era = valor(&reg1[k]);
-            repetido = true;
+            let pasos = o.pasos;
             let resto = (1..=3u64).any(|n| {
                 let (mut otra, mut regs_o) = (nueva(), ini);
                 otra.relleno = 0x5bd1_e995 * n;
                 o.correr(&mut regs_o, &mut otra);
                 o.reg.get(k).is_some_and(|r| r.d == reg1[k].d && valor(r) != era)
             });
+            culpas.push((k, sitio, resto, pasos));
             if !resto {
                 break;
             }
             reg1[k].libres.push(sitio);
+            if culpas.len() < 8 {
+                m2 = corre(&reg1, o.pasos);
+                if m2.culpa.is_none() { limpio = Some(o.pasos) }
+            }
         }
-        if repetido {
+        if !culpas.is_empty() {
             // La búsqueda aprende de la ejecución de verdad, no de las repetidas.
             o.correr(&mut ini.clone(), &mut nueva());
+            m2 = corre(&reg1, o.pasos);
         }
-        let mut m2 = Copia { m: nueva(), contra: &reg1, k: 0, mal: None, culpa: None, traza: None };
-        let fin2 = ejecutar(c, &args, &|q| if q == Reg::CANARIO { canario } else { ini[q.0 as usize] }, &mut m2, 100 * o.pasos as u64 + 10_000);
-        let mut mal = m2.mal.take();
-        if mal.is_none() {
-            mal = match (fin1, &fin2) {
-                (Fin1::Vuelve, FinC::Retorna(v)) => match (f.ret, v) {
-                    (Ret::Entero(w), Some(v)) if *v != devuelto(conv, &regs, w) => Some(format!("devuelve {v:x} y era {:x}", devuelto(conv, &regs, w))),
-                    (Ret::Flotante(w), Some(v)) if conv.flot.is_none() => {
-                        let (st, va) = ((regs[Reg::st(0, false).0 as usize], regs[Reg::st(0, true).0 as usize]), ampliado(*v, w));
-                        (st != va).then(|| format!("devuelve {va:x?} y era {st:x?}"))
-                    }
-                    (Ret::Flotante(w), Some(v)) if *v != regs[flot] & masc(w) => Some(format!("devuelve {v:x} y era {:x}", regs[flot] & masc(w))),
-                    (Ret::Entero(32), _) if conv.corto == Corto::Signo && regs[conv.ent.0 as usize] as i32 as u64 != regs[conv.ent.0 as usize] => Some(format!("devuelve {:x}, que no cabe en 32 bits con signo", regs[conv.ent.0 as usize])),
-                    (Ret::Flotante(32), _) if conv.encajado && regs[flot] >> 32 != 0xffff_ffff => Some(format!("devuelve {:x}, que no es un `float`", regs[flot])),
-                    (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::ParFlot | Ret::Real80 | Ret::Varios(..), None) => Some("no devuelve nada".into()),
-                    _ => None,
-                },
-                (Fin1::Vuelve, FinC::RetornaPar(a, b)) if [*a, *b][..] == observable(f, conv, &regs) => None,
-                (Fin1::Vuelve, FinC::RetornaVarios(v)) if *v == observable(f, conv, &regs) => None,
-                (Fin1::Vuelve, FinC::RetornaVarios(v)) => Some(format!("devuelve {v:x?} y era {:x?}", observable(f, conv, &regs))),
-                (Fin1::Vuelve, FinC::RetornaPar(a, b)) => Some(format!("devuelve {a:x}:{b:x} y era {:x?}", observable(f, conv, &regs))),
-                (Fin1::NoVuelve | Fin1::Trampa, FinC::Trampa) => None,
-                (_, FinC::Indefinido) => Some("el C hace algo que el lenguaje no define (una conversión que no cabe, una división o un desplazamiento)".into()),
-                (_, FinC::Trampa) => Some("el C se detiene en una trampa y el original sigue".into()),
-                _ => Some(format!("termina de otra forma: {fin2:?}")),
-            };
-        }
-        if mal.is_none() && m2.k != reg1.len() {
-            mal = Some(format!("{} llamadas en vez de {}", m2.k, reg1.len()));
-        }
+        let reg1 = Rc::new(reg1);
+        let mut mal = difiere(f, conv, fin1, &regs, &m2, reg1.len());
         if mal.is_none() && m1.huella != m2.m.huella {
             let (a, b) = (m1.fuera(), m2.m.fuera());
             mal = Some(format!("memoria distinta: {:x?}", a.iter().filter(|x| !b.contains(x)).chain(b.iter().filter(|x| !a.contains(x))).take(4).collect::<Vec<_>>()));
+        }
+        if let Some(g) = graba.as_mut().filter(|g| g.bytes <= MAX_GRABADO) {
+            g.anade(Caso { en: en.clone(), args: args.clone(), canario, fin: fin1, pasos: o.pasos, huella: m1.huella, regs: de_salida(f, conv).iter().map(|r| regs[r.0 as usize]).collect(), reg: reg1.clone(), culpas, limpio, mal: mal.is_some() });
         }
         if let Some(x) = mal {
             if fuera {
