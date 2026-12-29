@@ -33,6 +33,7 @@ enum Orden {
         exportar: bool,
     },
     /// Corrige un nombre, una firma o un tipo y repite solo lo que depende de ello. Sin correcciones, muestra las que hay.
+    /// Se usan las mismas opciones con las que se decompiló.
     Corregir {
         #[command(flatten)]
         que: Que,
@@ -59,28 +60,28 @@ enum Orden {
 #[derive(clap::Args)]
 struct Que {
     archivo: PathBuf,
-        /// Carpeta de resultados.
-        #[arg(short = 'o', long, default_value = "resultados")]
-        salida: PathBuf,
-        /// Entradas de prueba por función.
-        #[arg(long, default_value_t = 200)]
-        entradas: usize,
-        /// Reescribir las divisiones por constante, las MBA y otros modismos del compilador (tarda más).
-        #[arg(long)]
-        modismos: bool,
-        /// No intentar demostrar cada función (nivel N3).
-        #[arg(long)]
-        sin_demostrar: bool,
-        /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64, riscv32, arm32, thumb, mips32, mips32el,
-        /// mips64, mips64el, ppc32, ppc64 o ppc64le.
-        #[arg(long, value_name = "PROCESADOR")]
-        bruto: Option<bruto::Maquina>,
-        /// Dirección del primer byte, en hexadecimal.
-        #[arg(long, value_parser = bruto::direccion, default_value = "0", requires = "bruto")]
-        base: u64,
-        /// Dirección donde empieza la ejecución; si falta, la del primer byte.
-        #[arg(long, value_parser = bruto::direccion, requires = "bruto")]
-        entrada: Option<u64>,
+    /// Carpeta de resultados.
+    #[arg(short = 'o', long, default_value = "resultados")]
+    salida: PathBuf,
+    /// Entradas de prueba por función.
+    #[arg(long, default_value_t = 200)]
+    entradas: usize,
+    /// Reescribir las divisiones por constante, las MBA y otros modismos del compilador (tarda más).
+    #[arg(long)]
+    modismos: bool,
+    /// No intentar demostrar cada función (nivel N3).
+    #[arg(long)]
+    sin_demostrar: bool,
+    /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64, riscv32, arm32, thumb, mips32, mips32el,
+    /// mips64, mips64el, ppc32, ppc64 o ppc64le.
+    #[arg(long, value_name = "PROCESADOR")]
+    bruto: Option<bruto::Maquina>,
+    /// Dirección del primer byte, en hexadecimal.
+    #[arg(long, value_parser = bruto::direccion, default_value = "0", requires = "bruto")]
+    base: u64,
+    /// Dirección donde empieza la ejecución; si falta, la del primer byte.
+    #[arg(long, value_parser = bruto::direccion, requires = "bruto")]
+    entrada: Option<u64>,
 }
 impl Que {
     fn opciones(&self) -> Opciones {
