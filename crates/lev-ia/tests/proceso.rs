@@ -48,7 +48,7 @@ fn contesta_y_al_cerrar_la_entrada_no_queda_nada() {
     assert!(m.lee()["error"].as_str().unwrap().contains("no se entiende"));
     let v = m.llama();
     // Solo para este equipo, con margen, y sin lo que el usuario tenga puesto para los suyos.
-    for x in ["--host 127.0.0.1", "--fit-target 2048", "--ctx-size 16384", "--offline"] { assert!(v[1].contains(x), "{v:?}") }
+    for x in ["--host 127.0.0.1", "--fit-target 2816", "--ctx-size 16384", "--offline"] { assert!(v[1].contains(x), "{v:?}") }
     assert_eq!(v[2], r#"["LLAMA_API_KEY"]"#);
     drop(m.h.stdin.take());
     assert_eq!(m.acaba().0, Some(0));

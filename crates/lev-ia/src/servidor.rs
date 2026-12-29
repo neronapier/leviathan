@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 const CONTEXTO: u32 = 16384;
 /// Lo que se deja libre en la tarjeta para los demás programas, en MiB.
 const MARGEN: u64 = 2048;
+/// Lo que `--fit` no cuenta y acaba ocupando: sin sumarlo, medido, quedaban libres 1420 MiB de los 2048.
+const SIN_CONTAR: u64 = 768;
 /// Lo que ocupa el modelo además de sus pesos, en MiB.
 const TRABAJO: u64 = 1536;
 /// Si este proceso muriera sin poder cerrarlo, el servidor suelta solo la memoria.
@@ -140,7 +142,7 @@ impl Servidor {
         c.env("LLAMA_API_KEY", &clave).arg("--model").arg(modelo)
             .args(["--host", "127.0.0.1", "--port", &puerto.to_string(), "--ctx-size", &CONTEXTO.to_string(), "--parallel", "1", "--jinja", "--no-webui", "--offline", "--cache-ram", "0", "--sleep-idle-seconds", &SIN_USO.to_string()]);
         // Pone en la tarjeta lo que quepa dejando el margen, y el resto en el procesador.
-        if cpu || donde == "procesador" { c.args(["--device", "none"]); } else { c.args(["--fit", "on", "--fit-target", &MARGEN.to_string()]); }
+        if cpu || donde == "procesador" { c.args(["--device", "none"]); } else { c.args(["--fit", "on", "--fit-target", &(MARGEN + SIN_CONTAR).to_string()]); }
         let mut h = Hijo(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(no)?);
         let quejas = Arc::new(Mutex::new(String::new()));
         if let Some(e) = h.0.stderr.take() {
