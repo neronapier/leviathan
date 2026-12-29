@@ -21,15 +21,15 @@ pub fn hacer(o: &Obra) -> Result<Vec<String>> {
         comun.push(Pieza("share/mime/packages/leviathan.xml".into(), o.dato("leviathan.xml")?.into(), false));
         for n in TAMANOS { comun.push(Pieza(format!("share/icons/hicolor/{n}x{n}/apps/leviathan.png"), icono::png(n)?, false)) }
         let lic = o.licencias(&cargo, destino)?;
-        let n = format!("leviathan-{}-linux-{arq}", o.version);
+        let n = format!("{}-{}-linux-{arq}", o.nombre(), o.version);
         // El .deb, con lo mismo en /usr.
-        comun.push(Pieza("share/doc/leviathan/copyright".into(), lic.clone().into(), false));
-        let d = format!("leviathan_{}_{deb}.deb", o.version);
+        comun.push(Pieza(format!("share/doc/{}/copyright", o.nombre()), lic.clone().into(), false));
+        let d = format!("{}_{}_{deb}.deb", o.nombre(), o.version);
         std::fs::write(o.salida.join(&d), paquete_deb(o, deb, &comun)?)?;
         // Y el archivo único, que funciona donde se descomprima.
         comun.pop();
         comun.push(Pieza("instalar.sh".into(), o.dato("instalar.sh")?.into(), true));
-        comun.push(Pieza("LEEME.txt".into(), o.dato("LEEME-linux.txt")?.into(), false));
+        comun.push(Pieza("LEEME.txt".into(), o.leeme("linux")?.into(), false));
         comun.push(Pieza("LICENCIAS.txt".into(), lic.into(), false));
         std::fs::write(o.salida.join(format!("{n}.tar.gz")), tar_gz(&format!("{n}/"), &comun, o.fecha)?)?;
         hechos.extend([d, format!("{n}.tar.gz")]);
@@ -50,7 +50,9 @@ fn portable(b: &[u8]) -> Result<()> {
 }
 fn paquete_deb(o: &Obra, arq: &str, piezas: &[Pieza]) -> Result<Vec<u8>> {
     let kb: usize = piezas.iter().map(|p| p.1.len().div_ceil(1024)).sum();
-    let control = o.dato("control")?.replace("@ARQ@", arq).replace("@KB@", &kb.to_string());
+    // Las dos ediciones instalan el mismo programa: una quita la otra.
+    let paquete = if o.libre { "leviathan-libre\nConflicts: leviathan\nReplaces: leviathan" } else { "leviathan" };
+    let control = o.dato("control")?.replace("@PAQUETE@", paquete).replace("@ARQ@", arq).replace("@KB@", &kb.to_string());
     let datos = tar_gz("./usr/", piezas, o.fecha)?;
     let mut v = b"!<arch>\n".to_vec();
     for (n, b) in [("debian-binary", b"2.0\n".to_vec()), ("control.tar.gz", tar_gz("./", &[Pieza("control".into(), control.into(), false)], o.fecha)?), ("data.tar.gz", datos)] {

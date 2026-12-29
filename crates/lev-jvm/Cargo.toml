@@ -10,6 +10,10 @@ rayon = "1.12.0"
 flate2 = "1.2.0"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
+[features]
+# Edición libre: sin el índice de Java, que se lee del JDK del equipo.
+libre = []
+
 [profile.release]
 debug = 1
 

@@ -1,4 +1,4 @@
-Leviathan @VERSION@ para macOS
+Leviathan @VERSION@@EDICION@ para macOS
 Commit @COMMIT@
 
 Arrastra Leviathan.app a Aplicaciones. Para la consola: Leviathan.app/Contents/MacOS/leviathan --help

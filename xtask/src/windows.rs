@@ -22,10 +22,10 @@ pub fn hacer(o: &Obra) -> Result<Vec<String>> {
         // La orden `leviathan` de una consola encuentra antes el .com, que escribe en ella; el .exe es el de la ventana.
         Pieza("leviathan.com".into(), de_consola(&b)?, true),
         Pieza("leviathan.exe".into(), b, true),
-        Pieza("LEEME.txt".into(), dos(&o.dato("LEEME-windows.txt")?), false),
+        Pieza("LEEME.txt".into(), dos(&o.leeme("windows")?), false),
         Pieza("LICENCIAS.txt".into(), dos(&o.licencias(&cargo, DESTINO)?), false),
     ];
-    let n = format!("leviathan-{}-windows-x86_64", o.version);
+    let n = format!("{}-{}-windows-x86_64", o.nombre(), o.version);
     std::fs::write(o.salida.join(format!("{n}-portatil.zip")), zip(&format!("{n}/"), &piezas)?)?;
     for p in &piezas { std::fs::write(m.join(&p.0), &p.1)? }
     let kb: usize = piezas.iter().map(|p| p.1.len().div_ceil(1024)).sum();

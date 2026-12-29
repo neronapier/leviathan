@@ -1,4 +1,4 @@
-Leviathan @VERSION@ para Windows de 64 bits
+Leviathan @VERSION@@EDICION@ para Windows de 64 bits
 Commit @COMMIT@
 
 leviathan.exe    abre la ventana

@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Reconoce el motor de un juego, abre sus contenedores y recupera su código"
 
+[features]
+# Edición libre: sin el descompresor de Oodle (`kraken.rs`).
+libre = []
+
 [dependencies]
 # Todas son Rust puro.
 bzip2 = "0.6.1"

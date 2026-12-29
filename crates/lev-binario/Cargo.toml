@@ -17,6 +17,10 @@ rustc-hash = "2"
 yaxpeax-arch = { version = "0.3", default-features = false }
 yaxpeax-arm = { version = "0.5.0", default-features = false, features = ["std"] }
 
+[features]
+# Edición libre: firmas solo de musl y de las cabeceras de MinGW-w64 con licencia permisiva.
+libre = []
+
 [dev-dependencies]
 # Solo para `examples/generar_prototipos.rs`: lee los metadatos oficiales de Windows.
 windows-metadata = "0.102.0"

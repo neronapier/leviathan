@@ -1,8 +1,9 @@
 //! Genera los instalables de Leviathan desde un commit.
 //!
-//!     cargo run --release --manifest-path xtask/Cargo.toml -- todo [--commit HEAD] [--trabajo CARPETA] [--salida CARPETA] [--hilos N]
+//!     cargo run --release --manifest-path xtask/Cargo.toml -- todo [--edicion normal|libre] [--commit HEAD] [--trabajo CARPETA] [--salida CARPETA] [--hilos N]
 //!
 //! `linux` y `windows` hacen solo esa parte; `mac` se ejecuta en un Mac con las herramientas de Apple ya instaladas.
+//! La edición libre se compila con la característica `libre`: solo lleva datos de licencia permisiva y origen claro.
 //! Hacen falta git, curl, tar y rustup, y para el instalador de Windows además python3, un compilador de C++ y zlib.
 //! Lo demás se baja de su sitio oficial, con versión y suma fijas, a la carpeta de trabajo. No firma ni publica nada.
 mod envoltorio;
@@ -28,6 +29,7 @@ pub struct Obra {
     /// Fecha del commit: es la de todos los archivos, para que el mismo commit dé los mismos instalables.
     pub fecha: u64,
     hilos: String,
+    pub libre: bool,
 }
 
 pub fn ejecuta(c: &mut Command) -> Result<()> {
@@ -69,10 +71,20 @@ impl Obra {
     /// Un archivo de `xtask/datos`, con la versión y el commit en su sitio.
     pub fn dato(&self, n: &str) -> Result<String> {
         let t = std::fs::read_to_string(self.fuente.join("xtask/datos").join(n)).with_context(|| n.to_owned())?;
-        Ok(t.replace("@VERSION@", &self.version).replace("@COMMIT@", &self.commit))
+        Ok(t.replace("@VERSION@", &self.version).replace("@COMMIT@", &self.commit).replace("@EDICION@", if self.libre { ", edición libre" } else { "" }))
+    }
+    /// Nombre de los instalables y del paquete.
+    pub fn nombre(&self) -> &'static str {
+        if self.libre { "leviathan-libre" } else { "leviathan" }
+    }
+    pub fn leeme(&self, sistema: &str) -> Result<String> {
+        Ok(self.dato(&format!("LEEME-{sistema}.txt"))? + &if self.libre { self.dato("LEEME-libre.txt")? } else { String::new() })
     }
     pub fn licencias(&self, cargo: &Path, destino: &str) -> Result<String> {
-        licencias::lista(cargo, &self.fuente, destino, &self.dato("LICENCIAS.txt")?)
+        let e = if self.libre { "libre" } else { "normal" };
+        let propias = self.dato("LICENCIAS.txt")?.replace("@DATOS@", &self.dato(&format!("LICENCIAS-{e}.txt"))?);
+        let d = self.fuente.join("xtask/datos/licencias");
+        licencias::lista(cargo, &self.fuente, destino, &propias, &[&d, &d.join(e)])
     }
     /// Carpeta nueva para montar un instalable.
     pub fn montaje(&self, n: &str) -> Result<PathBuf> {
@@ -119,7 +131,9 @@ impl Obra {
             c.env(envoltorio::ZIG, herramientas::zig(&self.trabajo)?);
             c.env("ZIG_GLOBAL_CACHE_DIR", self.trabajo.join("zig-cache")).env("ZIG_LOCAL_CACHE_DIR", self.trabajo.join("zig-cache"));
         }
-        c.args(["rustc", "--release", "--locked", "--bin", "leviathan", "--target", destino, "-j", &self.hilos, "--"]);
+        c.args(["rustc", "--release", "--locked", "--bin", "leviathan", "--target", destino, "-j", &self.hilos]);
+        if self.libre { c.args(["--features", "libre"]); }
+        c.arg("--");
         ejecuta(c.args(e.extra))?;
         let p = objetos.join(destino).join("release").join(if destino.contains("windows") { "leviathan.exe" } else { "leviathan" });
         let b = std::fs::read(&p)?;
@@ -172,7 +186,7 @@ fn main() -> Result<()> {
     if let Some(c) = envoltorio::papel() { std::process::exit(c) }
     let mut a = std::env::args().skip(1);
     let que = a.next().unwrap_or_default();
-    let (mut commit, mut trabajo, mut salida, mut hilos) = ("HEAD".to_owned(), None, None, "4".to_owned());
+    let (mut commit, mut trabajo, mut salida, mut hilos, mut libre) = ("HEAD".to_owned(), None, None, "4".to_owned(), false);
     while let Some(o) = a.next() {
         let v = a.next().with_context(|| format!("falta el valor de {o}"))?;
         match &*o {
@@ -180,6 +194,7 @@ fn main() -> Result<()> {
             "--trabajo" => trabajo = Some(PathBuf::from(v)),
             "--salida" => salida = Some(PathBuf::from(v)),
             "--hilos" => hilos = v,
+            "--edicion" => libre = match &*v { "libre" => true, "normal" => false, _ => bail!("la edición es normal o libre, no «{v}»") },
             _ => bail!("opción desconocida: {o}"),
         }
     }
@@ -188,7 +203,7 @@ fn main() -> Result<()> {
         "linux" => &["linux"],
         "windows" => &["windows"],
         "mac" => &["mac"],
-        _ => bail!("uso: xtask todo|linux|windows|mac [--commit HEAD] [--trabajo CARPETA] [--salida CARPETA] [--hilos N]"),
+        _ => bail!("uso: xtask todo|linux|windows|mac [--edicion normal|libre] [--commit HEAD] [--trabajo CARPETA] [--salida CARPETA] [--hilos N]"),
     };
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).parent().context("sin raíz")?;
     let git = || { let mut c = Command::new("git"); c.arg("-C").arg(raiz); c };
@@ -209,9 +224,9 @@ fn main() -> Result<()> {
         std::fs::rename(&t, &fuente)?;
     }
     let version = std::fs::read_to_string(fuente.join("Cargo.toml"))?.lines().find_map(|l| Some(l.strip_prefix("version = \"")?.strip_suffix('"')?.to_owned())).context("Cargo.toml sin versión")?;
-    let salida = std::path::absolute(salida.unwrap_or_else(|| trabajo.join("salida").join(format!("{version}-{}", &commit[..10]))))?;
+    let salida = std::path::absolute(salida.unwrap_or_else(|| trabajo.join("salida").join(format!("{version}-{}{}", &commit[..10], if libre { "-libre" } else { "" }))))?;
     std::fs::create_dir_all(&salida)?;
-    let o = Obra { fuente, trabajo, salida, version, commit, fecha, hilos };
+    let o = Obra { fuente, trabajo, salida, version, commit, fecha, hilos, libre };
     let mut hechos = Vec::new();
     for p in partes {
         hechos.extend(match *p {
@@ -227,6 +242,6 @@ fn main() -> Result<()> {
     }
     // Un Mac añade lo suyo aparte: así juntar las dos carpetas no pierde ninguna suma.
     std::fs::write(o.salida.join(if que == "todo" { "SHA256SUMS".into() } else { format!("SHA256SUMS-{que}") }), &s)?;
-    print!("\nLeviathan {} ({}), en {}:\n{s}", o.version, o.commit, o.salida.display());
+    print!("\nLeviathan {}{} ({}), en {}:\n{s}", o.version, if libre { ", edición libre" } else { "" }, o.commit, o.salida.display());
     Ok(())
 }

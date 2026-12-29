@@ -1,4 +1,4 @@
-Package: leviathan
+Package: @PAQUETE@
 Version: @VERSION@
 Architecture: @ARQ@
 Maintainer: Leviathan <leviathan@localhost>

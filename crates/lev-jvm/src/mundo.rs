@@ -134,7 +134,10 @@ struct Jdk {
     cache: RwLock<HashMap<Nom, Arc<InfoClase>>>,
 }
 
+#[cfg(not(feature = "libre"))]
 static JDK: LazyLock<Jdk> = LazyLock::new(|| Jdk::nuevo(include_bytes!("jdk25.idx")));
+#[cfg(feature = "libre")]
+static JDK: LazyLock<Jdk> = LazyLock::new(|| Jdk::de_texto(crate::jdk::texto()));
 static KOTLIN: LazyLock<Jdk> = LazyLock::new(|| Jdk::nuevo(include_bytes!("kotlin.idx")));
 
 fn indice(n: &str) -> &'static Jdk {
@@ -147,6 +150,10 @@ impl Jdk {
     if flate2::read::DeflateDecoder::new(datos).read_to_string(&mut texto).is_err() {
         texto.clear();
     }
+    Jdk::de_texto(texto)
+    }
+
+    fn de_texto(texto: String) -> Jdk {
     let mut idx = HashMap::new();
     let mut p = 0;
     for l in texto.split_inclusive('\n') {

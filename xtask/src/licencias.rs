@@ -47,8 +47,9 @@ fn autores(p: &Value) -> String {
     let v: Vec<_> = p["authors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if v.is_empty() { "los del repositorio".into() } else { v.join(", ") }
 }
-/// Escribe la lista para un destino. `fuente` es el árbol del commit.
-pub fn lista(cargo: &Path, fuente: &Path, destino: &str, propias: &str) -> Result<String> {
+/// Escribe la lista para un destino. `fuente` es el árbol del commit; `sueltos`, las carpetas con los textos de lo que no viene
+/// de crates.io.
+pub fn lista(cargo: &Path, fuente: &Path, destino: &str, propias: &str, sueltos: &[&Path]) -> Result<String> {
     let o = Command::new(cargo).current_dir(fuente).args(["metadata", "--locked", "--format-version", "1", "--filter-platform", destino]).output()?;
     ensure!(o.status.success(), "cargo metadata: {}", String::from_utf8_lossy(&o.stderr));
     let m: Value = serde_json::from_slice(&o.stdout)?;
@@ -78,6 +79,14 @@ pub fn lista(cargo: &Path, fuente: &Path, destino: &str, propias: &str) -> Resul
         for t in v {
             let t = String::from_utf8_lossy(&std::fs::read(&t)?).replace('\r', "").trim().to_owned();
             if !t.is_empty() { cuerpos.entry(t).or_default().insert(n.clone()); }
+        }
+    }
+    for d in sueltos {
+        for e in std::fs::read_dir(d)? {
+            let p = e?.path();
+            if p.is_file() {
+                cuerpos.entry(std::fs::read_to_string(&p)?.replace('\r', "").trim().to_owned()).or_default().insert(p.file_stem().unwrap_or_default().to_string_lossy().into());
+            }
         }
     }
     let mut s = propias.trim().to_owned();

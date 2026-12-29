@@ -3,6 +3,11 @@ name = "leviathan"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Edición libre: solo con datos y código de licencia permisiva y origen claro. Cambia las firmas de C y de Windows, lee la
+# interfaz de Java del JDK del equipo y no abre lo comprimido con Oodle. La edición normal es la de siempre, sin esto.
+libre = ["lev-binario/libre", "lev-juegos/libre", "lev-jvm/libre"]
+
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
@@ -48,6 +53,8 @@ fontique = { version = "0.13.0", default-features = false, features = ["fontconf
 sha2 = "0.11.3"
 
 [dev-dependencies]
+# Solo para ejecutar en las pruebas programas de ARM64 en un equipo que no lo es.
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_aarch64"] }
 tempfile = "3.27.0"
 gimli = { version = "0.34.1", default-features = false, features = ["read", "std"] }
 egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot"] }

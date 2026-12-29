@@ -1,4 +1,4 @@
-Leviathan @VERSION@, commit @COMMIT@
+Leviathan @VERSION@@EDICION@, commit @COMMIT@
 
 Leviathan no tiene todavía una licencia declarada por su autor. Lo que sigue es lo ajeno que lleva dentro.
 
@@ -9,13 +9,18 @@ Apoyo del compilador y libunwind, de LLVM, que enlaza zig | Apache-2.0 WITH LLVM
 MinGW-w64, solo en Windows: código de arranque | ZPL-2.1 y dominio público | https://www.mingw-w64.org
 Red Hat Text 1.030 | OFL-1.1 | Copyright 2024 The Red Hat Project Authors (https://github.com/RedHatOfficial/RedHatFont)
 Adwaita Mono 34.8.0 | OFL-1.1 | Copyright 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
-Tablas de instrucciones de Hermes | MIT | Copyright (c) Meta Platforms, Inc. and affiliates
-Tablas de instrucciones de V8 | BSD-3-Clause | Copyright the V8 project authors
-
-Datos generados a partir de nombres y firmas de otras bibliotecas:
-Interfaz pública de .NET (api.bin), de los ensamblados de referencia de su SDK
-Interfaz pública de Java 25 (jdk25.idx) y de Kotlin (kotlin.idx)
-Funciones del entorno de Go (go_runtime.tsv)
-Funciones de la biblioteca de C y de Windows (prototipos.bin), de glibc, MinGW-w64 y win32metadata
 
 El texto de la OFL-1.1 está más abajo, con epaint_default_fonts.
+
+== Datos sacados de otros programas ==
+
+Son nombres, firmas y números que Leviathan necesita para interpretar un programa; ninguno es código que se ejecute.
+Cada fila dice qué es, de dónde salió, su licencia y dónde consultarla; los textos de estas licencias están al final.
+
+Interfaz pública de .NET (api.bin) | Microsoft.NETCore.App.Ref y Microsoft.AspNetCore.App.Ref 10.0.16 | MIT | https://github.com/dotnet/runtime y https://github.com/dotnet/aspnetcore
+Interfaz pública de Kotlin (kotlin.idx) | kotlin-stdlib 2.5.0 | Apache-2.0 | https://github.com/JetBrains/kotlin
+Funciones del entorno de Go (go_runtime.tsv) | fuentes de Go 1.27.4; las explicaciones son propias | BSD-3-Clause | https://github.com/golang/go
+Tablas de instrucciones de Hermes | BytecodeList.def y Builtins.def de 11 versiones, de la 0.6.0 a la 260318099.0.9 | MIT | https://github.com/facebook/hermes
+Tablas de instrucciones de V8 | fuentes de V8 y programas oficiales de Node 18, 20, 22, 24 y 26 y de Electron 30, 36, 41 y 45 | BSD-3-Clause (V8); MIT (Node y Electron) | https://github.com/v8/v8, https://github.com/nodejs/node y https://github.com/electron/electron
+Huellas de V8 en Electron | índice oficial de publicaciones de Electron, 29-12-2026 | MIT | https://releases.electronjs.org
+@DATOS@
