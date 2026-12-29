@@ -3729,6 +3729,9 @@ impl Func {
     fn hallar(&mut self, b: usize, v: Id, salto: u64, ctx: &Ctx, tablas: &Tablas) -> (Option<(Id, BTreeMap<u64, u64>, bool)>, bool) {
         let (defs, e) = (ctx.defs, ctx.e);
         let vale = |c: &BTreeMap<u64, u64>| !c.values().any(|d| tablas.vetados.contains(&(salto, *d)));
+        if let Some((x, c)) = self.casos_de_division(b, v, ctx).filter(|c| vale(&c.1)) {
+            return (Some((x, c, false)), false);
+        }
         let seguro = (1..=3).find_map(|nivel| self.casos(b, v, nivel, ctx)).filter(|c| vale(&c.1))
             .or_else(|| (1..=3).find_map(|nivel| self.casos_finitos(v, nivel, defs, e)).filter(|c| vale(&c.1)).map(|(x, c)| (x, c, false)));
         if seguro.is_some() {
@@ -3814,7 +3817,7 @@ impl Func {
             let v = self.sin_guardados(v, e, &mut defs, &mut FxHashMap::default(), 0);
             if let FinB::Indirecto { sp, .. } = self.b[b].fin {
                 // Con la pila como al entrar y sin tabla, es una llamada final por puntero.
-                if pila(&self.g, sp) == Some(0) && self.g.constante(v).is_none() && !self.tiene_tabla(v, &defs, e) {
+                if pila(&self.g, sp) == Some(0) && self.g.constante(v).is_none() && !self.tiene_tabla(v, &defs, e) && self.casos_de_division(b, v, &Ctx { defs: &defs, e, dom: &dom }).is_none() {
                     nuevas |= tablas.finales.insert(self.b[b].fin_dir);
                     continue;
                 }
@@ -4039,7 +4042,7 @@ impl Func {
         let w = self.g.w(x);
         let mut centros: BTreeSet<u64> = [0].into();
         let mut utiles = vec![];
-        let mut tramos: Tramos = vec![(0, masc(w))];
+        let mut tramos: Tramos = vec![self.tramo_de_ceros(x, b, ctx).unwrap_or((0, masc(w)))];
         for (g, s) in self.guardas(b, ctx.dom) {
             let mut ks = vec![];
             if self.solo_depende(g, x, ctx.defs, &mut ks) {
@@ -4161,6 +4164,41 @@ impl Func {
             Nodo::Un(U::Zext, a) => self.despeja(a, cruza(&t, &[(0, masc(self.g.w(a)))]), x, prof + 1),
             _ => None,
         }
+    }
+    /// Salto a mitad de un bucle desenrollado, como el de la división por programa de ARM (`__aeabi_uidiv`): el destino no se
+    /// lee de ninguna tabla, sino que sale de la diferencia entre los ceros a la izquierda del divisor y los del dividendo.
+    fn casos_de_division(&self, b: usize, v: Id, ctx: &Ctx) -> Option<Casos> {
+        let (mut pend, mut visto) = (vec![v], FxHashSet::default());
+        while let Some(i) = pend.pop().filter(|_| visto.len() < 50) {
+            if self.resta_de_ceros(i).is_some() {
+                let (vals, _) = self.solo_depende(v, i, ctx.defs, &mut vec![]).then(|| self.valores(i, b, ctx, 0, false))?.filter(|v| !v.1)?;
+                return Some((i, self.destinos_de(v, i, vals, ctx.defs, ctx.e)?));
+            }
+            if visto.insert(i) { pend.extend(hijos(self.g.n(i))) }
+        }
+        None
+    }
+    /// `clz(a) - clz(c)`: `a` y `c`.
+    fn resta_de_ceros(&self, x: Id) -> Option<(Id, Id)> {
+        let Nodo::Bin(B::Sub, p, q) = self.g.n(x) else { return None };
+        match (self.g.n(p), self.g.n(q)) { (Nodo::Un(U::Clz, a), Nodo::Un(U::Clz, c)) => Some((a, c)), _ => None }
+    }
+    /// Tramo de `clz(a) - clz(c)` cuando antes se ha comprobado que `a` no es mayor que `c`.
+    fn tramo_de_ceros(&self, x: Id, b: usize, ctx: &Ctx) -> Option<(u64, u64)> {
+        let (a, c) = self.resta_de_ceros(x)?;
+        let mut pend = self.guardas(b, ctx.dom);
+        let (mut menor, mut algo, mut n) = (false, false, 0);
+        while let Some((g, s)) = pend.pop().filter(|_| n < 500) {
+            n += 1;
+            match self.g.n(g) {
+                Nodo::Un(U::Not, y) => pend.push((y, !s)),
+                Nodo::Bin(op @ (B::And | B::Or), y, z) if self.g.w(g) == 1 && (op == B::And) == s => pend.extend([(y, s), (z, s)]),
+                Nodo::Bin(B::Ult, y, z) => menor |= if s { (y, z) == (a, c) } else { (y, z) == (c, a) },
+                _ => {}
+            }
+            algo |= self.solo_depende(g, a, ctx.defs, &mut vec![]) && self.evalua(g, a, 0, ctx.defs, ctx.e, 0).is_some_and(|r| (r != 0) != s);
+        }
+        menor.then(|| (0, self.g.w(a) as u64 - u64::from(algo)))
     }
     /// Valores del índice que llegan al salto y adónde lleva cada uno.
     fn casos(&self, b: usize, v: Id, nivel: u32, ctx: &Ctx) -> Option<(Id, BTreeMap<u64, u64>, bool)> {

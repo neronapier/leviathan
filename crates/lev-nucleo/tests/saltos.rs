@@ -379,3 +379,17 @@ fn el_indice_int_que_llega_extendido_elige_con_32_bits() {
     let (f, c) = igual(&Prog { cod, otras: vec![], conv: &PPC64LE });
     assert!(f.dudas.is_empty() && c.contains("unsigned param_1"), "{:?}\n{c}", f.dudas);
 }
+/// División por programa de ARM: se salta a mitad del bucle desenrollado, según los ceros que lleve de más el divisor.
+#[test]
+fn salto_a_mitad_de_un_bucle_desenrollado() {
+    // cmp r1, #0; moveq r0, #0; bxeq lr; cmp r0, r1; bhs 1f; mov r0, #0; bx lr; 1: clz r3, r0; clz r2, r1; sub r3, r2, r3; rsbs r3, r3, #31;
+    // addne r3, r3, r3, lsl #1; mov r2, #0; addne pc, pc, r3, lsl #2; nop
+    let mut ins: Vec<u32> = vec![
+        0xe3510000, 0x03a00000, 0x012fff1e, 0xe1500001, 0x2a000001, 0xe3a00000, 0xe12fff1e, 0xe16f3f10, 0xe16f2f11, 0xe0423003, 0xe273301f, 0x10833083, 0xe3a02000, 0x108ff103, 0xe1a00000,
+    ];
+    // cmp r0, r1, lsl #k; adc r2, r2, r2; subhs r0, r0, r1, lsl #k
+    ins.extend((0..32).rev().flat_map(|k| [0xe1500001 | k << 7, 0xe0a22002, 0x20400001 | k << 7]));
+    ins.extend([0xe1a00002, 0xe12fff1e]);
+    let (f, c) = igual(&Prog { cod: ins.into_iter().flat_map(u32::to_le_bytes).collect(), otras: vec![], conv: &AAPCS32_SUAVE });
+    assert!(f.dudas.is_empty() && c.matches("case ").count() == 31 && !c.contains("funcion"), "{:?}\n{c}", f.dudas);
+}
