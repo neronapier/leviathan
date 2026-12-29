@@ -107,39 +107,43 @@ fn indice_calculado_con_dos_variables() {
 
 #[test]
 fn destino_guardado_en_la_pila() {
-    // El destino se calcula una vez y se guarda junto a un objeto cuya dirección sale de la función.
-    let mut a = CodeAssembler::new(64).unwrap();
-    let (mut t, mut sigue, mut fuera) = (a.create_label(), a.create_label(), a.create_label());
-    let mut l = [0; 4].map(|_| CodeLabel::default());
-    l.iter_mut().for_each(|x| *x = a.create_label());
-    a.push(rbp).unwrap();
-    a.mov(rbp, rsp).unwrap();
-    a.sub(rsp, 0x40).unwrap();
-    a.cmp(esi, 3).unwrap();
-    a.ja(fuera).unwrap();
-    a.mov(esi, esi).unwrap();
-    a.lea(rcx, ptr(t)).unwrap();
-    a.movsxd(rax, dword_ptr(rcx + rsi * 4)).unwrap();
-    a.add(rax, rcx).unwrap();
-    a.mov(qword_ptr(rbp - 0x10), rax).unwrap();
-    a.lea(rax, ptr(rbp - 0x30)).unwrap();
-    a.mov(qword_ptr(rdi), rax).unwrap();
-    a.set_label(&mut sigue).unwrap();
-    a.dec(edx).unwrap();
-    a.test(edx, 0xff).unwrap();
-    a.jne(sigue).unwrap();
-    a.jmp(qword_ptr(rbp - 0x10)).unwrap();
-    casos(&mut a, &mut l);
-    a.set_label(&mut fuera).unwrap();
-    a.xor(eax, eax).unwrap();
-    a.leave().unwrap();
-    a.ret().unwrap();
-    let p = Prog { cod: con_tabla(a, &mut t, &l), otras: vec![], conv: &SYSV };
-    let f = construir(&p, BASE).unwrap();
-    let t = generar(&f, &p).unwrap().escribir();
-    assert!(!f.dudas.contains(SALTO_ABIERTO) && t.contains("switch"), "{:?}\n{t}", f.dudas);
-    let r = comparar(&p, BASE, &f, &generar(&f, &p).unwrap(), 200);
-    assert!(r.dif.is_none(), "{:?}\n{t}", r.dif);
+    for otra in [false, true] {
+        // El destino se calcula una vez y se guarda junto a un objeto cuya dirección sale de la función.
+        let mut a = CodeAssembler::new(64).unwrap();
+        let (mut t, mut sigue, mut fuera) = (a.create_label(), a.create_label(), a.create_label());
+        let mut l = [0; 4].map(|_| CodeLabel::default());
+        l.iter_mut().for_each(|x| *x = a.create_label());
+        a.push(rbp).unwrap();
+        a.mov(rbp, rsp).unwrap();
+        a.sub(rsp, 0x40).unwrap();
+        a.cmp(esi, 3).unwrap();
+        a.ja(fuera).unwrap();
+        a.mov(esi, esi).unwrap();
+        a.lea(rcx, ptr(t)).unwrap();
+        a.movsxd(rax, dword_ptr(rcx + rsi * 4)).unwrap();
+        a.add(rax, rcx).unwrap();
+        a.mov(qword_ptr(rbp - 0x10), rax).unwrap();
+        a.lea(rax, ptr(rbp - 0x30)).unwrap();
+        a.mov(qword_ptr(rdi), rax).unwrap();
+        a.set_label(&mut sigue).unwrap();
+        a.dec(edx).unwrap();
+        a.test(edx, 0xff).unwrap();
+        a.jne(sigue).unwrap();
+        a.jmp(qword_ptr(rbp - 0x10)).unwrap();
+        casos(&mut a, &mut l);
+        a.set_label(&mut fuera).unwrap();
+        // Por aquí no se llega al salto: lo que se guarde en el mismo sitio no cuenta.
+        if otra { a.mov(qword_ptr(rbp - 0x10), rdx).unwrap() }
+        a.xor(eax, eax).unwrap();
+        a.leave().unwrap();
+        a.ret().unwrap();
+        let p = Prog { cod: con_tabla(a, &mut t, &l), otras: vec![], conv: &SYSV };
+        let f = construir(&p, BASE).unwrap();
+        let t = generar(&f, &p).unwrap().escribir();
+        assert!(!f.dudas.contains(SALTO_ABIERTO) && t.contains("switch"), "{:?}\n{t}", f.dudas);
+        let r = comparar(&p, BASE, &f, &generar(&f, &p).unwrap(), 200);
+        assert!(r.dif.is_none(), "{:?}\n{t}", r.dif);
+    }
 }
 
 #[test]

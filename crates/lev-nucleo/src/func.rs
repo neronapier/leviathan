@@ -3790,7 +3790,7 @@ impl Func {
                 FinB::Salto { v, casos, .. } => (*v, Some(casos.clone())),
                 _ => continue,
             };
-            let v = self.sin_guardados(v, e, &mut defs, &dom, &mut FxHashMap::default(), 0);
+            let v = self.sin_guardados(v, e, &mut defs, &mut FxHashMap::default(), 0);
             if let FinB::Indirecto { sp, .. } = self.b[b].fin {
                 // Con la pila como al entrar y sin tabla, es una llamada final por puntero.
                 if pila(&self.g, sp) == Some(0) && self.g.constante(v).is_none() && !self.tiene_tabla(v, &defs, e) {
@@ -3912,46 +3912,31 @@ impl Func {
             }
         }
     }
-    /// Valor de una variable de la pila a la que solo se escribe una vez, antes de leerla. Sirve para
-    /// destinos de salto: que otro objeto los pisara sería salirse de él.
-    fn guardado(&self, v: Id, defs: &FxHashMap<u32, (Id, u8)>, dom: &[usize]) -> Option<Id> {
+    /// Valor de una variable de la pila que, se llegue por donde se llegue a leerla, lo último que recibe es siempre la misma
+    /// escritura. Sirve para destinos de salto: que otro objeto la pisara sería salirse de él.
+    fn guardado(&self, v: Id, defs: &FxHashMap<u32, (Id, u8)>) -> Option<Id> {
         let Nodo::Tmp(t) = self.g.n(v) else { return None };
         let &(dir, w) = defs.get(&t)?;
         let d = pila(&self.g, dir).filter(|d| *d < 0)?;
         let fin = d + w as i64 / 8;
-        let (mut unico, mut lee) = (None, None);
-        for (i, bl) in self.b.iter().enumerate() {
-            for (n, (_, e)) in bl.ef.iter().enumerate() {
-                match e {
-                    Ef::Leer { t: x, .. } if *x == t => lee = Some((i, n)),
-                    Ef::Escribir { w: we, dir, val } => {
-                        if let Some(o) = pila(&self.g, *dir).filter(|o| *o < fin && *o + *we as i64 / 8 > d) {
-                            if unico.is_some() || o != d || *we != w {
-                                return None;
-                            }
-                            unico = Some((i, n, *val));
-                        }
-                    }
-                    _ => {}
-                }
+        let lee = self.b.iter().enumerate().find_map(|(i, b)| Some((i, b.ef.iter().position(|(_, e)| matches!(e, Ef::Leer { t: x, .. } if *x == t))?)))?;
+        let (mut pend, mut visto, mut unico) = (vec![lee], FxHashSet::default(), None);
+        while let Some((i, n)) = pend.pop() {
+            let escrita = self.b[i].ef[..n].iter().enumerate().rev().find_map(|(k, (_, e))| match e {
+                Ef::Escribir { w: we, dir, val } => pila(&self.g, *dir).filter(|o| *o < fin && *o + *we as i64 / 8 > d).map(|o| (k, (o == d && *we == w).then_some(*val))),
+                _ => None,
+            });
+            match escrita {
+                Some((k, val)) => if *unico.get_or_insert((i, k, val?)) != (i, k, val?) { return None },
+                None if self.b[i].pred.is_empty() || i == 0 => return None,
+                None => pend.extend(self.b[i].pred.iter().filter(|p| visto.insert(**p)).map(|p| (*p, self.b[*p].ef.len()))),
             }
         }
-        // La escritura va antes en el mismo bloque, o en otro por el que se pase siempre antes de leer.
-        let ((i, n, val), (mut c, m)) = (unico?, lee?);
-        if c == i {
-            return (n < m).then_some(val);
-        }
-        while dom[c] != c {
-            c = dom[c];
-            if c == i {
-                return Some(val);
-            }
-        }
-        None
+        unico.map(|u| u.2)
     }
     /// Destino de un salto con lo guardado en la pila en su sitio, también dentro de la dirección de la tabla
     /// (en código de 32 bits su base se guarda ahí). Las lecturas nuevas solo existen en `defs`.
-    fn sin_guardados(&mut self, i: Id, e: &dyn Entorno, defs: &mut FxHashMap<u32, (Id, u8)>, dom: &[usize], memo: &mut FxHashMap<Id, Id>, prof: u32) -> Id {
+    fn sin_guardados(&mut self, i: Id, e: &dyn Entorno, defs: &mut FxHashMap<u32, (Id, u8)>, memo: &mut FxHashMap<Id, Id>, prof: u32) -> Id {
         if let Some(x) = memo.get(&i) {
             return *x;
         }
@@ -3960,10 +3945,10 @@ impl Func {
         }
         memo.insert(i, i);
         let r = match self.g.n(i) {
-            Nodo::Tmp(t) => match (self.guardado(i, defs, dom), defs.get(&t).copied()) {
-                (Some(x), _) => self.sin_guardados(x, e, defs, dom, memo, prof + 1),
+            Nodo::Tmp(t) => match (self.guardado(i, defs), defs.get(&t).copied()) {
+                (Some(x), _) => self.sin_guardados(x, e, defs, memo, prof + 1),
                 (None, Some((dir, w))) => {
-                    let n = self.sin_guardados(dir, e, defs, dom, memo, prof + 1);
+                    let n = self.sin_guardados(dir, e, defs, memo, prof + 1);
                     if n == dir {
                         i
                     } else if let Some(k) = self.g.constante(n).and_then(|n| e.constante(n, w)) {
@@ -3978,11 +3963,11 @@ impl Func {
             },
             Nodo::Un(op, a) => {
                 let w = self.g.w(i);
-                let x = self.sin_guardados(a, e, defs, dom, memo, prof + 1);
+                let x = self.sin_guardados(a, e, defs, memo, prof + 1);
                 if x == a { i } else { self.g.un(op, x, w) }
             }
             Nodo::Bin(op, a, b) => {
-                let (x, y) = (self.sin_guardados(a, e, defs, dom, memo, prof + 1), self.sin_guardados(b, e, defs, dom, memo, prof + 1));
+                let (x, y) = (self.sin_guardados(a, e, defs, memo, prof + 1), self.sin_guardados(b, e, defs, memo, prof + 1));
                 if (x, y) == (a, b) { i } else { self.g.bin(op, x, y) }
             }
             // En o32, `gp` se guarda al entrar y se repone tras cada llamada: por todos los caminos vale lo mismo.
@@ -3999,7 +3984,7 @@ impl Func {
                 }
                 hojas.sort_unstable();
                 hojas.dedup();
-                let v: Vec<Id> = hojas.into_iter().map(|a| self.sin_guardados(a, e, defs, dom, memo, prof + 1)).collect();
+                let v: Vec<Id> = hojas.into_iter().map(|a| self.sin_guardados(a, e, defs, memo, prof + 1)).collect();
                 match v[..] { [x, ref r @ ..] if pend.is_empty() && self.g.constante(x).is_some() && r.iter().all(|y| *y == x) => x, _ => i }
             }
             _ => i,
