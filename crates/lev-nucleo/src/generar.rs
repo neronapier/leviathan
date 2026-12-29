@@ -170,8 +170,8 @@ impl Gen<'_> {
             let nodo = Nodo::Reg(self.f.conv.registro(l));
             let flot = matches!(l, Lugar::Flotante(_));
             // Un `_Bool` recibiría si el argumento es distinto de cero, y un `double` llegaría en otro registro. En la pila, un real
-            // también son bits; en x86 y ARM64 se queda declarado como real, y el verificador lo avisa.
-            let bits = matches!(l, Lugar::Entero(_)) || !flot && !matches!(self.f.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64);
+            // también son bits; en x86 de 32 bits y ARM64 se queda declarado como real, y el verificador lo avisa.
+            let bits = matches!(l, Lugar::Entero(_)) || !flot && !matches!(self.f.conv.arq, Arq::X86 | Arq::Arm64);
             let t = match self.tipo_hoja(us.get(&nodo), flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if bits => Ty::N(w), t => t };
             let v = (format!("param_{}", k + 1), t);
             for i in 0..self.f.g.tam() as u32 {
@@ -352,6 +352,9 @@ impl Gen<'_> {
                             // En un `_Bool`, C guardaría si el resultado es distinto de cero, no el bit que mira el original.
                             // Y lo que llega en el registro entero se recoge entero, aunque luego se use como `double`.
                             let ty = match self.tipo_hoja(u, flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if !flot => Ty::N(w), t => t };
+                            // De quien no se sabe que devuelva un `float` se recoge un `double`: si solo se usa la mitad baja, C lo convertiría.
+                            let doble = f.b.iter().flat_map(|b| &b.ef).any(|e| matches!(&e.1, Ef::Llamar { flot, firma, .. } if *flot == t && firma.as_ref().is_none_or(|f| f.ret != Ret::Flotante(32))));
+                            let ty = if doble && ty == Ty::F(32) { Ty::F(64) } else { ty };
                             // Las dos mitades de un resultado doble comparten nombre.
                             let doble = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { t: x, seg, .. } if x == t || seg == t => Some((x, seg)), _ => None });
                             let usado = |x: u32| us.contains_key(&Nodo::Tmp(x));

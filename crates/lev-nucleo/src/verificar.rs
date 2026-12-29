@@ -1506,6 +1506,10 @@ impl<'c, 'a> Original<'c, 'a> {
             if self.pasos >= self.forzada.as_ref().map_or(LIMITE, |f| f.limite) {
                 break Fin1::Limite;
             }
+            // Fuera de la parte de la tabla que se supone, el índice es imposible: que se supone queda dicho aparte.
+            if calculado && (self.cx.f.rellenos.contains(&d.0) || self.cx.f.supuestas.get(&antes).is_some_and(|t| !t.contains(&d.0))) {
+                break Fin1::SinCodigo;
+            }
             // Se saca y se devuelve para poder usar el resto de `self` mientras tanto.
             let mut sacada = self.ins.get_mut(&d.0).map(|i| i.take());
             if self.pasos > 0 && d.0 != dir && d.1 == 0 && !matches!(&sacada, Some(Some(i)) if i.propia) && !self.cx.f.instrucciones.contains_key(&d.0) {

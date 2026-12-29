@@ -167,17 +167,54 @@ fn todas_iguales(bin: &Path, orden: &str, d: &Path, mias: &[String], minimo: usi
     assert!(i.no_compila.is_empty(), "{}: {:?}", bin.display(), i.no_compila);
     let mal: Vec<_> = fs.iter().filter(|f| !f.igual).map(|f| format!("{} ({:?}): {}", f.nombre, f.informe.nivel, f.ve)).collect();
     assert!(mal.is_empty(), "{}: {mal:#?}", bin.display());
+    let mal: Vec<_> = fs.iter().filter(|f| f.informe.diverge).map(|f| format!("{}: {:?}", f.nombre, f.informe.contraejemplo)).collect();
+    assert!(mal.is_empty(), "{}: el verificador las da por incorrectas: {mal:#?}", bin.display());
     let usadas = fs.iter().filter(|f| f.veces > 0).count();
     assert!(usadas >= minimo, "{}: solo se ejecutan {usadas}", bin.display());
 }
 /// `switch` densos, dispersos, anidados, con rangos, con tablas de 8 y 64 bits y saltos calculados.
 #[test]
-fn los_saltos_hacen_lo_mismo_que_el_original() {
+fn los_saltos_hacen_lo_mismo_que_el_original() { con_todos("saltos", 25) }
+fn con_todos(fuente: &str, minimo: usize) {
     for con in ["gcc", "clang"] {
         for op in ["-O0", "-O2", "-O3"] {
             let d = tempfile::tempdir().unwrap();
-            todas_iguales(&compila(d.path(), "saltos", con, op), "$P", d.path(), &[], 25);
+            todas_iguales(&compila(d.path(), fuente, con, op), "$P", d.path(), &[], minimo);
         }
+    }
+}
+/// Un argumento variable que ya estaba en su registro al entrar no se pierde, y el formato dice cuántos son.
+#[test]
+fn los_argumentos_variables_llegan_todos() { con_todos("variables", 9) }
+/// Una estructura por valor va en la pila aunque queden registros libres.
+#[test]
+fn las_estructuras_por_valor_se_recogen_de_la_pila() { con_todos("valor", 5) }
+/// El resultado de `bsr` cuenta como un valor aunque con 0 no esté definido.
+#[test]
+fn la_cuenta_de_ceros_se_devuelve() { con_todos("ceros", 4) }
+/// Un real pasa por varias funciones sin volverse entero, y un campo que es puntero o real se lee por sus bits.
+#[test]
+fn los_reales_que_solo_se_pasan_siguen_siendo_reales() { con_todos("reales", 7) }
+/// Un `float` no se convierte por llevar restos encima, y un entero sacado de comparar reales es un entero.
+#[test]
+fn los_float_con_restos_no_se_convierten() { con_todos("simples", 4) }
+/// El índice de una tabla que se relee de la pila se conserva, y una entrada imposible no trae a la función vecina.
+#[test]
+fn las_tablas_con_indice_en_la_pila_y_entradas_imposibles() { con_todos("tablas", 4) }
+/// Entre la función y la vecina solo hay relleno: su cuerpo no puede acabar en el C de esta, ni darse por incorrecta.
+#[test]
+fn una_entrada_imposible_no_trae_la_funcion_vecina() {
+    for op in ["-O2", "-O3"] {
+        let d = tempfile::tempdir().unwrap();
+        let b = std::fs::read(compila(d.path(), "tablas", "clang", op)).unwrap();
+        let (p, i, _) = nativo::decompilar(&b, "tablas", &Opciones::default(), &Default::default()).unwrap();
+        let k = p.funciones.iter().position(|f| f.nombre == "barre").unwrap();
+        let c = p.funciones[k].c.as_ref().unwrap();
+        assert!(c.contains("switch") && !c.contains("vecina"), "{c}");
+        assert!(!i[k].diverge, "{:?}", i[k].contraejemplo);
+        // Si la trae, le salen un tercer parámetro y los argumentos variables del `printf` de la otra.
+        assert_eq!(c.lines().find(|l| l.contains(" barre(")).unwrap().matches(',').count(), 1, "{c}");
+        assert!(!i[k].limitaciones.iter().any(|l| l.contains("argumentos variables")), "{:?}", i[k].limitaciones);
     }
 }
 /// Lo mismo en ARM64, emulado. Necesita la biblioteca de C de ARM64: LEV_ARM64 es su raíz.
