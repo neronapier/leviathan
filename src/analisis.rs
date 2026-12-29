@@ -11,6 +11,7 @@ use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
 use lev_proyecto::proyecto::Proyecto;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -168,19 +169,27 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     prioridad_baja();
     let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
     ctl.fijar(format!("Identificando {nombre}"), 0)?;
-    let (mut us, mut rs, mut avisos, mut juego) = (vec![], vec![], vec![], None);
+    let (mut us, mut rs, mut avisos, mut juego, mut ms) = (vec![], vec![], vec![], None, vec![]);
     if ruta.is_dir() {
         std::fs::create_dir_all(salida)?;
         let a = Carpeta::abrir(ruta).map_err(|e| anyhow!("{nombre}: {e}"))?;
-        juego = abrir_juego(&a, ruta, salida, ctl)?;
+        juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
         let mut nativos = 0;
         for r in a.rutas() {
             ctl.comprobar()?;
             if juego.is_some() {
                 // Del motor del juego no interesa su código, que es siempre el mismo.
-                match identificar_bytes(&a.trozo(r, 0, 1 << 20)).clase {
+                let inicio = a.trozo(r, 0, 1 << 20);
+                // Un ELF cortado no se reconoce: sus tablas van al final.
+                let propio = juegos::nativo_propio(&ms, r) && (inicio.starts_with(b"\x7fELF") || identificar_bytes(&inicio).clase == Clase::Nativo);
+                if propio && a.largo(r) > juegos::MAX_NATIVO {
+                    avisos.push(grande(r, a.largo(r)));
+                    continue;
+                }
+                match identificar_bytes(&inicio).clase {
+                    _ if propio => {}
                     Clase::Nativo if a.leer(r).is_some_and(|b| identificar_bytes(&b).clase == Clase::Nativo) => { nativos += 1; continue }
-                    Clase::Nativo | Clase::Bytecode if juegos::propio(r) => {}
+                    Clase::Nativo | Clase::Bytecode if juegos::propio(r) && !a.leer(r).is_some_and(|b| juegos::entregado(&ms, &b)) => {}
                     _ => continue,
                 }
             }
@@ -203,12 +212,26 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                 Ok(p) => {
                     avisos.extend(p.avisos.into_iter().map(|x| format!("{nombre}: {x}")));
                     let a = Memoria::nueva(p.entradas.into_iter().map(|e| (e.ruta, e.datos)));
-                    juego = abrir_juego(&a, ruta, salida, ctl)?;
+                    juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
                     // Un APK o un JAR también son paquetes, pero su motor los entiende enteros.
                     if identificar_bytes(&b).clase == Clase::Bytecode {
                         desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
                         // Unity con Mono lleva sus ensamblados de .NET dentro del APK.
-                        for (r, d) in a.soltar().filter(|(r, d)| juego.is_some() && d.starts_with(b"MZ") && juegos::propio(r)) {
+                        let mut nativos = HashSet::new();
+                        for (r, d) in a.soltar().filter(|(r, _)| juego.is_some() && juegos::propio(r)) {
+                            if juegos::nativo_propio(&ms, &r) && identificar_bytes(&d).clase == Clase::Nativo {
+                                // La misma biblioteca va una vez por procesador: basta una, y la primera es la de arm64.
+                                if !nativos.insert(r.rsplit('/').next().unwrap_or(&r).to_string()) {
+                                } else if d.len() as u64 > juegos::MAX_NATIVO {
+                                    avisos.push(grande(&r, d.len() as u64));
+                                } else {
+                                    desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                                }
+                                continue;
+                            }
+                            if !d.starts_with(b"MZ") {
+                                continue;
+                            }
                             if identificar_bytes(&d).clase == Clase::Bytecode {
                                 desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
                             }
@@ -219,7 +242,13 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                         for (r, d) in a.soltar() {
                             if juego.is_some() {
                                 match identificar_bytes(&d).clase {
-                                    Clase::Bytecode if juegos::propio(&r) => {}
+                                    Clase::Bytecode if juegos::propio(&r) && !juegos::entregado(&ms, &d) => {}
+                                    Clase::Nativo if juegos::nativo_propio(&ms, &r) => {
+                                        if d.len() as u64 > juegos::MAX_NATIVO {
+                                            avisos.push(grande(&r, d.len() as u64));
+                                            continue;
+                                        }
+                                    }
                                     Clase::Nativo => { nativos += 1; continue }
                                     _ => continue,
                                 }
@@ -238,7 +267,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
             }
         } else if juegos::contenedor(&b) {
             let a = Memoria::nueva([(nombre.clone(), b)]);
-            juego = abrir_juego(&a, ruta, salida, ctl)?;
+            juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
             for (r, d) in a.soltar().filter(|_| juego.is_none()) {
                 desempaquetar(r, d, 0, &mut us, &mut rs, &mut avisos, ctl)?;
             }
@@ -292,11 +321,15 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     Ok((docs, proyecto))
 }
 
+fn grande(r: &str, n: u64) -> String {
+    format!("{r}: contiene código propio del juego, pero ocupa {} MB; no se decompila con el resto porque tardaría mucho: ábrelo suelto", n >> 20)
+}
 /// `None` si ningún motor de juegos reconoce el conjunto.
-fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control) -> Result<Option<Documento>> {
+fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control, vistos: &mut Vec<lev_juegos::Deteccion>) -> Result<Option<Documento>> {
     ctl.fijar("Buscando un motor de juegos", 0)?;
     let ds = lev_juegos::detectar(a);
     let Some(d) = ds.first() else { return Ok(None) };
+    vistos.extend(ds.iter().cloned());
     ctl.fijar(format!("Extrayendo el juego de {}", juegos::nombre(d.motor)), 0)?;
     let dir = salida.join("juego");
     let contenido = juegos::extraer(a, &ds, &dir.join("fuentes"), ctl).map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Fuentes);
