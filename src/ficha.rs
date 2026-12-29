@@ -187,8 +187,20 @@ pub fn analizar(b: &[u8]) -> Ficha {
         Clase::Desconocido if let Some(c) = crate::juegos::de_unreal(b) => return de_contenedor(c),
         Clase::Desconocido => match lev_recursos::reconocer(b).filter(|_| !crate::identificar::parece(b).is_some_and(|x| x.2)) {
             Some(r) => (f.formato, f.tipo, f.decompilable) = (r.into(), "Recurso".into(), "No es código: se describe y se convierte a formatos abiertos".into()),
-            None => (f.formato, f.decompilable) = crate::identificar::parece(b).map_or((f.formato, "No".into()), |(n, porque, _)| (n.into(), format!("No: {porque}"))),
+            None => match crate::identificar::parece(b) {
+                Some((n, porque, _)) => {
+                    (f.formato, f.decompilable) = (n.into(), format!("No: {porque}"));
+                    if let Some(x) = crate::firmas::de(b) { f.tipo = x.grupo.nombre().into() }
+                }
+                None => {
+                    let v = crate::firmas::mirar(b);
+                    (f.pistas, f.decompilable) = (v.pistas, format!("No: {}", v.conclusion));
+                }
+            },
         },
+    }
+    if matches!(t.clase, Clase::Paquete | Clase::Desconocido) && let Some(c) = crate::firmas::cifrado(b) {
+        f.proteccion = Some(format!("Cifrado: {}. Para abrirlo hace falta {}", c.con, c.falta));
     }
     f
 }
