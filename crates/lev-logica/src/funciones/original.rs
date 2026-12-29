@@ -9,10 +9,12 @@ pub(super) struct Pista {
     /// Dónde va cada argumento y con cuántos bits; `fijos` son los que dice la firma.
     pub args: Vec<(Lugar, u8)>,
     pub fijos: usize,
+    /// De cada argumento sin parámetro: si es flotante y si ocupa 64 bits.
+    pub vistos: Vec<(bool, bool)>,
 }
 impl Pista {
     /// ¿Puede la función llamada cambiar este registro volátil?
-    fn cambia(&self, r: Reg) -> bool {
+    pub fn cambia(&self, r: Reg) -> bool {
         self.firma.as_ref().and_then(|f| f.modifica).is_none_or(|m| m.tiene(r))
     }
 }
@@ -32,9 +34,10 @@ pub(super) fn pistas(e: &dyn Entorno, c: &FuncionC) -> R<FxHashMap<u64, Pista>> 
         }
         let tipos: Vec<Ty> = args.iter().map(lev_nucleo::c::tipo).collect();
         let (args, fijos) = coloca(e.convenio(), firma.as_ref(), &tipos)?;
-        let p = Pista { firma, ret: *ret, args, fijos };
+        let vistos = tipos[fijos..].iter().map(|t| (flotante(*t), t.bits() == 64)).collect();
+        let p = Pista { firma, ret: *ret, args, fijos, vistos };
         if let Some(v) = r.get(dir) {
-            if v.firma != p.firma || v.ret != p.ret || v.args.len() != p.args.len() {
+            if v.firma != p.firma || v.ret != p.ret || v.args != p.args || v.vistos != p.vistos {
                 return Err("la misma llamada aparece de dos formas".into());
             }
         }
@@ -58,7 +61,8 @@ fn coloca(conv: &Convenio, firma: Option<&Firma>, tipos: &[Ty]) -> R<(Vec<(Lugar
         }
     }
     for t in &tipos[fijos.len()..] {
-        let t = promueve(*t);
+        // Sin parámetro, un float se pasa como double.
+        let t = if flotante(*t) { Ty::F(64) } else { promueve(*t) };
         if conv.comunes {
             if flotante(t) {
                 return Err("coma flotante en una llamada sin firma de Win64".into());
@@ -87,12 +91,14 @@ pub(super) struct Flujo {
     pub orden: Vec<Destino>,
     /// Cabeza de cada bucle y pasos que lo forman, de fuera adentro.
     pub lazos: Vec<(Destino, FxHashSet<Destino>)>,
+    instr: BTreeMap<u64, Instr>,
 }
 /// Dirección de vuelta de una llamada final.
 const FINAL: u64 = u64::MAX;
 impl Flujo {
     pub fn nuevo(e: &dyn Entorno, dir: u64, pistas: &FxHashMap<u64, Pista>, tope: usize) -> R<Flujo> {
         let mut pasos: FxHashMap<Destino, (Grafo, Paso)> = FxHashMap::default();
+        let mut instr = BTreeMap::new();
         let mut pend = vec![dir];
         let mut vistas = FxHashSet::default();
         while let Some(d) = pend.pop() {
@@ -104,6 +110,7 @@ impl Flujo {
             }
             let mut g = grafo(e.convenio());
             let (ps, i) = traducir(e, &mut g, d).map_err(|x| x.texto())?;
+            instr.insert(d, i);
             for (k, mut p) in ps.into_iter().enumerate() {
                 // Un salto a otra función del que el C hace una llamada: esa función vuelve a quien llamó a esta.
                 let fuera = |x: &Destino| pistas.contains_key(&d) && x.0 != dir && x.0 != i.sigue() && e.es_funcion(x.0);
@@ -188,7 +195,26 @@ impl Flujo {
             }
         }
         lazos.sort_by_key(|l| (std::cmp::Reverse(l.1.len()), l.0));
-        Ok(Flujo { pasos, orden, lazos })
+        Ok(Flujo { pasos, orden, lazos, instr })
+    }
+    /// Las instrucciones que se demuestran son las que se recuperaron y las que ejecuta el verificador: las mismas, en
+    /// las mismas direcciones y con la misma longitud; y cada bloque empieza y acaba en una de ellas.
+    pub fn coteja(&self, f: &Func) -> R<()> {
+        let igual = |a: &Instr, b: &Instr| match (a, b) {
+            (Instr::X86(x), Instr::X86(y)) => x == y && x.ip() == y.ip() && x.len() == y.len() && x.code_size() == y.code_size(),
+            (Instr::Fija(d, p, n), Instr::Fija(e, q, m)) => (d, p, n) == (e, q, m),
+            _ => false,
+        };
+        if self.instr.len() != f.instrucciones.len() || !self.instr.iter().zip(&f.instrucciones).all(|(a, b)| a.0 == b.0 && igual(a.1, b.1)) {
+            return Err("no lee las mismas instrucciones que se recuperaron".into());
+        }
+        // El 254 marca los bloques añadidos para las llamadas finales; el 255, la entrada vacía de una función que empieza
+        // en la cabeza de un bucle.
+        let entrada = |b: &lev_nucleo::func::Blq| b.dir == Destino(f.dir, 255) && b.ef.is_empty() && matches!(b.fin, FinB::Ir(_));
+        if f.b.iter().any(|b| !self.instr.contains_key(&b.fin_dir) || b.dir.1 != 254 && !entrada(b) && !self.pasos.contains_key(&b.dir)) {
+            return Err("los bloques recuperados no cuadran con las instrucciones".into());
+        }
+        Ok(())
     }
 }
 
@@ -334,7 +360,7 @@ impl Mundo<'_> {
         self.sin_df(&e.v, &e.guarda);
         // La función llamada dispone de lo que hay bajo su pila, de la dirección de retorno y de sus argumentos.
         let args = p.args.iter().map(|a| if let Lugar::Pila(d) = a.0 { d + 8 } else { 0 }).max().unwrap_or(0);
-        let muerto = if cola { sp } else { sp + args.max(conv.ret_pila) };
+        let muerto = if cola { sp } else { sp + args.max(conv.pila0).max(conv.ret_pila) };
         let ((_, ent), (_, flot), (_, seg)) = (self.g.tmp(64), self.g.tmp(64), self.g.tmp(64));
         let escapa = self.hip.escapa;
         for x in [ent, flot, seg] {

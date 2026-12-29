@@ -11,37 +11,10 @@ pub(super) struct Salidas {
     pub vistas: FxHashSet<usize>,
     pub fin: Option<EstC>,
 }
-pub(super) fn promueve(t: Ty) -> Ty {
-    match t {
-        Ty::Bool | Ty::I(..32) | Ty::N(..32) => Ty::I(32),
-        t => t,
-    }
-}
-/// Conversiones aritméticas habituales.
-pub(super) fn comun(a: Ty, b: Ty) -> Ty {
-    match (promueve(a), promueve(b)) {
-        (Ty::F(x), Ty::F(y)) => Ty::F(x.max(y)),
-        (Ty::F(x), _) | (_, Ty::F(x)) => Ty::F(x),
-        (a, b) if a.bits() != b.bits() => if a.bits() > b.bits() { a } else { b },
-        (a @ Ty::N(_), _) => a,
-        (_, b) => b,
-    }
-}
+// Las mismas reglas de conversión con las que se ejecuta el C.
+pub(super) use lev_nucleo::c::{comun, literal, promueve};
 pub(super) fn flotante(t: Ty) -> bool {
     matches!(t, Ty::F(_))
-}
-/// Tipo con el que queda escrita una constante.
-pub(super) fn literal(v: u64, t: Ty) -> (u64, Ty) {
-    match t {
-        Ty::N(_) if v <= i32::MAX as u64 => (v, Ty::I(32)),
-        Ty::N(_) if v <= u32::MAX as u64 => (v, Ty::N(32)),
-        Ty::N(_) => (v, Ty::N(64)),
-        Ty::I(w) => {
-            let s = signo(v, w);
-            if s as i32 as i64 == s { (s as u64, Ty::I(32)) } else { (s as u64, Ty::I(64)) }
-        }
-        t => (v, t),
-    }
 }
 impl Mundo<'_> {
     pub(super) fn convierte(&mut self, v: Id, de: Ty, a: Ty) -> R<Id> {
@@ -108,7 +81,13 @@ impl Mundo<'_> {
                     _ => *t,
                 };
                 let v = self.exp_a(a, e, de)?;
-                (self.un(*op, v, t.bits()), *t)
+                // El tipo que declara la ayuda del preludio, no el anotado.
+                let da = match op {
+                    U::Popcnt | U::Clz | U::Ctz | U::Bswap => Ty::N(t.bits()),
+                    U::AInt | U::AIntRedondeo => Ty::I(t.bits()),
+                    _ => *t,
+                };
+                (self.un(*op, v, t.bits()), da)
             }
             E::Bin(op @ (B::And | B::Or), Ty::Bool, a, b) => {
                 let x = self.exp_a(a, e, Ty::Bool)?;
@@ -130,11 +109,14 @@ impl Mundo<'_> {
                 let i = self.bin(B::Eq, x, y);
                 match op {
                     B::Eq => (i, Ty::Bool),
-                    B::Xor => (self.no(i), Ty::Bool),
+                    B::Xor | B::Add | B::Sub => (self.no(i), Ty::Bool),
                     _ => return Err(format!("operación {op:?} entre condiciones")),
                 }
             }
             E::Bin(op @ (B::MulHU | B::MulHS), t, a, b) => {
+                if !matches!((op, t), (B::MulHU, Ty::N(_)) | (B::MulHS, Ty::I(_))) {
+                    return Err("mitad alta de un producto con otro signo".into());
+                }
                 let (x, y) = (self.exp_a(a, e, *t)?, self.exp_a(b, e, *t)?);
                 (self.bin(*op, x, y), *t)
             }
@@ -233,6 +215,10 @@ impl Mundo<'_> {
             E::Fma(..) | E::X87(..) => return Err("operación de coma flotante que aún no se trata".into()),
         })
     }
+    /// Tipo con el que el texto declara una variable: es el que manda, diga lo que diga la asignación.
+    pub(super) fn declarada(&self, n: &str) -> R<Ty> {
+        self.decl.get(n).copied().ok_or_else(|| "usa una variable sin declarar".into())
+    }
     /// Tipo de C de una expresión, sin que evaluarla deje rastro.
     pub(super) fn tipo_de(&mut self, x: &E, e: &EstC) -> R<Ty> {
         let l = (self.lado[COPIA].lect.len(), self.lado[COPIA].divs.len(), self.pedidas.len());
@@ -241,6 +227,22 @@ impl Mundo<'_> {
         self.lado[COPIA].divs.truncate(l.1);
         self.pedidas.truncate(l.2);
         Ok(t)
+    }
+    /// Condición para que una división no falle. De una larga con signo, solo que el divisor no sea cero.
+    pub(super) fn no_falla(&mut self, hi: Id, lo: Id, d: Id, s: bool) -> Id {
+        let w = self.g.w(d);
+        if !s {
+            return self.bin(B::Ult, hi, d);
+        }
+        let (cero, kw) = (self.k(0, w), self.k(w as u64 - 1, w));
+        let z = self.bin(B::Eq, d, cero);
+        let o = if hi == self.bin(B::Sar, lo, kw) {
+            let (min, menos) = (self.k(1 << (w - 1), w), self.k(u64::MAX, w));
+            let (a, b) = (self.bin(B::Eq, lo, min), self.bin(B::Eq, d, menos));
+            let o = self.bin(B::And, a, b);
+            self.bin(B::Or, o, z)
+        } else { z };
+        self.no(o)
     }
     pub(super) fn division(&mut self, e: &EstC, hi: Id, lo: Id, d: Id, s: bool, resto: bool) -> R<Id> {
         // Si el original hizo esta misma división, basta con que la hiciera en este caso.
@@ -251,20 +253,11 @@ impl Mundo<'_> {
             return Ok(if resto { r } else { q });
         }
         let w = self.g.w(d);
-        let cero = self.k(0, w);
         let kw = self.k(w as u64 - 1, w);
-        let ext = self.bin(B::Sar, lo, kw);
-        let c = if !s {
-            self.bin(B::Ult, hi, d)
-        } else if hi == ext {
-            let (min, menos) = (self.k(1 << (w - 1), w), self.k(u64::MAX, w));
-            let (a, b, z) = (self.bin(B::Eq, lo, min), self.bin(B::Eq, d, menos), self.bin(B::Eq, d, cero));
-            let o = self.bin(B::And, a, b);
-            let o = self.bin(B::Or, o, z);
-            self.no(o)
-        } else {
+        if s && hi != self.bin(B::Sar, lo, kw) {
             return Err("división larga con signo que el original no hace igual".into());
-        };
+        }
+        let c = self.no_falla(hi, lo, d, s);
         self.pide(&e.guarda, c, "división que puede fallar");
         // Lo pedido se demuestra aparte; aquí se evita suponerlo sin más.
         let mut g = e.guarda.clone();
@@ -290,9 +283,10 @@ impl Mundo<'_> {
                 continue;
             };
             e = match s {
-                S::Asigna(n, t, a, _) => {
-                    let v = self.exp_a(a, &x, *t)?;
-                    x.v.insert(n.clone(), (v, *t));
+                S::Asigna(n, _, a, _) => {
+                    let t = self.declarada(n)?;
+                    let v = self.exp_a(a, &x, t)?;
+                    x.v.insert(n.clone(), (v, t));
                     Some(x)
                 }
                 S::Guarda(t, d, a, _) => {
@@ -311,14 +305,14 @@ impl Mundo<'_> {
                 S::Conmuta(a, casos, otro) => {
                     let (v, t) = self.exp(a, &x)?;
                     let p = promueve(t);
-                    let (v, w) = (self.convierte(v, t, p)?, lev_nucleo::c::tipo(a).bits());
+                    let (v, w) = (self.convierte(v, t, p)?, lev_nucleo::c::tipo_caso(a));
                     sal.rompe.push(None);
                     let (mut resto, mut cae) = (Some(x), None);
                     for (ks, cuerpo) in casos {
                         let mut entra = None;
                         for k in ks {
                             let Some(r) = resto.take() else { break };
-                            let (k, tk) = literal(*k, Ty::I(w));
+                            let (k, tk) = literal(*k, w);
                             let k = self.k(k, tk.bits());
                             let k = self.convierte(k, tk, p)?;
                             let c = self.bin(B::Eq, v, k);
@@ -404,6 +398,7 @@ impl Mundo<'_> {
             Dest::Puntero(p) => self.exp_a(p, &x, Ty::N(64))?,
         };
         let p = self.pistas.get(&ins).ok_or("llamada sin instrucción")?;
+        let libre = lev_nucleo::c::sin_prototipo(a, r, r2, p.ret);
         let Some(&s) = self.llamadas.get(&ins) else {
             let nunca = self.k(0, 1);
             self.pide(&x.guarda, nunca, "el C hace una llamada que el original no hace");
@@ -430,6 +425,18 @@ impl Mundo<'_> {
             if k >= p.fijos && !flotante(*t) && *w < 64 && !matches!(lugar, Lugar::Pila(_)) && self.anchura(o, 12) > *w && !self.con_signo(o, *w, 12) && self.toca_pila(o) & BASURA == 0 {
                 return Err("pasa menos bits de los que hay a una función sin firma".into());
             }
+            // Lo que no tiene parámetro va según el tipo que ve C, que ha de ser con el que se colocó.
+            if k >= p.fijos && (flotante(*t), t.bits() == 64) != p.vistos[k - p.fijos] {
+                return Err("un argumento sin parámetro no tiene el tipo anotado".into());
+            }
+            // Una función variádica se declara sin parámetros: cada valor va al banco de su clase.
+            if k < p.fijos && p.firma.as_ref().is_some_and(|f| f.variadica) && !matches!(lugar, Lugar::Pila(_)) && flotante(*t) != matches!(lugar, Lugar::Flotante(_)) {
+                return Err("un argumento de una función variádica va en un registro de otra clase".into());
+            }
+            // Si se recoge otra cosa que lo declarado, la llamada va sin prototipo y nada convierte sus argumentos.
+            if libre && k < p.fijos && (flotante(*t) != matches!(lugar, Lugar::Flotante(_)) && !matches!(lugar, Lugar::Pila(_)) || t.bits().max(if flotante(*t) { 0 } else { 32 }) < *w) {
+                return Err("un argumento va sin convertir a una función llamada sin prototipo".into());
+            }
             let como = if matches!(lugar, Lugar::Flotante(_)) || flotante(*t) && k >= p.fijos { Ty::F(*w) } else { Ty::N(*w) };
             let v = self.convierte(*v, *t, como)?;
             let o = self.ajusta(o, *w);
@@ -450,12 +457,17 @@ impl Mundo<'_> {
             if p.ret != Ret::Par {
                 return Err("recoge una segunda mitad que la firma no da".into());
             }
-            x.v.insert(n.clone(), (l.seg, Ty::N(64)));
+            let t = self.declarada(n)?;
+            let v = self.convierte(l.seg, Ty::N(64), t)?;
+            x.v.insert(n.clone(), (v, t));
         }
         if let Some((n, t)) = r {
+            if self.declarada(n)? != *t {
+                return Err("recoge un resultado en una variable de otro tipo".into());
+            }
             let v = match (p.ret, t) {
                 (Ret::Flotante(w), Ty::F(z)) if w == *z => l.flot,
-                (Ret::Desconocido, Ty::F(_)) => l.flot,
+                (Ret::Desconocido, Ty::F(z)) if *z == 64 || matches!(a, Dest::Puntero(_)) => l.flot,
                 (Ret::Entero(w), Ty::I(z) | Ty::N(z)) if *z <= w => l.ent,
                 (Ret::Par | Ret::Desconocido, Ty::I(_) | Ty::N(_)) => l.ent,
                 _ => return Err("recoge un resultado que no es el de la firma".into()),

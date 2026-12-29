@@ -1,9 +1,7 @@
 //! Árbol de C que emite Leviathan, su escritura y su significado exacto.
 //! Los enteros con signo desbordan dando la vuelta (como `-fwrapv`).
-use crate::emular::{self, Memoria};
 use crate::f80::X;
 use crate::ir::{masc, signo, B, U};
-use rustc_hash::FxHashMap;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -340,7 +338,8 @@ pub fn esc(e: &E, p: u8) -> String {
                 let (s, q) = match op {
                     B::And => ("&&", 4),
                     B::Or => ("||", 3),
-                    B::Xor => ("!=", 8),
+                    // Sumar o restar un bit es lo mismo que cambiarlo.
+                    B::Xor | B::Add | B::Sub => ("!=", 8),
                     _ => ("==", 8),
                 };
                 (format!("{} {s} {}", esc(a, if *op == B::Or { 5 } else { q }), esc(b, if *op == B::Or { 5 } else { q + 1 })), q)
@@ -521,8 +520,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 let quien = match a { Dest::Func(_, n) | Dest::Ranura(_, n) => n.clone(), Dest::Puntero(e) => esc(e, 0) };
                 let ps = || args.iter().map(|x| tipo(x).nombre()).collect::<Vec<_>>().join(", ");
                 // Si no es lo que declara la función, se recogen los registros tal como quedan.
-                let igual = matches!(ret, crate::func::Ret::Varios(..)) && tipo_varios(ret.cuenta()) == t;
-                let (f, con_tipo) = match a { Dest::Func(..) | Dest::Ranura(..) if igual => (quien, false), _ => (format!("(({t} (*)({}))({quien}))", ps()), true) };
+                let (f, con_tipo) = match a { Dest::Func(..) | Dest::Ranura(..) if !crate::maquina::otros_varios(a, mas, *ret) => (quien, false), _ => (format!("(({t} (*)({}))({quien}))", ps()), true) };
                 let a: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
                     _ if con_tipo => esc(x, 0),
                     Param::Libre => suelto_o_dato(x),
@@ -535,16 +533,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
                 let doble = if largo { "long double" } else if r2.as_ref().is_some_and(|n| n.ends_with("d.b")) { "par_doble" } else { "par64" };
                 // Lo que se recoge no es lo que la función declara: se lee del registro en que está, sin convertir su valor.
-                let otro = {
-                    use crate::func::Ret;
-                    match (r, ret) {
-                        _ if r2.is_some() => !matches!((ret, largo), (Ret::Par | Ret::ParFlot, false) | (Ret::Real80, true)),
-                        (Some((_, Ty::F(_))), Ret::Flotante(_) | Ret::ParFlot) => false,
-                        (Some((_, Ty::F(_))), _) => true,
-                        (Some(_), ret) => matches!(ret, Ret::Nada | Ret::Flotante(_) | Ret::ParFlot | Ret::Real80 | Ret::Varios(..)),
-                        (None, _) => false,
-                    }
-                };
+                let otro = crate::maquina::sin_prototipo(a, r.as_ref(), r2.as_ref(), *ret);
                 let f = match a {
                     Dest::Func(_, n) | Dest::Ranura(_, n) if otro => {
                         let ret = if r2.is_some() { doble } else if matches!(r, Some((_, Ty::F(_)))) { "double" } else { "uint64_t" };
@@ -561,7 +550,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                     Dest::Puntero(e) => format!("(*(funcion *)({}))", esc(e, 0)),
                 };
                 let con_tipo = f.starts_with("((") && f.contains("_t");
-                let a: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
+                let vs: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
                     // La conversión de la propia llamada borra su prototipo, o da otro con enteros.
                     _ if con_tipo => esc(x, 0),
                     _ if f.starts_with('(') => suelto_o_dato(x),
@@ -570,8 +559,9 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                     Param::Puntero(t) => a_puntero(x, &t),
                 }).collect();
                 let pt = r.as_ref().filter(|_| r2.is_none()).and_then(|r| cx.puntero(&r.0)).map_or(String::new(), |t| format!("({t})"));
+                let pt = if r2.is_none() && !otro && crate::maquina::sin_signo(a, r.as_ref(), *ret) { pt + "(unsigned)" } else { pt };
                 let r = r.as_ref().map(|r| &r.0).or(r2.as_ref()).map_or(String::new(), |n| format!("{} = ", if r2.is_some() { n.split('.').next().unwrap().to_string() + if largo { ".x" } else { "" } } else { n.clone() }));
-                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", a.join(", "), if !otro && matches!(ret, crate::func::Ret::Par | crate::func::Ret::ParFlot) && r2.is_none() && !r.is_empty() { ".a" } else { "" });
+                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", vs.join(", "), if !otro && matches!(ret, crate::func::Ret::Par | crate::func::Ret::ParFlot) && r2.is_none() && !r.is_empty() { ".a" } else { "" });
             }
             S::Si(c, a, b) => {
                 let _ = writeln!(s, "{sg}if ({}) {{", esc(c, 0));
@@ -616,7 +606,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 let _ = writeln!(s, "{sg}switch ({}) {{", esc(e, 0));
                 for (ks, b) in cs {
                     for k in ks {
-                        let _ = writeln!(s, "{sg}case {}:", numero(*k, Ty::I(tipo(e).bits())));
+                        let _ = writeln!(s, "{sg}case {}:", numero(*k, tipo_caso(e)));
                     }
                     bloque(s, b, n + 1, sitios, cx);
                 }
@@ -652,9 +642,17 @@ pub fn tipo_varios((e, f): (u8, u8)) -> String {
     format!("varios_{e}_{f}")
 }
 /// La de una variable `r5v2_1`, que recoge dos enteros y uno de coma flotante.
-fn de_varios(b: &str) -> Option<String> {
+pub fn de_varios(b: &str) -> Option<String> {
     let (n, t) = b.strip_prefix('r')?.split_once('v')?;
     (n.bytes().all(|c| c.is_ascii_digit()) && t.contains('_')).then(|| format!("varios_{t}"))
+}
+/// Tipo con el que se escriben las etiquetas de un `switch`: un natural estrecho se promueve a `int` sin signo
+/// que extender, así que `case -98` nunca sería 158.
+pub fn tipo_caso(e: &E) -> Ty {
+    match tipo(e) {
+        t @ Ty::N(..32) => t,
+        t => Ty::I(t.bits()),
+    }
 }
 /// Tipo de C de una expresión, tras las promociones.
 pub fn tipo(e: &E) -> Ty {
@@ -675,266 +673,4 @@ pub fn tipo(e: &E) -> Ty {
 
 // ---- Significado ----
 
-pub fn convierte(v: u64, de: Ty, a: Ty) -> u64 {
-    match (de, a) {
-        // Sin cambio de tipo no hay conversión: hasta un NaN señalizador conserva sus bits.
-        (Ty::F(x), Ty::F(y)) if x == y => v,
-        (Ty::F(x), Ty::F(y)) => emular::un(U::FConv, v, x, y),
-        (Ty::F(_), _) => unreachable!("la conversión de flotante a entero usa AInt"),
-        (Ty::I(w), Ty::F(y)) => emular::un(U::DeInt, v, w, y),
-        (Ty::Bool | Ty::N(_), Ty::F(y)) => if y == 32 { (v as f32).to_bits() as u64 } else { (v as f64).to_bits() },
-        (_, Ty::Bool) => (v != 0) as u64,
-        (Ty::I(w), t) => signo(v, w) as u64 & masc(t.bits()),
-        (_, t) => v & masc(t.bits()),
-    }
-}
-
-pub trait Mundo: Memoria {
-    /// Dirección que tenía RSP al entrar.
-    fn base_marco(&self) -> u64;
-    fn llamar(&mut self, a: &Dest, dir: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>>;
-    /// Lo que quedó en el registro de resultados `k` del convenio tras la última llamada.
-    fn resultado(&self, _k: usize) -> u64 {
-        0
-    }
-}
-#[derive(PartialEq, Debug)]
-pub enum FinC {
-    Retorna(Option<u64>),
-    RetornaPar(u64, u64),
-    RetornaVarios(Vec<u64>),
-    /// El original también debe detenerse aquí.
-    Trampa,
-    Limite,
-}
-enum Sale {
-    Sigue,
-    Rompe,
-    Continua,
-    Ve(usize),
-    Fin(FinC),
-}
-pub struct Maquina<'a, M: Mundo> {
-    pub m: &'a mut M,
-    vars: FxHashMap<&'a str, u64>,
-    pasos: u64,
-    marco: i64,
-    ret: Option<Ty>,
-}
-
-pub fn ejecutar<'a, M: Mundo>(f: &'a FuncionC, args: &[u64], registros: &dyn Fn(crate::ir::Reg) -> u64, m: &'a mut M, limite: u64) -> FinC {
-    let mut q = Maquina { m, vars: FxHashMap::default(), pasos: limite, marco: f.marco.map_or(0, |x| x.0), ret: f.ret };
-    for ((n, t), v) in f.params.iter().zip(args) {
-        q.vars.insert(n, *v & masc(t.bits()));
-    }
-    for (n, r) in &f.registros {
-        q.vars.insert(n, registros(*r));
-    }
-    match q.lista(&f.cuerpo) {
-        Some(Sale::Fin(x)) => x,
-        Some(_) => FinC::Retorna(None),
-        None => if q.pasos == 0 { FinC::Limite } else { FinC::Trampa },
-    }
-}
-
-impl<'a, M: Mundo> Maquina<'a, M> {
-    fn exp(&mut self, e: &'a E) -> Option<u64> {
-        Some(match e {
-            E::Var(n, _) => self.vars.get(n.as_str()).copied().unwrap_or(0xa5a5_a5a5_a5a5_a5a5 & masc(tipo(e).bits())),
-            E::Num(v, _) => *v,
-            E::Cast(t, a) => convierte(self.exp(a)?, tipo(a), *t),
-            E::Bits(_, a) => self.exp(a)?,
-            E::Un(op, t, a) => {
-                let v = self.exp(a)?;
-                let r = emular::un(*op, v, tipo(a).bits(), t.bits());
-                self.promueve(r, *t, tipo(e))
-            }
-            E::Bin(op, t, a, b) => {
-                let x = self.exp(a)?;
-                if *t == Ty::Bool && *op == B::And && x == 0 || *t == Ty::Bool && *op == B::Or && x != 0 {
-                    return Some(x);
-                }
-                let y = self.exp(b)?;
-                let r = tipo(e);
-                // Los tipos cortos se promueven a int antes de operar.
-                if r == Ty::I(32) && t.bits() < 32 {
-                    emular::bin(*op, convierte(x, *t, r), convierte(y, *t, r), 32)
-                } else {
-                    emular::bin(*op, x, y, t.bits())
-                }
-            }
-            E::Div { resto, t, a, b } => {
-                let (x, y, w, s) = (self.exp(a)?, self.exp(b)?, t.bits(), matches!(t, Ty::I(_)));
-                let hi = if s && signo(x, w) < 0 { masc(w) } else { 0 };
-                let (q, r) = emular::dividir(hi, x, y, w, s)?;
-                if *resto { r } else { q }
-            }
-            E::DivLarga { resto, t, hi, lo, b } => {
-                let (h, l, b) = (self.exp(hi)?, self.exp(lo)?, self.exp(b)?);
-                let (q, r) = emular::dividir(h, l, b, t.bits(), matches!(t, Ty::I(_)))?;
-                if *resto { r } else { q }
-            }
-            E::Si(c, a, b) => if self.exp(c)? != 0 { self.exp(a)? } else { self.exp(b)? },
-            E::Mem(t, d) => { let d = self.exp(d)?; self.m.leer(d, t.bits() / 8)? }
-            E::Marco(d) => self.m.base_marco().wrapping_add_signed(self.marco + d),
-            E::Entrada(d) => self.m.base_marco().wrapping_add_signed(*d),
-            E::Dato(d, _) => *d,
-            E::Campo { base, desp, .. } => self.exp(base)?.wrapping_add(*desp),
-            E::Indice { base, t, i } => { let b = self.exp(base)?; b.wrapping_add(convierte(self.exp(i)?, tipo(i), Ty::N(64)).wrapping_mul(t.bits() as u64 / 8)) }
-            E::Apunta(x, _) => self.exp(x)?,
-            E::Fma(t, v) => emular::fma(self.exp(&v[0])?, self.exp(&v[1])?, self.exp(&v[2])?, t.bits()),
-            E::X87(op, parte, t, v) => crate::f80::opera(*op, *parte, [self.exp(&v[0])?, self.exp(&v[1])?, self.exp(&v[2])?, self.exp(&v[3])?], t.bits()),
-            E::Rotl(t, a, n) => {
-                let (x, n, w) = (self.exp(a)?, self.exp(n)? as u32 % t.bits() as u32, t.bits() as u32);
-                if n == 0 { x } else { (x << n | x >> (w - n)) & masc(w as u8) }
-            }
-        })
-    }
-    fn promueve(&self, r: u64, t: Ty, a: Ty) -> u64 {
-        // -x y ~x sobre un tipo corto se calculan en int; aquí basta con extender el resultado corto.
-        if a.bits() > t.bits() { convierte(r, t, a) } else { r }
-    }
-    fn lista(&mut self, v: &'a [S]) -> Option<Sale> {
-        self.desde(v, 0)
-    }
-    fn desde(&mut self, v: &'a [S], mut i: usize) -> Option<Sale> {
-        while i < v.len() {
-            match self.uno(&v[i])? {
-                Sale::Sigue => i += 1,
-                Sale::Ve(l) => match busca(v, l) {
-                    Some(k) => i = self.entra(v, k, l, &mut i)?,
-                    None => return Some(Sale::Ve(l)),
-                },
-                s => return Some(s),
-            }
-        }
-        Some(Sale::Sigue)
-    }
-    /// Las etiquetas se emiten siempre en la lista donde están: basta con seguir desde ahí.
-    fn entra(&mut self, _: &'a [S], k: usize, _: usize, _: &mut usize) -> Option<usize> {
-        Some(k)
-    }
-    fn uno(&mut self, s: &'a S) -> Option<Sale> {
-        if self.pasos == 0 {
-            return None;
-        }
-        self.pasos -= 1;
-        Some(match s {
-            S::Asigna(n, t, e, _) => {
-                let v = self.exp(e)?;
-                self.vars.insert(n, convierte(v, tipo(e), *t));
-                Sale::Sigue
-            }
-            S::Guarda(t, d, e, _) => {
-                let d = self.exp(d)?;
-                let v = self.exp(e)?;
-                self.m.escribir(d, t.bits() / 8, convierte(v, tipo(e), *t))?;
-                Sale::Sigue
-            }
-            S::Llama { r, r2, mas, a, args, .. } => {
-                let d = match a {
-                    Dest::Func(d, _) => *d,
-                    Dest::Ranura(d, _) => self.m.leer(*d, 8)?,
-                    Dest::Puntero(e) => self.exp(e)?,
-                };
-                let v: Option<Vec<_>> = args.iter().map(|x| Some((self.exp(x)?, tipo(x)))).collect();
-                match self.m.llamar(a, d, &v?)? {
-                    None => return Some(Sale::Fin(FinC::Trampa)),
-                    Some((en, fl, sg)) => {
-                        // Lo que llega por ST(0) es, en la prueba, un `double` ampliado.
-                        let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
-                        let (en, sg) = if largo { [0, 1].map(|p| crate::f80::opera(X::DeF64, p, [fl, 0, 0, 0], 64)).into() } else { (en, sg) };
-                        if let Some(n) = r2 {
-                            self.vars.insert(n, sg);
-                        }
-                        for (k, n, t) in mas {
-                            let v = self.m.resultado(*k);
-                            self.vars.insert(n, v & masc(t.bits()));
-                        }
-                        if let Some((n, t)) = r {
-                            self.vars.insert(n, (if matches!(t, Ty::F(_)) { fl } else { en }) & masc(t.bits()));
-                        }
-                    }
-                }
-                Sale::Sigue
-            }
-            S::Si(c, a, b) => { let c = self.exp(c)?; return self.lista(if c != 0 { a } else { b }) }
-            S::Mientras(..) | S::Hasta(..) | S::Bucle(..) => {
-                let (antes, cuerpo, despues) = match s {
-                    S::Mientras(c, b) => (Some(c), b, None),
-                    S::Hasta(b, c) => (None, b, Some(c)),
-                    S::Bucle(b) => (None, b, None),
-                    _ => unreachable!(),
-                };
-                loop {
-                    if self.pasos == 0 {
-                        return None;
-                    }
-                    self.pasos -= 1;
-                    if let Some(c) = antes {
-                        if self.exp(c)? == 0 {
-                            break;
-                        }
-                    }
-                    match self.lista(cuerpo)? {
-                        Sale::Sigue | Sale::Continua => {}
-                        Sale::Rompe => break,
-                        x => return Some(x),
-                    }
-                    if let Some(c) = despues {
-                        if self.exp(c)? == 0 {
-                            break;
-                        }
-                    }
-                }
-                Sale::Sigue
-            }
-            S::Para(ini, c, paso, b) => {
-                self.uno(ini)?;
-                loop {
-                    if self.pasos == 0 {
-                        return None;
-                    }
-                    self.pasos -= 1;
-                    if self.exp(c)? == 0 {
-                        break;
-                    }
-                    match self.lista(b)? {
-                        Sale::Sigue | Sale::Continua => {}
-                        Sale::Rompe => break,
-                        x => return Some(x),
-                    }
-                    self.uno(paso)?;
-                }
-                Sale::Sigue
-            }
-            S::Conmuta(e, cs, d) => {
-                let v = self.exp(e)?;
-                let mut k = cs.iter().position(|c| c.0.contains(&v)).unwrap_or(cs.len());
-                loop {
-                    let b = if k < cs.len() { &cs[k].1 } else { d };
-                    match self.lista(b)? {
-                        Sale::Sigue if k < cs.len() => k += 1,
-                        Sale::Sigue | Sale::Rompe => break Sale::Sigue,
-                        x => break x,
-                    }
-                }
-            }
-            S::Rompe => Sale::Rompe,
-            S::Continua => Sale::Continua,
-            S::Ve(l) => Sale::Ve(*l),
-            S::Etiqueta(_) => Sale::Sigue,
-            S::Retorna(e) => Sale::Fin(FinC::Retorna(match e { Some(e) => Some(convierte(self.exp(e)?, tipo(e), self.ret.unwrap_or(tipo(e)))), None => None })),
-            S::RetornaVarios(v) => {
-                let v: Option<Vec<u64>> = v.iter().map(|x| Some(match tipo(x) { Ty::F(_) => self.exp(x)?, t => convierte(self.exp(x)?, t, Ty::N(64)) })).collect();
-                Sale::Fin(FinC::RetornaVarios(v?))
-            }
-            S::RetornaPar(a, b) if tipo(a) == Ty::F(64) => Sale::Fin(FinC::RetornaPar(self.exp(a)?, self.exp(b)?)),
-            S::RetornaPar(a, b) => Sale::Fin(FinC::RetornaPar(convierte(self.exp(a)?, tipo(a), Ty::N(64)), convierte(self.exp(b)?, tipo(b), Ty::N(64)))),
-            S::Trampa => return None,
-        })
-    }
-}
-fn busca(v: &[S], l: usize) -> Option<usize> {
-    v.iter().position(|s| *s == S::Etiqueta(l))
-}
+pub use crate::maquina::*;
