@@ -135,6 +135,9 @@ impl App {
                     if op(ui, "Renombrar…", "L", nativo) {
                         self.pedir_renombrar();
                     }
+                    if op(ui, "Cambiar firma…", "Y", nativo) {
+                        self.pedir_firma();
+                    }
                     if op(ui, "Comentar…", ";", nativo) {
                         self.pedir_comentario();
                     }
@@ -595,6 +598,7 @@ impl App {
                 }
             }
             Some(Accion::Renombrar) => self.pedir_renombrar(),
+            Some(Accion::Firma) => self.pedir_firma(),
             Some(Accion::Comentar) => self.pedir_comentario(),
             None => {}
         }
@@ -749,6 +753,13 @@ impl App {
                     ui.label(RichText::new("La demostración supone que").font(media(13.5)));
                     for s in lev_logica::funciones::SUPUESTOS {
                         ui.add(egui::Label::new(format!("• {s}")).wrap());
+                    }
+                }
+                if !r.correcciones.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Lo que has corregido").font(media(13.5)));
+                    for c in &r.correcciones {
+                        ui.add(egui::Label::new(c).wrap());
                     }
                 }
                 if !r.limitaciones.is_empty() {
@@ -944,7 +955,8 @@ impl App {
         let Some(mut d) = self.dialogo.take() else { return };
         let mut seguir = true;
         let m = egui::Modal::new(egui::Id::unique("dialogo")).frame(Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| {
-            ui.set_width(400.0);
+            // Un prototipo es largo: que se vea entero casi siempre.
+            ui.set_width(if matches!(d, Dialogo::Firma { .. }) { 640.0 } else { 400.0 });
             let titulo = |ui: &mut Ui, t: &str| {
                 ui.label(RichText::new(t).font(media(16.0)));
                 ui.add_space(4.0);
@@ -986,12 +998,23 @@ impl App {
                     titulo(ui, "Renombrar");
                     let (ok, no) = campo(ui, texto, "Vacío para restaurar el original", "Renombrar", error.as_deref());
                     if ok {
-                        match self.vistas[self.doc].renombrar(objetivo, texto) {
+                        match self.renombrar(objetivo, texto, ctx) {
                             Ok(()) => {
                                 self.palabra = (!texto.is_empty()).then(|| texto.trim().to_string());
                                 self.refrescar();
                                 seguir = false;
                             }
+                            Err(e) => *error = Some(e),
+                        }
+                    }
+                    seguir &= !no;
+                }
+                Dialogo::Firma { dir, texto, error } => {
+                    titulo(ui, &format!("Firma de la función en 0x{dir:x}"));
+                    let (ok, no) = campo(ui, texto, "Vacío para volver a la deducida", "Cambiar firma", error.as_deref());
+                    if ok {
+                        match self.firmar(*dir, texto, ctx) {
+                            Ok(()) => seguir = false,
                             Err(e) => *error = Some(e),
                         }
                     }
@@ -1043,7 +1066,7 @@ impl App {
                     egui::Grid::new("atajos").num_columns(2).spacing([24.0, 5.0]).show(ui, |ui| {
                         for (k, t) in [
                             ("Ctrl+O", "Abrir programa"), ("Ctrl+E", "Exportar"), ("G", "Ir a una dirección o símbolo"),
-                            ("L", "Renombrar lo seleccionado"), (";", "Comentar"), ("Doble clic", "Ir a la función"),
+                            ("L", "Renombrar lo seleccionado"), ("Y", "Cambiar la firma de la función"), (";", "Comentar"), ("Doble clic", "Ir a la función"),
                             ("Alt+Izquierda / Derecha", "Atrás y adelante"), ("Ctrl+Arriba / Abajo", "Función anterior o siguiente"),
                             ("Arriba / Abajo", "Línea anterior o siguiente"), ("Ctrl+F", "Filtrar símbolos"), ("Ctrl+Mayús+F", "Buscar en el código"),
                         ] {
