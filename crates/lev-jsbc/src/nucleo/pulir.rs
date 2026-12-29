@@ -656,6 +656,8 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
                 _ => false,
             }
         }
+        // `{ __proto__: x }`.
+        (Ex::Objeto(m), Ex::Ayuda(Ay::PonPadre, a)) if a.len() == 2 && yo(&a[0]) && ajeno(&a[1]) && !m.iter().any(|x| matches!(x, Miembro::Valor(Ex::Interna(_), _))) => { m.push(Miembro::Valor(Ex::Interna("__proto__"), a[1].clone())); true }
         (Ex::Objeto(m), Ex::Ayuda(Ay::CopiaProps, a)) if a.len() == 2 && yo(&a[0]) && ajeno(&a[1]) => { m.push(Miembro::Expande(a[1].clone())); true }
         (Ex::Objeto(m), Ex::Asigna(d, x)) if matches!(**d, Ex::Var(_)) => match &**x {
             // El resultado de copiar propiedades es el propio objeto.
@@ -741,7 +743,7 @@ fn recorridos(l: &mut Vec<St>, c: &Cuenta, cambio: &mut bool) {
     for s in l.iter_mut() { s.listas_mut(&mut |l| recorridos(l, c, cambio)) }
     let mut i = 0;
     while i < l.len() {
-        if en_cada(l, i, c) || de_cada(l, i, c) { *cambio = true }
+        if en_cada(l, i, c) || de_cada(l, i, c) || de_final(l, i) { *cambio = true }
         i += 1;
     }
 }
@@ -831,6 +833,42 @@ fn de_cada(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
     if usos > 0 { return false }
     // Los saltos que cruzan el bucle sin cierre previo no serían equivalentes; el compilador siempre lo emite.
     let _ = c;
+    l.splice(i..i + 2, [St::Cada(et, true, Ex::Var(v), o, cu)]);
+    true
+}
+
+/// `t = iterador(o); try { for (;;) { x = siguiente(t); if (vivo(t) === undefined) break; … } } finally { cierra(t) }`,
+/// que es como lo escribe V8. Aquí el cierre cubre cualquier salida, igual que en `for…of`.
+fn de_final(l: &mut Vec<St>, i: usize) -> bool {
+    let St::Ex(Ex::Asigna(t, x)) = &l[i] else { return false };
+    let (Ex::Var(t), Ex::Ayuda(k @ (Ay::Iterador | Ay::IteradorA), o)) = (&**t, &**x) else { return false };
+    let (t, asinc) = (*t, *k == Ay::IteradorA);
+    let o = if asinc { (**x).clone() } else { o[0].clone() };
+    let Some(St::Intenta(a, None, Some(f))) = l.get(i + 1) else { return false };
+    if !matches!(&f[..], [St::Ex(Ex::Ayuda(k, a))] if *k == (if asinc { Ay::CierraA } else { Ay::Cierra }) && a.len() == 1 && a[0] == Ex::Var(t)) { return false }
+    let [St::Bucle(et, Clase_::Siempre, cu)] = &a[..] else { return false };
+    let et = *et;
+    let mut cu = cu.clone();
+    let Some(St::Ex(Ex::Asigna(d, x))) = cu.first() else { return false };
+    let Ex::Var(mut v) = **d else { return false };
+    if !matches!(&**x, Ex::Ayuda(k, a) if *k == (if asinc { Ay::SiguienteA } else { Ay::Siguiente }) && a[0] == Ex::Var(t)) { return false }
+    let fin = |e: &Ex, si: Bin| matches!(e, Ex::Bin(b, a, n) if *b == si && **n == Ex::Indef && matches!(&**a, Ex::Ayuda(Ay::Vivo, a) if a[0] == Ex::Var(t)));
+    match cu.get(1) {
+        Some(St::Si(e, a, b)) if fin(e, Bin::IgE) && matches!(a[..], [St::Rompe(x)] if x == et) => { let b = b.clone(); cu.splice(0..=1, b); }
+        Some(St::Si(e, a, b)) if fin(e, Bin::NoIgE) && matches!(b[..], [St::Rompe(x)] if x == et) && cu.len() == 2 => { let a = a.clone(); cu = a }
+        Some(St::Si(e, a, b)) if fin(e, Bin::NoIgE) && b.is_empty() && cu.len() == 3 && matches!(cu[2], St::Rompe(x) if x == et) => { let a = a.clone(); cu = a }
+        _ => return false,
+    }
+    let mut usos = 0;
+    for s in cu.iter().chain(l.iter().skip(i + 2)) { s.todas(&mut |e| if *e == Ex::Var(t) { usos += 1 }) }
+    if usos > 0 { return false }
+    // `for (const v of o) { x = v; …`: el nombre bueno es el segundo.
+    if let Some(St::Ex(Ex::Asigna(d, x))) = cu.first() && let (Ex::Var(d), true) = (&**d, **x == Ex::Var(v)) {
+        let mut n = 0;
+        for s in cu.iter().skip(1).chain(l.iter()) { s.todas(&mut |e| if *e == Ex::Var(v) { n += 1 }) }
+        // La única mención que queda en la lista es la propia copia y el paso que la llena.
+        if n <= 2 && !cu.iter().skip(1).any(|s| { let mut u = false; s.todas(&mut |e| u |= *e == Ex::Var(v)); u }) { v = *d; cu.remove(0); }
+    }
     l.splice(i..i + 2, [St::Cada(et, true, Ex::Var(v), o, cu)]);
     true
 }

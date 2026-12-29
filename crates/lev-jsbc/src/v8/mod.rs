@@ -2,9 +2,16 @@
 //!
 //! La caché no dice su versión: solo lleva un hash de ella, que se compara con el de las versiones posibles.
 
+mod bajar;
 mod funciones;
 mod memoria;
+mod patrones;
+mod recuperar;
 mod tabla;
+
+use crate::nucleo::escribir::{Escritor, Fun, Modulo, Nat, Tipo};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 /// Cabecera de una caché de código.
 pub struct Cache {
@@ -110,17 +117,85 @@ pub fn explicar(b: &[u8]) -> String {
     };
     let largo = c.fuente & 0x7fff_ffff;
     let clase = if c.fuente >> 31 == 1 { "módulo" } else { "guion" };
+    let no = if admitida(&c).is_some() { "La versión se admite, pero sin los datos completos no se decompila" } else { "El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código" };
     let mal = if c.datos.is_none() { ". Además, el archivo está cortado o dañado: su tamaño no es el que declara" } else { "" };
-    format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}, número mágico {:08x}; {clase} original de {largo} caracteres){mal}. El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código", c.hash_version, c.hash_opciones, c.magia)
+    format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}, número mágico {:08x}; {clase} original de {largo} caracteres){mal}. {no}", c.hash_version, c.hash_opciones, c.magia)
 }
 
+/// Versión de la caché y su tabla, si está entre las admitidas.
+fn admitida(c: &Cache) -> Option<([u32; 4], &'static tabla::Tabla)> { versiones(c.hash_version).into_iter().find_map(|v| Some((v, tabla::Tabla::de(v)?))) }
+
+/// ¿Se puede intentar decompilar?
+pub fn legible(b: &[u8]) -> bool { instantanea(b).is_none() && cache(b).is_some_and(|c| c.datos.is_some() && admitida(&c).is_some()) }
+
 /// Los objetos de una caché, si su versión tiene tabla.
-#[cfg(feature = "traza")]
 fn objetos(b: &[u8]) -> Result<memoria::Memoria, String> {
     let c = cache(b).ok_or("no es una caché")?;
-    let t = versiones(c.hash_version).into_iter().find_map(tabla::Tabla::de).ok_or("versión sin tabla")?;
-    let v = versiones(c.hash_version).into_iter().find(|v| tabla::Tabla::de(*v).is_some()).unwrap_or_default();
-    memoria::Memoria::leer(t, &b[c.datos.unwrap_or(b.len())..], v, u32e(b, 16))
+    let (v, t) = admitida(&c).ok_or("versión sin tabla")?;
+    memoria::Memoria::leer(t, b.get(c.datos.unwrap_or(b.len())..).unwrap_or(&[]), v, u32e(b, 16))
+}
+
+pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
+    if !legible(b) { return Err(explicar(b)) }
+    let ar = funciones::leer(objetos(b).map_err(|e| format!("{}: {e}", nombre(b)))?)?;
+    let total = ar.funciones.len();
+    let mut notas = vec![format!("{}, caché de código: {total} funciones", nombre(b))];
+    let nombre_de = |f: &funciones::Funcion| { let n = String::from_utf16_lossy(&f.nombre); if n.is_empty() { "(sin nombre)".to_string() } else { n } };
+    let faltan: Vec<String> = ar.funciones.iter().filter(|f| matches!(f.codigo, Ok(None))).map(|f| format!("{} [{}, {})", nombre_de(f), f.ini, f.fin)).collect();
+    if !faltan.is_empty() {
+        let mas = if faltan.len() > 40 { format!(" y {} más", faltan.len() - 40) } else { String::new() };
+        notas.push(format!("{} funciones no están en el archivo: V8 las compila la primera vez que se llaman y al guardar la caché aún no lo había hecho. Con sus posiciones en el fuente original: {}{mas}", faltan.len(), faltan.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
+    }
+    let funs: Vec<Fun> = (0..total).into_par_iter().map(|i| funcion(&ar, i)).collect();
+    let mut m = Modulo::nuevo(funs);
+    m.enlazar();
+    let (texto, mas) = Escritor::nuevo(&m, b.len().saturating_mul(64).clamp(16 << 20, 256 << 20)).programa(0, &[]);
+    let malas = m.funs.iter().filter(|f| f.cuerpo.is_err()).count() - faltan.len();
+    if malas > 0 { notas.push(format!("{malas} funciones no recuperadas: se muestran como desensamblado")) }
+    let mut vistas = rustc_hash::FxHashSet::default();
+    let mas: Vec<String> = mas.into_iter().filter(|n| vistas.insert(n.clone())).collect();
+    let n = mas.len();
+    notas.extend(mas.into_iter().take(40));
+    if n > 40 { notas.push(format!("y {} avisos más", n - 40)) }
+    Ok((texto, notas))
+}
+
+fn funcion(ar: &funciones::Archivo, i: usize) -> Fun {
+    let f = &ar.funciones[i];
+    let k = f.clase;
+    let flecha = k.contains("Arrow");
+    let mut nat = Nat { flecha, asinc: k.contains("Async") || k == "kModuleWithTopLevelAwait", gen_: k.contains("Generator"), defecto: k.starts_with("kDefault"), ..Nat::default() };
+    let mut r = Fun {
+        nombre: f.nombre.clone(), nparam: f.formales, estricta: f.estricta,
+        tipo: if k.contains("Constructor") { Tipo::Constructor } else if flecha || k.contains("Method") || k.contains("Getter") || k.contains("Setter") || k.contains("Initializer") { Tipo::Metodo } else { Tipo::Normal },
+        cuerpo: Ok(vec![]), ambitos: vec![], cede: false, absorbe: false, asinc_gen: false, alias: FxHashMap::default(), defectos: FxHashMap::default(), nat: None,
+    };
+    let c = match &f.codigo {
+        Ok(Some(c)) => c,
+        // El constructor que `class` da por hecho no necesita código.
+        Ok(None) if nat.defecto => { r.nat = Some(Box::new(nat)); return r }
+        Ok(None) => { r.cuerpo = Err((format!("no está en la caché: V8 aún no la había compilado (posiciones {} a {} del fuente)", f.ini, f.fin), String::new())); r.nat = Some(Box::new(nat)); return r }
+        Err(e) => { r.cuerpo = Err((e.clone(), String::new())); r.nat = Some(Box::new(nat)); return r }
+    };
+    match recuperar::recuperar(ar, f, c, i == 0) {
+        Ok(x) => {
+            for (a, l) in x.nombres.locales.iter().enumerate() {
+                let (a, clase) = (a as u32, l.tipo == "CLASS_SCOPE");
+                for (s, n) in &l.nombres {
+                    let n = String::from_utf16_lossy(n);
+                    if n.starts_with('#') || clase && !n.starts_with('.') { nat.fijas.insert((a, *s), n); } else if !n.starts_with('.') { nat.nombres.insert((a, *s), n); }
+                }
+                if let Some((Some(n), "CONTEXT", s)) = &l.funcion && !n.is_empty() && *s >= 0 { nat.fijas.insert((a, *s as u32), String::from_utf16_lossy(n)); }
+            }
+            nat.propia = x.propia;
+            r.cuerpo = Ok(x.cuerpo);
+            r.ambitos = x.ambitos;
+            r.alias = x.alias;
+        }
+        Err(e) => r.cuerpo = Err((e, funciones::desensamblar(ar, c))),
+    }
+    r.nat = Some(Box::new(nat));
+    r
 }
 
 /// Volcado de los objetos de una caché, para contrastar.

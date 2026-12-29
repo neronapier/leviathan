@@ -90,10 +90,14 @@ pub enum Ex {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clase {
-    pub nombre: Option<Arc<[u16]>>,
+    pub nombre: Arc<[u16]>,
     pub base: Option<Ex>,
     pub constructor: Option<Ex>,
+    /// `true` si es estático.
     pub miembros: Vec<(bool, Miembro)>,
+    /// Funciones que dan valor a los campos de cada objeto y a los de la propia clase.
+    pub campos: Option<Ex>,
+    pub estaticos: Option<Ex>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +106,8 @@ pub enum Miembro {
     Get(Ex, Ex),
     Set(Ex, Ex),
     Expande(Ex),
+    /// Campo con la clave calculada: casilla en que la guarda la clase, y la clave.
+    Campo(u32, Ex),
 }
 
 /// Ayudantes: lo que el bytecode hace en una instrucción y JavaScript no tiene como sintaxis.
@@ -112,6 +118,8 @@ pub enum Ay {
     CreaThis, Elige, Prototipo, CreaCon, LeeCon, PonCon, Generador, Asincrona, IterAsinc, EsperaGen,
     Clase, Privado, PrivTiene, PrivPon, PrivLee, PrivCambia, NombraFn, EsteSuelto, AClave, NoVacio, NoIndef, SinIniciar,
     ExportaTodo, PonRanura, LeeRanura, ANumero, Mas1, Menos1,
+    // Solo V8.
+    DefClase, PrivPar, PrivGet, PrivSet, IteradorA, SiguienteA, CierraA, RestoIter, DeSinc,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,7 +176,8 @@ impl Ex {
             Clase(c) => {
                 if let Some(b) = &c.base { f(b) }
                 if let Some(b) = &c.constructor { f(b) }
-                c.miembros.iter().for_each(|m| m.1.hijos(f))
+                c.miembros.iter().for_each(|m| m.1.hijos(f));
+                c.campos.iter().chain(&c.estaticos).for_each(f)
             }
         }
     }
@@ -186,7 +195,8 @@ impl Ex {
             Clase(c) => {
                 if let Some(b) = &mut c.base { f(b) }
                 if let Some(b) = &mut c.constructor { f(b) }
-                c.miembros.iter_mut().for_each(|m| m.1.hijos_mut(f))
+                c.miembros.iter_mut().for_each(|m| m.1.hijos_mut(f));
+                c.campos.iter_mut().chain(&mut c.estaticos).for_each(f)
             }
         }
     }
@@ -215,13 +225,13 @@ impl Miembro {
     pub fn hijos<'a>(&'a self, f: &mut dyn FnMut(&'a Ex)) {
         match self {
             Miembro::Valor(a, b) | Miembro::Get(a, b) | Miembro::Set(a, b) => { f(a); f(b) }
-            Miembro::Expande(a) => f(a),
+            Miembro::Expande(a) | Miembro::Campo(_, a) => f(a),
         }
     }
     pub fn hijos_mut(&mut self, f: &mut dyn FnMut(&mut Ex)) {
         match self {
             Miembro::Valor(a, b) | Miembro::Get(a, b) | Miembro::Set(a, b) => { f(a); f(b) }
-            Miembro::Expande(a) => f(a),
+            Miembro::Expande(a) | Miembro::Campo(_, a) => f(a),
         }
     }
 }

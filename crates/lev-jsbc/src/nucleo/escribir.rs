@@ -31,6 +31,23 @@ pub struct Fun {
     pub alias: FxHashMap<(u32, u32), u32>,
     /// Valores por defecto.
     pub defectos: FxHashMap<u32, Ex>,
+    /// Lo que se sabe de cómo se escribió, si el bytecode lo conserva (V8).
+    pub nat: Option<Box<Nat>>,
+}
+
+#[derive(Default)]
+pub struct Nat {
+    pub flecha: bool,
+    pub asinc: bool,
+    pub gen_: bool,
+    /// Se nombra a sí misma.
+    pub propia: bool,
+    /// Constructor que `class` da por hecho.
+    pub defecto: bool,
+    /// Casillas que se escriben con un nombre fijo (`#x`, el de la clase, el de la función) y no se declaran.
+    pub fijas: FxHashMap<(u32, u32), String>,
+    /// Nombres originales de las demás.
+    pub nombres: FxHashMap<(u32, u32), String>,
 }
 
 pub struct Modulo {
@@ -139,13 +156,14 @@ impl Modulo {
         let leer = |f: u32| fuera.get(f as usize).and_then(|x| x.as_ref());
         self.decl = self.funs.par_iter_mut().map(|f| {
             let Ok(c) = &mut f.cuerpo else { return Declarado::default() };
-            match declarar(c, &f.alias, &f.ambitos, &leer) { Ok(d) => d, Err(e) => { f.cuerpo = Err((e, String::new())); Declarado::default() } }
+            let ya = f.alias.keys().chain(f.nat.iter().flat_map(|n| n.fijas.keys())).copied().collect();
+            match declarar(c, &ya, &f.ambitos, &leer) { Ok(d) => d, Err(e) => { f.cuerpo = Err((e, String::new())); Declarado::default() } }
         }).collect();
     }
 }
 
 /// Ámbito de cierres en tiempo de escritura, con el nombre de sus casillas.
-struct Env { nombres: RefCell<FxHashMap<u32, String>>, padre: Option<Rc<Env>> }
+struct Env { nombres: RefCell<FxHashMap<u32, String>>, nativas: RefCell<FxHashSet<u32>>, padre: Option<Rc<Env>> }
 
 fn sube(e: &Option<Rc<Env>>, n: u32) -> Option<Rc<Env>> { let mut e = e.clone(); for _ in 0..n { e = e?.padre.clone() } e }
 
@@ -159,6 +177,8 @@ pub struct Escritor<'a> {
     pila: Vec<u32>,
     declaradas_globales: FxHashSet<String>,
     presupuesto: usize,
+    /// Clases abiertas: dentro todo es estricto.
+    clases: u32,
     /// Funciones que ya han salido.
     escritas: FxHashSet<u32>,
     pub notas: Vec<String>,
@@ -202,7 +222,7 @@ const $modulo = (n) => {
 
 impl<'a> Escritor<'a> {
     pub fn nuevo(m: &'a Modulo, presupuesto: usize) -> Self {
-        Escritor { m, sal: String::new(), sangria: 0, ocupados: FxHashMap::default(), usadas: BTreeSet::new(), pila: vec![], declaradas_globales: FxHashSet::default(), presupuesto, escritas: FxHashSet::default(), notas: vec![] }
+        Escritor { m, sal: String::new(), sangria: 0, ocupados: FxHashMap::default(), usadas: BTreeSet::new(), pila: vec![], declaradas_globales: FxHashSet::default(), presupuesto, clases: 0, escritas: FxHashSet::default(), notas: vec![] }
     }
 
     fn linea(&mut self) { self.sal.push('\n'); for _ in 0..self.sangria { self.sal.push_str("  ") } }
@@ -329,7 +349,7 @@ impl<'a> Escritor<'a> {
         let base = ma.locales.len();
         for a in &fun.ambitos {
             let p = match a { Ex::Entorno(Ambito::Padre(k)) => sube(&ma.env, *k), Ex::Entorno(Ambito::Local(i)) => ma.locales.get(base + *i as usize).cloned().flatten(), _ => None };
-            ma.locales.push(Some(Rc::new(Env { nombres: RefCell::default(), padre: p })));
+            ma.locales.push(Some(Rc::new(Env { nombres: RefCell::default(), nativas: RefCell::default(), padre: p })));
         }
         fn junta(l: &[St], m: &Modulo, p: &mut Vec<(Cosa, String)>) {
             for s in l {
@@ -365,10 +385,13 @@ impl<'a> Escritor<'a> {
             let e = mejor.entry(c).or_insert_with(|| { orden.push(c); String::new() });
             if e.is_empty() { *e = p }
         }
+        if let Some(n) = &fun.nat { for ((a, s), n) in &n.fijas { if let Some(Some(e)) = ma.locales.get(base + *a as usize) { e.nombres.borrow_mut().insert(*s, n.clone()); e.nativas.borrow_mut().insert(*s); } } }
+        for k in &m.decl[f as usize].nativas { if let Cosa::Casilla(a, s) = k && let Some(Some(e)) = ma.locales.get(base + *a as usize) { e.nativas.borrow_mut().insert(*s); } }
         for (&(a, s), &p) in &fun.alias { if let (Some(Some(e)), Some(n)) = (ma.locales.get(base + a as usize), ma.params.get(p as usize)) { e.nombres.borrow_mut().insert(s, n.clone()); } }
-        orden.retain(|c| !matches!(c, Cosa::Casilla(a, s) if fun.alias.contains_key(&(*a, *s))));
+        orden.retain(|c| !matches!(c, Cosa::Casilla(a, s) if fun.alias.contains_key(&(*a, *s)) || fun.nat.as_ref().is_some_and(|n| n.fijas.contains_key(&(*a, *s)))));
         for c in orden {
-            let p = mejor.remove(&c).unwrap_or_default();
+            let mut p = mejor.remove(&c).unwrap_or_default();
+            if let Cosa::Casilla(a, s) = c && let Some(n) = fun.nat.as_ref().and_then(|n| n.nombres.get(&(a, s))) && let Some(n) = nombrable(&cad(n)) { p = n }
             let n = self.libre(&p);
             ma.propios.push(n.clone());
             match c {
@@ -378,8 +401,10 @@ impl<'a> Escritor<'a> {
         }
     }
 
+    fn env_de(ma: &Marco, a: Ambito) -> Option<Rc<Env>> { match a { Ambito::Local(i) => ma.locales.get(i as usize).cloned().flatten(), Ambito::Padre(k) => sube(&ma.env, k), Ambito::Ninguno => None } }
+
     fn casilla(&mut self, ma: &Marco, a: Ambito, s: u32) -> String {
-        let e = match a { Ambito::Local(i) => ma.locales.get(i as usize).cloned().flatten(), Ambito::Padre(k) => sube(&ma.env, k), Ambito::Ninguno => None };
+        let e = Self::env_de(ma, a);
         match e {
             Some(e) => { let n = e.nombres.borrow().get(&s).cloned(); n.unwrap_or_else(|| { let t = format!("sinNombre{s}"); self.notas.push(format!("función {}: lee una casilla de cierre que nadie escribe", ma.f)); t }) }
             None => { self.notas.push(format!("función {}: ámbito de cierres desconocido", ma.f)); format!("desconocida{s}") }
@@ -465,7 +490,7 @@ impl<'a> Escritor<'a> {
             // La envoltura no tiene casillas propias: solo aporta el ámbito.
             for a in &fun.ambitos {
                 let p = match a { Ex::Entorno(Ambito::Padre(k)) => sube(&ma2.env, *k), Ex::Entorno(Ambito::Local(i)) => ma2.locales.get(*i as usize).cloned().flatten(), _ => None };
-                ma2.locales.push(Some(Rc::new(Env { nombres: RefCell::default(), padre: p })));
+                ma2.locales.push(Some(Rc::new(Env { nombres: RefCell::default(), nativas: RefCell::default(), padre: p })));
             }
             ma2.env = match en { Ambito::Local(i) => ma2.locales.get(i as usize).cloned().flatten(), Ambito::Padre(k) => sube(&ma2.env, k), _ => None };
             ma2.locales.clear();
@@ -477,19 +502,20 @@ impl<'a> Escritor<'a> {
         let (este, args) = { let (a, b) = self.propias(real); let (c, d) = gen_.map_or((false, false), |g| self.propias(g.0)); (a || c, b || d) };
         let nombre = nombrable(&fun.nombre);
         // El nombre propio de una expresión de función taparía a otro igual que se use dentro.
-        let flecha = fun.tipo == Tipo::Metodo && !fun.cede && !este && !args && gen_.is_none_or(|_| asin.is_some() && !fun.asinc_gen) && fun.cuerpo.is_ok();
+        let flecha = if let Some(n) = &fun.nat { n.flecha } else { fun.tipo == Tipo::Metodo && !fun.cede && !este && !args && gen_.is_none_or(|_| asin.is_some() && !fun.asinc_gen) && fun.cuerpo.is_ok() };
         // Los nombres se reparten antes de escribir la cabecera.
         let doble = asin.is_some() && fun.asinc_gen;
         ma2.asincrona = asin.is_some() && !doble;
         ma2.f = real;
         let ini = self.sal.len();
         self.sangria += 1;
-        let directiva = fun.estricta && !padre_estricto;
+        let directiva = fun.estricta && !padre_estricto && self.clases == 0;
         let mut ocupa = None;
         let mut envuelve = None;
         if let (Forma::Expresion, Some(n)) = (&forma, &nombre) {
             // ¿Se puede escribir `function n() {}`?
-            if self.ocupados.contains_key(n) || self.m.globales[f as usize].contains(n) { envuelve = Some(n.clone()) } else { ocupa = Some(n.clone()); *self.ocupados.entry(n.clone()).or_default() += 1 }
+            let propia = fun.nat.as_ref().is_some_and(|x| x.propia);
+            if !propia && (self.ocupados.contains_key(n) || self.m.globales[f as usize].contains(n)) { envuelve = Some(n.clone()) } else { ocupa = Some(n.clone()); *self.ocupados.entry(n.clone()).or_default() += 1 }
         }
         match gen_ {
             None => { self.cuerpo(real, &mut ma2); self.escribe_defectos(real, &ma2, &mut def) }
@@ -526,7 +552,8 @@ impl<'a> Escritor<'a> {
         }
         let ps = ps.join(", ");
         let est = if gen_.is_none() && asin.is_none() && fun.cede { "*" } else if gen_.is_some() && (asin.is_none() || doble) { "*" } else { "" };
-        let asy = if asin.is_some() { "async " } else { "" };
+        let est = if fun.nat.as_ref().is_some_and(|n| n.gen_) { "*" } else { est };
+        let asy = if asin.is_some() || fun.nat.as_ref().is_some_and(|n| n.asinc) { "async " } else { "" };
         let (mut dir, mut pre) = (String::new(), String::new());
         if directiva { for (i, p) in ma2.params.iter().enumerate() { if let Some(d) = def.get(&(i as u32)) { pre.push_str(&format!("\n{}if ({p} === undefined) {p} = {d};", "  ".repeat(self.sangria + 1))) } } }
         if directiva { dir = format!("\n{}\"use strict\";", "  ".repeat(self.sangria + 1)) }
@@ -538,7 +565,7 @@ impl<'a> Escritor<'a> {
                 // `(x) => { return e }` se abrevia.
                 let c = cuerpo.trim();
                 let corto = c.strip_prefix("return ").and_then(|c| c.strip_suffix(';')).filter(|c| dir.is_empty() && !c.starts_with('{') && !c.contains('\n') && m.funs[real as usize].cuerpo.as_ref().is_ok_and(|b| b.iter().filter(|s| !matches!(s, St::Ambito(_))).count() == 1) && gen_.is_none());
-                let base = match corto { Some(c) => format!("({ps}) => {c}"), None => format!("{asy}({ps}) => {cierre}") };
+                let base = match corto { Some(c) => format!("{asy}({ps}) => {c}"), None => format!("{asy}({ps}) => {cierre}") };
                 format!("({base})")
             }
             Forma::Expresion => {
@@ -558,7 +585,8 @@ impl<'a> Escritor<'a> {
         let nombre = String::from_utf16(&fun.nombre).unwrap_or_default();
         let nombre = if nombre.starts_with("?anon") { String::new() } else { nombre };
         let (este, args) = self.propias(f);
-        let flecha = fun.tipo == Tipo::Metodo && !este && !args && self.generadora(f).is_none();
+        let flecha = if let Some(n) = &fun.nat { n.flecha } else { fun.tipo == Tipo::Metodo && !este && !args && self.generadora(f).is_none() };
+        if fun.nat.as_ref().is_some_and(|n| n.propia) && nombrable(&fun.nombre).is_some() && fun.tipo != Tipo::Metodo { self.func(f, en, ma, Forma::Expresion); return }
         if destino == Some(&nombre) && (flecha || self.ocupados.contains_key(&nombre)) { self.func(f, en, ma, Forma::Expresion); return }
         let id = nombrable(&fun.nombre);
         let propio = id.as_ref().is_some_and(|n| !flecha && !self.ocupados.contains_key(n) && !self.m.globales[f as usize].contains(n));
@@ -673,6 +701,7 @@ impl<'a> Escritor<'a> {
                     let n = self.nombre_de(a, ma);
                     if n.is_some() && n == nombrable(&fu.nombre) { self.func(*g, en, ma, Forma::Declaracion); return }
                 }
+                if let Some(Ex::Clase(c)) = b && let Some(n) = nombrable(&c.nombre) && self.nombre_de(a, ma).as_ref() == Some(&n) { self.clase(c, ma, true); return }
                 self.sal.push_str(if *k && b.is_some() { "const " } else { "let " });
                 let n = self.nombre_de(a, ma);
                 self.ex(a, 0, ma);
@@ -682,7 +711,7 @@ impl<'a> Escritor<'a> {
             St::FuncDecl(e) => { if let Ex::Func(g, en) = e { self.func(*g, en, ma, Forma::Declaracion) } }
             St::Cada(e, de, a, b, cu) => {
                 self.etiqueta(*e, cu, ma, true);
-                self.sal.push_str("for (");
+                let b = if let Ex::Ayuda(Ay::IteradorA, o) = b { self.sal.push_str("for await ("); &o[0] } else { self.sal.push_str("for ("); b };
                 if let Ex::Var(v) = a && m.decl[f as usize].cabecera.contains(v) { self.sal.push_str(if m.decl[f as usize].constantes.contains(&Cosa::Var(*v)) { "const " } else { "let " }) }
                 self.ex(a, 20, ma);
                 self.sal.push_str(if *de { " of " } else { " in " });
@@ -779,7 +808,7 @@ impl<'a> Escritor<'a> {
 
     /// Valor que se asigna a algo con nombre.
     fn valor(&mut self, e: &Ex, destino: Option<&str>, ma: &Marco) {
-        match e { Ex::Func(g, en) => self.func_valor(*g, en, ma, destino), e => self.ex(e, 2, ma) }
+        match e { Ex::Func(g, en) => self.func_valor(*g, en, ma, destino), Ex::Clase(c) => self.clase(c, ma, destino.is_some_and(|d| cad(d) == c.nombre)), e => self.ex(e, 2, ma) }
     }
 
     // ---- Expresiones -----------------------------------------------------------------------------------------
@@ -793,7 +822,7 @@ impl<'a> Escritor<'a> {
     }
 
     fn acceso(&mut self, p: &Ex, ma: &Marco) {
-        let id = match p { Ex::Str(s) => identificador(s), Ex::Lit(s) => Some(s.to_string()), _ => None };
+        let id = match p { Ex::Casilla(a, s) => Some(self.casilla(ma, *a, *s)).filter(|n| n.starts_with('#')), Ex::Str(s) => identificador(s), Ex::Lit(s) => Some(s.to_string()), _ => None };
         match id { Some(n) => { self.sal.push('.'); self.sal.push_str(&n) } None => { self.sal.push('['); self.ex(p, 0, ma); self.sal.push(']') } }
     }
 
@@ -910,12 +939,13 @@ impl<'a> Escritor<'a> {
             Ex::AsignaOp(o, a, b) => { self.ex(a, 18, ma); self.sal.push(' '); self.sal.push_str(binario(*o).0); self.sal.push_str("= "); self.ex(b, 2, ma) }
             Ex::Paso(m, pre, a) => { let s = if *m { "++" } else { "--" }; if *pre { self.sal.push_str(s) } self.ex(a, 18, ma); if !*pre { self.sal.push_str(s) } }
             Ex::Ayuda(k, v) => self.ayudante(*k, v, ma),
+            Ex::Interna("%fn") => { let n = self.m.funs.get(ma.f as usize).and_then(|f| nombrable(&f.nombre)); match n { Some(n) => self.sal.push_str(&n), None => { self.notas.push(format!("función {}: se nombra a sí misma y no tiene nombre", ma.f)); self.sal.push_str("undefined /* la propia función */") } } }
             Ex::Interna(n) => match n.strip_prefix('$') { Some(p) => self.interna(p), None => self.sal.push_str(n) },
             Ex::Yield(a) => { self.sal.push_str(if ma.asincrona { "await" } else { "yield" }); if **a != Ex::Indef || ma.asincrona { self.sal.push(' '); self.ex(a, if ma.asincrona { 17 } else { 2 }, ma) } }
             Ex::YieldDe(a) => { self.sal.push_str("yield* "); self.ex(a, 2, ma) }
             Ex::Await(a) => { self.sal.push_str("await "); self.ex(a, 17, ma) }
             Ex::Coma(v) => { self.sal.push('('); for (i, x) in v.iter().enumerate() { if i > 0 { self.sal.push_str(", ") } self.ex(x, 2, ma) } self.sal.push(')') }
-            Ex::Clase(_) => self.sal.push_str("undefined /* clase */"),
+            Ex::Clase(c) => self.clase(c, ma, false),
         }
     }
 
@@ -930,6 +960,7 @@ impl<'a> Escritor<'a> {
 
     fn ayudante(&mut self, k: Ay, v: &[Ex], ma: &Marco) {
         match (k, v) {
+            (Ay::NoVacio, [x, ..]) if self.nativa(x, ma) => self.ex(x, 19, ma),
             (Ay::Padre, [o]) => { self.sal.push_str("Object.getPrototypeOf("); self.ex(o, 2, ma); self.sal.push(')') }
             (Ay::Prototipo, [o]) => { self.ex(o, 19, ma); self.sal.push_str(".prototype") }
             (Ay::LeeCon, [o, p, t]) => { self.sal.push_str("Reflect.get("); self.ex(o, 2, ma); self.sal.push_str(", "); self.ex(p, 2, ma); self.sal.push_str(", "); self.ex(t, 2, ma); self.sal.push(')') }
@@ -947,6 +978,115 @@ impl<'a> Escritor<'a> {
                 self.args(v, ma);
             }
         }
+    }
+
+    /// ¿Falla por sí sola si aún no tiene valor?
+    fn nativa(&self, x: &Ex, ma: &Marco) -> bool {
+        match x { Ex::Var(v) => self.m.decl.get(ma.f as usize).is_some_and(|d| d.nativas.contains(&Cosa::Var(*v))), Ex::Casilla(a, s) => Self::env_de(ma, *a).is_some_and(|e| e.nativas.borrow().contains(s)), _ => false }
+    }
+
+    /// `con_nombre`: donde se escribe ya le da su nombre o lo declara.
+    fn clase(&mut self, c: &Clase, ma: &Marco, con_nombre: bool) {
+        let m = self.m;
+        let id = nombrable(&c.nombre);
+        let envuelve = id.is_none() && !c.nombre.is_empty() && !con_nombre;
+        if envuelve { self.sal.push_str(&format!("({{ {}: ", comillas(&c.nombre))) }
+        self.sal.push_str("class");
+        if let Some(n) = &id { self.sal.push(' '); self.sal.push_str(n) }
+        if let Some(b) = &c.base { self.sal.push_str(" extends "); self.ex(b, 19, ma) }
+        self.sal.push_str(" {");
+        self.clases += 1;
+        self.sangria += 1;
+        let ini = self.sal.len();
+        if let Some(Ex::Func(g, en)) = &c.constructor {
+            if m.funs.get(*g as usize).is_some_and(|f| f.nat.as_ref().is_some_and(|n| n.defecto)) { self.escritas.insert(*g); }
+            else { self.linea(); self.func(*g, en, ma, Forma::Miembro("constructor".into(), "")) }
+        }
+        let mut campos = [c.campos.as_ref().map(|x| self.campos(x, false, ma)).unwrap_or_default(), c.estaticos.as_ref().map(|x| self.campos(x, true, ma)).unwrap_or_default()];
+        for (est, x) in &c.miembros {
+            if let Miembro::Campo(s, k) = x {
+                // El orden en que se calculan las claves es el del original: antes van los campos que lo preceden.
+                let k = self.clave_ex(k, ma);
+                match campos.iter().position(|c| c.iter().any(|x| x.0 == Some(*s))) {
+                    Some(q) => {
+                        let n = campos[q].iter().position(|x| x.0 == Some(*s)).unwrap_or(0);
+                        for (j, (_, t)) in campos[q].drain(..=n).enumerate().collect::<Vec<_>>() { self.linea(); if j == n { self.sal.push_str(&if q == 1 { format!("static {k}{t}") } else { format!("{k}{t}") }) } else { self.sal.push_str(&t) } }
+                    }
+                    None => { self.linea(); self.sal.push_str(&format!("{k}; /* valor sin recuperar */")); self.notas.push(format!("función {}: campo de clase sin valor recuperado", ma.f)) }
+                }
+                continue;
+            }
+            self.linea();
+            if *est { self.sal.push_str("static ") }
+            let (k, f, pre) = match x { Miembro::Valor(k, f) => (k, f, ""), Miembro::Get(k, f) => (k, f, "get"), Miembro::Set(k, f) => (k, f, "set"), _ => continue };
+            let k = self.clave_ex(k, ma);
+            if let Ex::Func(g, en) = f { self.func(*g, en, ma, Forma::Miembro(k, pre)) }
+        }
+        for (_, t) in campos.into_iter().flatten() { self.linea(); self.sal.push_str(&t) }
+        self.clases -= 1;
+        self.sangria -= 1;
+        if self.sal.len() > ini { self.linea() }
+        self.sal.push('}');
+        if envuelve { self.sal.push_str(&format!(" }})[{}]", comillas(&c.nombre))) }
+    }
+
+    /// Campos que rellena un inicializador, ya escritos; los de clave calculada, con su casilla y sin la clave.
+    fn campos(&mut self, x: &Ex, est: bool, ma: &Marco) -> Vec<(Option<u32>, String)> {
+        let m = self.m;
+        let Ex::Func(g, en) = x else { return vec![] };
+        let Some(fun) = m.funs.get(*g as usize) else { return vec![] };
+        self.escritas.insert(*g);
+        let env = match **en { Ex::Entorno(a) => Self::env_de(ma, a), _ => None };
+        let l = match &fun.cuerpo { Ok(l) => l, Err((e, _)) => {
+            self.notas.push(format!("función {g}: campos de clase sin recuperar: {e}"));
+            return vec![(None, format!("static {{ throw new Error({}); }}", comillas(&cad(&format!("campos sin recuperar: {e}")))))];
+        } };
+        let mut ma2 = self.marco(*g, env);
+        self.pila.push(*g);
+        self.nombrar(*g, &mut ma2);
+        ma2.base = self.sangria;
+        let mut r = vec![];
+        let mut antes: Vec<St> = vec![];
+        let mut declaradas: Vec<Ex> = vec![];
+        let ini = self.sal.len();
+        let mut mal = false;
+        let l = match l.last() { Some(St::Ret(None | Some(Ex::Indef))) => &l[..l.len() - 1], _ => &l[..] };
+        for s in l {
+            if matches!(s, St::Ambito(_)) { continue }
+            // Lo que se declaró para un campo no se ve desde otro.
+            s.todas(&mut |e| mal |= declaradas.contains(e));
+            let St::Ex(Ex::Ayuda(Ay::Define, a)) = s else { antes.push(s.clone()); continue };
+            if a[0] != Ex::Este { antes.push(s.clone()); continue }
+            let listo = |antes: &mut Vec<St>, d: &mut Vec<Ex>| { for s in antes.iter() { if let St::Decl(_, a, _) = s { d.push(a.clone()) } } std::mem::take(antes) };
+            if est && !antes.is_empty() {
+                let mut usa = false;
+                for s in &antes { if let St::Decl(_, d, _) = s { a[2].cada(&mut |e| usa |= e == d) } }
+                if !usa { let b = listo(&mut antes, &mut declaradas); self.sal.push_str("static "); self.bloque(&b, &mut ma2, *g); r.push((None, self.sal.split_off(ini))) }
+            }
+            let (slot, k) = match &a[1] {
+                Ex::Casilla(q, s) => { let n = self.casilla(&ma2, *q, *s); if n.starts_with('#') { (None, n) } else { (Some(*s), String::new()) } }
+                k => (None, self.clave_ex(k, &ma2)),
+            };
+            let nombre = match &a[1] { Ex::Str(s) => String::from_utf16_lossy(s), _ => k.clone() };
+            if est && slot.is_none() { self.sal.push_str("static ") }
+            self.sal.push_str(&k);
+            if !antes.is_empty() {
+                let mut b = listo(&mut antes, &mut declaradas);
+                b.push(St::Ret(Some(a[2].clone())));
+                self.sal.push_str(" = (() => ");
+                self.bloque(&b, &mut ma2, *g);
+                self.sal.push_str(")()");
+            } else if a[2] != Ex::Indef { self.sal.push_str(" = "); self.valor(&a[2], Some(&nombre), &ma2) }
+            self.sal.push(';');
+            r.push((slot, self.sal.split_off(ini)));
+        }
+        if !antes.is_empty() {
+            if est { self.sal.push_str("static "); self.bloque(&antes, &mut ma2, *g); r.push((None, self.sal.split_off(ini))) } else { mal = true }
+        }
+        self.pila.pop();
+        self.suelta(&ma2.propios);
+        if mal { self.notas.push(format!("función {g}: los campos de una clase comparten variables que aquí no se pueden colocar")); r.push((None, "static { throw new Error(\"campos sin recuperar\"); }".into())) }
+        r
     }
 
     fn regex(&mut self, a: &[u16], b: &[u16]) {
@@ -986,9 +1126,11 @@ impl<'a> Escritor<'a> {
             if varias { self.linea() } else { self.sal.push(' ') }
             match m {
                 Miembro::Expande(e) => { self.sal.push_str("..."); self.ex(e, 2, ma) }
+                Miembro::Campo(..) => {}
                 Miembro::Get(k, x) | Miembro::Set(k, x) => { let c = self.clave_ex(k, ma); if let Ex::Func(g, en) = x { self.func(*g, en, ma, Forma::Miembro(c, if matches!(m, Miembro::Get(..)) { "get" } else { "set" })) } }
                 Miembro::Valor(k, x) => {
                     let c = self.clave_ex(k, ma);
+                    if let Ex::Func(g, en) = x && self.m.funs.get(*g as usize).is_some_and(|f| f.tipo == Tipo::Metodo && f.nat.as_ref().is_some_and(|n| !n.flecha)) { self.func(*g, en, ma, Forma::Miembro(c, "")); continue }
                     if let Ex::Func(g, en) = x && let Some(f) = self.m.funs.get(*g as usize) {
                         let mismo = matches!(k, Ex::Str(k) if *k == f.nombre);
                         let (este, args) = self.propias(*g);
@@ -1015,6 +1157,10 @@ impl<'a> Escritor<'a> {
             Ex::Str(s) => clave(s),
             Ex::Lit(s) => clave(&cad(s)),
             Ex::Num(Real(n)) if *n >= 0.0 => numero(*n),
+            Ex::Interna(n) => n.to_string(),
+            Ex::Casilla(a, s) if self.casilla(ma, *a, *s).starts_with('#') => self.casilla(ma, *a, *s),
+            Ex::Ayuda(Ay::AClave, v) if v.len() == 1 => self.clave_ex(&Ex::Coma(v.clone()), ma),
+            Ex::Coma(v) if v.len() == 1 => { let n = self.sal.len(); self.sal.push('['); self.ex(&v[0], 2, ma); self.sal.push(']'); self.sal.split_off(n) }
             k => { let n = self.sal.len(); self.sal.push('['); self.ex(k, 2, ma); self.sal.push(']'); self.sal.split_off(n) }
         }
     }

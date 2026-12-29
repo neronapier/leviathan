@@ -268,7 +268,7 @@ pub fn desensamblar(ar: &Archivo, c: &Codigo) -> String {
             _ => 9,
         };
         if k < 5 && let Some(v) = c.constantes.get(i.a[k] as usize) { let _ = write!(s, "  ; {}", constante(ar, *v)); }
-        match i.op { "CallRuntime" | "CallRuntimeForPair" => { let _ = write!(s, "  ; {}", t.internas.get(i.a[0] as usize).unwrap_or(&"?")); } "InvokeIntrinsic" => { let _ = write!(s, "  ; {}", t.intrinsecas.get(i.a[0] as usize).unwrap_or(&"?")); } "CallJSRuntime" => { let _ = write!(s, "  ; {}", t.contexto.get(i.a[0] as usize).unwrap_or(&"?")); } _ => {} }
+        match i.op { "CallRuntime" | "CallRuntimeForPair" => { let _ = write!(s, "  ; {}", t.internas.get(i.a[0] as usize).unwrap_or(&"?")); } "InvokeIntrinsic" => { let _ = write!(s, "  ; {}", t.intrinsecas.get(i.a[0] as usize).unwrap_or(&"?")); } "CallJSRuntime" => { let _ = write!(s, "  ; {}", t.contexto.get((i.a[0] as usize).wrapping_sub(3)).unwrap_or(&"?")); } _ => {} }
         s.push('\n');
     }
     for (a, b, h, r) in &c.manejadores { let _ = writeln!(s, "     de {a} a {b}, manejador en {h} con el contexto en {}", registro(t, *r)); }
