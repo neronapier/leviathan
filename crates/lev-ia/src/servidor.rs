@@ -190,7 +190,9 @@ impl Servidor {
             }
         };
         ensure!(cargado, "el servidor de {en} no tiene cargado {id}, y cargarlo podría descargar el que use otro programa. Cárgalo tú, o arranca uno propio");
-        Ok(Self { http, _hijo: None, nombre: id.into(), modelo: id.into(), donde: en.to_string(), plazo: Duration::from_secs(900) })
+        // Sin nombre puesto, el servidor da la ruta del archivo.
+        let corto = id.strip_suffix(".gguf").map_or(id, |t| t.rsplit(['/', '\\']).next().unwrap_or(id));
+        Ok(Self { http, _hijo: None, nombre: id.into(), modelo: corto.into(), donde: en.to_string(), plazo: Duration::from_secs(900) })
     }
 
     pub fn preguntar(&self, p: &Peticion) -> Result<Respuesta> {
