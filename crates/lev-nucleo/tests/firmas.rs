@@ -441,3 +441,12 @@ fn los_reales_de_sparc_tras_el_sexto_argumento() {
     let (f, c) = texto(&p, 1);
     assert_eq!(f.parametros()[6..], [(Lugar::Flotante(6), 64), (Lugar::Pila(184), 64)], "{c}");
 }
+/// Mirar el signo de un `float` que devuelve otra función no lo convierte a `double`.
+#[test]
+fn el_signo_de_un_float_devuelto() {
+    // fmul s0, s0, s0; ret. Y: bl f0; fmov w1, s0; tst w1, 0x80000000; b.eq +8; fadd s0, s0, s0; repone y vuelve.
+    let p = arm64(&[&[0x1e200800, RET], &[ABRE, bl(3, 0), 0x1e260001, 0x7201003f, 0x54000040, 0x1e202800, CIERRA, RET]], None);
+    let (f, c) = texto(&p, 1);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    assert!(!c.contains("double"), "{c}");
+}
