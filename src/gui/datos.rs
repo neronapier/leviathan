@@ -20,6 +20,11 @@ pub struct Notas {
     pub sitios: BTreeMap<String, BTreeMap<String, BTreeSet<u64>>>,
     pub comentarios: BTreeMap<String, String>,
 }
+impl Notas {
+    pub fn vacias(&self) -> bool {
+        self.simbolos.is_empty() && self.locales.is_empty() && self.comentarios.is_empty()
+    }
+}
 pub fn clave(d: u64) -> String {
     format!("0x{d:x}")
 }
@@ -407,6 +412,27 @@ impl Vista {
     fn guardar(&self) -> Result<(), String> {
         let r = serde_json::to_vec_pretty(&self.notas).map_err(anyhow::Error::from);
         r.and_then(|b| Ok(std::fs::write(self.doc.dir.join("anotaciones.json"), b)?)).map_err(|e| format!("No se pudo guardar la anotación: {e}"))
+    }
+
+    /// Función o archivo, línea y texto de cada sitio en que aparece, sin distinguir mayúsculas.
+    pub fn buscar(&self, texto: &str, tope: usize) -> Vec<(usize, usize, String)> {
+        let b = texto.to_lowercase();
+        let mut r = vec![];
+        for i in 0..self.programa().map_or(self.archivos.len(), |p| p.funciones.len()) {
+            let ls = if self.programa().is_some() {
+                self.abrir(i).lineas
+            } else if let Some(d) = self.describir(i) {
+                d
+            } else {
+                if self.imagen(i).is_some() { continue }
+                leer_texto(&self.archivos[i]).lines().map(String::from).collect()
+            };
+            for (k, l) in ls.iter().enumerate().filter(|(_, l)| l.to_lowercase().contains(&b)) {
+                if r.len() == tope { return r }
+                r.push((i, k, l.trim().chars().take(200).collect()));
+            }
+        }
+        r
     }
 
     /// Código completo con los nombres del analista.

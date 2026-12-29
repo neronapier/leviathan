@@ -141,7 +141,7 @@ fn la_consola_pregunta_y_exporta() {
     corre(Command::new("gcc").args(["-O2", "-w", "-o"]).arg(&p).arg(fuente("grafo/ventas.c")));
     let a = abrir(&p, &t.path().join("salida"));
     let g = a.grafo().unwrap();
-    let di = |q: Pregunta| consultar(g, &Pregunta { saltos: 1, tope: 200, ..q });
+    let di = |q: Pregunta| consultar(g, &Pregunta { saltos: 1, tope: 200, ..q }).map(|r| r.texto);
     let si = |t: &str| Some(t.to_string());
     let r = di(Pregunta { quien_llama: si("importe"), ..Default::default() }).unwrap();
     assert!(r.contains("informar · función · f@") && !r.contains("main"), "{r}");

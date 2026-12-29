@@ -2,7 +2,7 @@
 //! izquierda, desensamblado al centro, código decompilado a la derecha y detalle abajo.
 mod codigo;
 mod correcciones;
-mod datos;
+pub(crate) mod datos;
 mod grafo;
 mod paneles;
 pub mod tema;
@@ -151,7 +151,7 @@ pub fn abrir(archivo: Option<PathBuf>) -> Result<()> {
 }
 
 /// Copia una carpeta dentro de otra, con un nombre que no exista: nunca escribe sobre lo que ya hay.
-fn copiar_nueva(de: &Path, en: &Path) -> std::io::Result<PathBuf> {
+pub(crate) fn copiar_nueva(de: &Path, en: &Path) -> std::io::Result<PathBuf> {
     fn copia(de: &Path, a: &Path) -> std::io::Result<()> {
         std::fs::create_dir(a)?;
         for e in std::fs::read_dir(de)? {
@@ -512,30 +512,7 @@ impl App {
     }
 
     fn buscar(&mut self) {
-        let b = self.busqueda.to_lowercase();
-        let Some(v) = self.vista().filter(|_| !b.is_empty()) else {
-            self.hallazgos = None;
-            return;
-        };
-        let mut r = vec![];
-        let n = v.programa().map_or(v.archivos.len(), |p| p.funciones.len());
-        'fuera: for i in 0..n {
-            let ls = if v.programa().is_some() {
-                v.abrir(i).lineas
-            } else if let Some(d) = v.describir(i) {
-                d
-            } else {
-                if v.imagen(i).is_some() { continue }
-                datos::leer_texto(&v.archivos[i]).lines().map(String::from).collect()
-            };
-            for (k, l) in ls.iter().enumerate().filter(|(_, l)| l.to_lowercase().contains(&b)) {
-                r.push((i, k, l.trim().chars().take(200).collect()));
-                if r.len() == 1000 {
-                    break 'fuera;
-                }
-            }
-        }
-        self.hallazgos = Some(r);
+        self.hallazgos = self.vista().filter(|_| !self.busqueda.is_empty()).map(|v| v.buscar(&self.busqueda, 1000));
     }
 
     fn pedir_archivo(&self, ctx: &egui::Context) {
