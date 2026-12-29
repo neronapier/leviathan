@@ -25,7 +25,7 @@ pub struct Mapa {
     /// Nodos por columna; crece al pedir más.
     lado: usize,
     usos: Option<(Foco, bool, [Vec<Uso>; 2])>,
-    dibujo: Option<((Foco, bool, bool, u32, usize), Dibujo)>,
+    dibujo: Option<((Foco, bool, bool, u32, usize, u32), Dibujo)>,
     escena: Rect,
     /// Tamaño del panel con que se calculó `escena`.
     hueco: Vec2,
@@ -51,8 +51,15 @@ impl Mapa {
 /// Lo que cabe en una columna sin tener que alejarse.
 const LADO: usize = 14;
 const SIN_GRAFO: &str = "No hay relaciones guardadas de este programa. Vuelve a abrirlo para reunirlas.";
-const NODO: Vec2 = Vec2::new(196.0, 26.0);
-const PASO: Vec2 = Vec2::new(272.0, 34.0);
+/// Alto de un nodo, y lo que hay de uno a otro.
+const ALTO: f32 = 26.0;
+const PASO: f32 = 34.0;
+/// Entre columnas: sitio para la curva y lo que dice.
+const HUECO: f32 = 64.0;
+/// Ancho de los nodos con que caben tres columnas a su tamaño: una letra reducida pierde los guiones bajos.
+fn ancho_nodo(panel: f32) -> f32 {
+    ((panel - 24.0 - 2.0 * HUECO) / 3.0).floor().clamp(136.0, 196.0)
+}
 struct Dibujo {
     v: Vecindad,
     /// Un sitio por nodo de `v`.
@@ -137,10 +144,14 @@ impl App {
         let ruta = v.archivos.get(k)?.strip_prefix(v.doc.dir.join("fuentes")).ok()?.to_string_lossy().replace('\\', "/");
         self.nodo(|g| {
             let a = g.en(programa?, &format!("a@{ruta}"))?;
-            let l = self.linea.unwrap_or(0) as u32 + 1;
-            // Lo último que se declara antes de esa línea.
-            let dentro = |n: &lev_comun::grafo::Nodo| n.archivo == a && n.linea > 0 && n.linea <= l && matches!(n.clase, Clase::Funcion | Clase::Clase | Clase::Tipo);
-            self.linea.and_then(|_| g.nodos.iter().enumerate().skip(a as usize).take_while(|x| Some(x.1.programa) == programa).chain(g.nodos.iter().enumerate().take(a as usize).skip(programa.unwrap_or(0) as usize)).filter(|x| dentro(x.1)).max_by_key(|x| (x.1.linea, x.0)).map(|x| x.0 as u32)).or(Some(a))
+            let suyos = g.nodos.iter().enumerate().skip(programa? as usize).take_while(|x| Some(x.1.programa) == programa)
+                .filter(|(_, n)| n.archivo == a && n.linea > 0 && matches!(n.clase, Clase::Funcion | Clase::Clase | Clase::Tipo));
+            // Lo último que se declara antes de esa línea; sin línea, lo primero del archivo.
+            let k = match self.linea {
+                Some(l) => suyos.filter(|x| x.1.linea as usize <= l + 1).max_by_key(|x| (x.1.linea, x.0)),
+                None => suyos.min_by_key(|x| (x.1.linea, x.0)),
+            };
+            Some(k.map_or(a, |x| x.0 as u32))
         })
     }
     /// El objeto que se llama así donde se está: antes lo que usa la función abierta que otro con su nombre.
@@ -354,16 +365,14 @@ impl App {
             if self.mapa.hueco.x > 0.0 { self.mapa.escena = Rect::from_center_size(self.mapa.escena.center(), self.mapa.escena.size() * (hueco / self.mapa.hueco)) }
             self.mapa.hueco = hueco;
         }
-        let k = (f.clone(), self.mapa.seguras, self.mapa.llamadas, self.mapa.saltos, self.mapa.lado);
+        let k = (f.clone(), self.mapa.seguras, self.mapa.llamadas, self.mapa.saltos, self.mapa.lado, ancho_nodo(hueco.x) as u32);
         if self.mapa.dibujo.as_ref().is_none_or(|d| d.0 != k) {
             let mismo = self.mapa.dibujo.as_ref().is_some_and(|d| d.0.0 == f);
-            let d = colocar(g, f.nodo, &self.mapa);
-            // A su tamaño si cabe; si no, algo más lejos, pero nunca tanto que no se lea.
-            let todo = d.sitios.iter().fold(Rect::NOTHING, |a, b| a.union(*b)).expand(24.0);
-            let zoom = (hueco.x / todo.width()).min(hueco.y / todo.height()).clamp(0.8, 1.0);
-            let cabe = hueco / zoom;
-            let centro = Vec2::new(if todo.width() <= cabe.x { todo.center().x } else { 0.0 }, if todo.height() <= cabe.y { todo.center().y } else { 0.0 });
-            if !mismo || self.mapa.escena == Rect::ZERO || self.mapa.lado == LADO { self.mapa.escena = Rect::from_center_size(centro.to_pos2(), cabe) }
+            let d = colocar(g, f.nodo, &self.mapa, ancho_nodo(hueco.x));
+            // A su tamaño, centrado en lo que cabe; lo que no, se arrastra o se aleja a mano.
+            let todo = d.sitios.iter().fold(Rect::NOTHING, |a, b| a.union(*b)).expand(10.0);
+            let centro = Vec2::new(if todo.width() <= hueco.x { todo.center().x } else { 0.0 }, if todo.height() <= hueco.y { todo.center().y } else { 0.0 });
+            if !mismo || self.mapa.escena == Rect::ZERO || self.mapa.lado == LADO { self.mapa.escena = Rect::from_center_size(centro.to_pos2(), hueco) }
             self.mapa.dibujo = Some((k, d));
         }
         let Some((_, d)) = &self.mapa.dibujo else { return };
@@ -413,7 +422,7 @@ impl App {
             let faltan = d.v.ocultos.first().copied().unwrap_or(0);
             if faltan > 0 {
                 let bajo = d.sitios.iter().map(|r| r.bottom()).fold(0.0, f32::max);
-                let r = Rect::from_center_size(Pos2::new(0.0, bajo + 30.0), Vec2::new(NODO.x, 26.0));
+                let r = Rect::from_center_size(Pos2::new(0.0, bajo + 30.0), Vec2::new(196.0, ALTO));
                 mas = ui.put(r, egui::Button::new(format!("Mostrar más: faltan {faltan}"))).clicked();
             }
         });
@@ -460,7 +469,7 @@ fn sitio(g: &Grafo, n: u32) -> String {
 
 /// Una columna por distancia. En cada una, los nodos en el orden de aquellos con los que se relacionan: así las líneas se
 /// cruzan poco.
-fn colocar(g: &Grafo, centro: u32, m: &Mapa) -> Dibujo {
+fn colocar(g: &Grafo, centro: u32, m: &Mapa, ancho: f32) -> Dibujo {
     let interesa = matches!(g.nodos.get(centro as usize), Some(x) if matches!(x.clase, Clase::Modulo | Clase::Archivo | Clase::Programa | Clase::Clase | Clase::Tipo));
     let v = g.vecindad_por_lados(centro, m.saltos, 1 + 6 * m.lado, m.lado, |a: &Arista| {
         (!m.seguras || a.certeza == Certeza::Segura)
@@ -488,11 +497,11 @@ fn colocar(g: &Grafo, centro: u32, m: &Mapa) -> Dibujo {
                 (x.iter().sum::<f32>() / x.len().max(1) as f32, k)
             }).collect();
             c.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let alto = (c.len() as f32 - 1.0) * PASO.y;
-            for (i, (_, k)) in c.iter().enumerate() { y[*k] = i as f32 * PASO.y - alto / 2.0 }
+            let alto = (c.len() as f32 - 1.0) * PASO;
+            for (i, (_, k)) in c.iter().enumerate() { y[*k] = i as f32 * PASO - alto / 2.0 }
         }
     }
-    let sitios = v.nodos.iter().zip(&y).map(|(n, y)| Rect::from_center_size(Pos2::new(n.1 as f32 * PASO.x, *y), NODO)).collect();
+    let sitios = v.nodos.iter().zip(&y).map(|(n, y)| Rect::from_center_size(Pos2::new(n.1 as f32 * (ancho + HUECO), *y), Vec2::new(ancho, ALTO))).collect();
     Dibujo { v, sitios, lineas }
 }
 
