@@ -1462,10 +1462,19 @@ impl Func {
                 }
             }
             // De una llamada solo se puede recoger un resultado: si se calcula con el flotante, el entero que
-            // quedó en su registro es un resto, y no se añade como argumento supuesto de otra.
+            // quedó en su registro es un resto, y no se añade como argumento supuesto de otra. También si lo
+            // calculado solo va a un registro vectorial de otra llamada; dejarlo pasar tal cual no dice nada.
             let mut pend = raices;
-            // Lo calculado que queda en un registro vectorial al llamar a quien no se conoce también cuenta.
-            pend.extend(self.b.iter().flat_map(|b| &b.ef).filter_map(|e| match &e.1 { Ef::Llamar { firma: None, cand: Some(c), .. } => Some(&c.flot), _ => None }).flatten().filter(|i| matches!(self.g.n(**i), Nodo::Bin(..))));
+            let mut vect: Vec<Id> = self.b.iter().flat_map(|b| &b.ef).filter_map(|(_, e)| if let Ef::Llamar { cand: Some(c), .. } = e { Some(&c.flot) } else { None }).flatten().copied().collect();
+            let mut vistas = FxHashSet::default();
+            while let Some(i) = vect.pop() {
+                match self.g.n(i) {
+                    _ if !vistas.insert(i) => {}
+                    Nodo::Phi(p) => vect.extend(&self.phis[&p].args),
+                    Nodo::Tmp(_) | Nodo::Reg(_) | Nodo::Indef(_) => {}
+                    _ => pend.push(i),
+                }
+            }
             let mut firmes = FxHashSet::default();
             while let Some(i) = pend.pop() {
                 if firmes.insert(i) {
@@ -2070,6 +2079,11 @@ impl Func {
         let pide = if mitad { self.demanda() } else { FxHashMap::default() };
         let altos: FxHashSet<u32> = pide.into_iter().filter(|x| x.1 > 32).filter_map(|x| if let Nodo::Tmp(t) = self.g.n(x.0) { Some(t) } else { None }).collect();
         for (_, e) in self.b.iter().flat_map(|b| &b.ef) {
+            if let Ef::Llamar { t, flot, firma: None, .. } = e {
+                if u.contains(&Nodo::Tmp(*t)) && u.contains(&Nodo::Tmp(*flot)) {
+                    self.dudas.insert("usa dos resultados de una llamada".into());
+                }
+            }
             if let Ef::Llamar { t, flot, seg, st, a, firma: Some(f), .. } = e {
                 let z = u.contains(&Nodo::Tmp(*seg)) || altos.contains(t);
                 let (x, y) = (u.contains(&Nodo::Tmp(*t)), u.contains(&Nodo::Tmp(*flot)));
