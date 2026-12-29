@@ -294,6 +294,21 @@ fn resultado_flotante_de_una_llamada_por_puntero() {
     assert_eq!(f.ret, Ret::Entero(32), "{t}");
 }
 #[test]
+fn resto_sin_repetir() {
+    // Un solo `fprem` puede quedarse a medias: ni es `fmodl` ni C2 vale siempre 0.
+    let (_, t) = igual(&en32(|a| {
+        a.fld(qword_ptr(esp + 12)).unwrap();
+        a.fld(qword_ptr(esp + 4)).unwrap();
+        a.fprem().unwrap();
+        a.fnstsw(ax).unwrap();
+        a.fstp(st0).unwrap();
+        a.fstp(st0).unwrap();
+        a.and(eax, 0x400).unwrap();
+        a.ret().unwrap();
+    }));
+    assert!(!t.contains("return 0;"), "{t}");
+}
+#[test]
 fn resto_en_bucle() {
     // `fprem` repetido mientras C2 sea 1: el bucle desaparece y queda el resto exacto. C2 se mira en AH o con SAHF.
     for sahf in [false, true] {
@@ -316,6 +331,21 @@ fn resto_en_bucle() {
     }));
     assert!(t.contains("fmodl") && !t.contains("while"), "{t}");
     }
+}
+/// Un byte cambiado en `suma_n` deja una variable que solo se define a partir de sí misma. Sustituirla daba vueltas sin
+/// fin y agotaba la memoria del equipo; ahora se recupera, o se dice por qué no.
+#[test]
+fn una_variable_definida_por_si_misma_no_agota_la_memoria() {
+    let cod = vec![
+        0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xe8, 0x89, 0x75, 0xe4, 0xc7, 0x45, 0xf8, 0, 0, 0, 0, 0xc7, 0x45 ^ 0x83, 0xfc, 0, 0, 0, 0, 0xeb, 0x1d, 0x8b, 0x45, 0xfc, 0x48, 0x98, 0x48,
+        0x8d, 0x14, 0x85, 0, 0, 0, 0, 0x48, 0x8b, 0x45, 0xe8, 0x48, 0x01, 0xd0, 0x8b, 0x00, 0x01, 0x45, 0xf8, 0x83, 0x45, 0xfc, 0x01, 0x8b, 0x45, 0xfc, 0x3b, 0x45, 0xe4, 0x7c, 0xdb, 0x8b,
+        0x45, 0xf8, 0x5d, 0xc3,
+    ];
+    let p = Prog { cod, otras: vec![], conv: &SYSV };
+    let f = construir(&p, BASE).unwrap();
+    let c = generar(&f, &p).unwrap();
+    let r = comparar(&p, BASE, &f, &c, 200);
+    assert!(r.dif.is_none(), "{:?}\n{}", r.dif, c.escribir());
 }
 
 #[test]

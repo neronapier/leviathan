@@ -15,6 +15,9 @@ pub fn nombre(m: Motor) -> &'static str {
         Motor::Unreal => "Unreal Engine",
         Motor::GameMaker => "GameMaker",
         Motor::RpgMaker => "RPG Maker",
+        Motor::Cocos => "Cocos2d-x",
+        Motor::Source => "Source",
+        Motor::CryEngine => "CryEngine",
     }
 }
 pub fn lenguaje(m: Motor) -> &'static str {
@@ -25,12 +28,15 @@ pub fn lenguaje(m: Motor) -> &'static str {
         Motor::Unreal => "C++ y Blueprints",
         Motor::GameMaker => "GML",
         Motor::RpgMaker => "JavaScript o Ruby",
+        Motor::Cocos => "Lua, JavaScript o C++",
+        Motor::Source => "C++, Squirrel y Lua",
+        Motor::CryEngine => "C++ y Lua",
     }
 }
 
 /// ¿Merece la pena mirar si un archivo suelto es de un juego? Evita copiar en memoria cualquier otro.
 pub fn contenedor(b: &[u8]) -> bool {
-    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM"].iter().any(|m| b.starts_with(m))
+    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!", b"VBSP", b"VTF\0", b"GMAD", b"\x34\x12\xaa\x55", b"CryXmlB\0", b"CrChF", b"CryTek\0\0"].iter().any(|m| b.starts_with(m))
         // Un PCK o un PAK llevan la firma al final, también detrás de un ejecutable.
         || b.len() > 300 && [&b"GDPC"[..], &0x5A6F12E1u32.to_le_bytes()].iter().any(|m| memchr::memmem::find(&b[b.len() - 300..], m).is_some())
 }
@@ -43,6 +49,42 @@ fn del_motor(ruta: &str) -> bool {
 /// Programas del juego que tienen su propio motor de decompilación. Los nativos son casi siempre el motor entero.
 pub fn propio(ruta: &str) -> bool {
     !del_motor(ruta)
+}
+
+/// ¿Lo ha entregado ya el motor del juego? Entonces no se decompila otra vez por su cuenta.
+pub fn entregado(ds: &[Deteccion], b: &[u8]) -> bool {
+    let hay = |v: &[Motor]| ds.iter().any(|d| v.contains(&d.motor));
+    match crate::motores::reconocer(b) {
+        Some((m, _)) => match m.nombre {
+            "lev-js" => hay(&[Motor::RpgMaker, Motor::Cocos]),
+            "lev-lua" => hay(&[Motor::Cocos, Motor::Source, Motor::CryEngine]),
+            _ => false,
+        },
+        None => false,
+    }
+}
+
+/// Un programa nativo mayor que esto se señala, pero no se decompila junto con el juego: tardaría horas.
+pub const MAX_NATIVO: u64 = 8 << 20;
+/// ¿Es un programa nativo con código del propio juego? Por el sitio y el nombre que le da cada motor.
+pub fn nativo_propio(ds: &[Deteccion], ruta: &str) -> bool {
+    let baja = ruta.to_lowercase();
+    let h = baja.rsplit('/').next().unwrap_or(&baja);
+    let t = h.split('.').next().unwrap_or(h);
+    let t = t.strip_prefix("lib").unwrap_or(t);
+    ds.iter().any(|d| match d.motor {
+        // El motor solo carga estas dos, y los sombreadores, de la carpeta de cada juego.
+        Motor::Source => (matches!(t, "client" | "server") || t.starts_with("game_shader")) && baja.contains("bin/"),
+        Motor::CryEngine => baja.contains("bin") && (t.starts_with("game") || t.starts_with("crygame") || t.ends_with("game")) && !["gamelauncher", "gameserver", "crygameplatform"].contains(&t),
+        // Con guiones, la biblioteca es solo el motor.
+        Motor::Cocos => d.variante.is_none() && matches!(t, "cocos2dcpp" | "mygame" | "game" | "hellocpp"),
+        Motor::GameMaker => d.variante.is_some_and(|v| v.starts_with("YYC")) && (t == "yoyo" || h.ends_with(".exe")),
+        Motor::Unreal => matches!(h, "libue4.so" | "libunreal.so") || baja.split_once("/binaries/").is_some_and(|(p, r)| {
+            let p = p.rsplit('/').next().unwrap_or(p);
+            r.matches('/').count() == 1 && p != "engine" && t.strip_prefix(p).is_some_and(|r| r.is_empty() || r.starts_with('-'))
+        }),
+        _ => false,
+    })
 }
 
 /// Extrae el juego en `destino`, archivo a archivo: puede ocupar mucho más que la memoria.
@@ -60,7 +102,7 @@ pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -
             Err(x) => return fallo = Some(x),
         }
         ctl.hechas.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if [".gd", ".rpy", ".py", ".cs", ".js", ".rb", ".gml"].iter().any(|x| e.ruta.ends_with(x)) && total < MAX_TEXTO {
+        if [".gd", ".rpy", ".py", ".cs", ".js", ".rb", ".gml", ".blueprint.txt", ".lua", ".nut"].iter().any(|x| e.ruta.ends_with(x)) && total < MAX_TEXTO {
             if let Ok(texto) = String::from_utf8(e.datos) {
                 total += texto.len();
                 textos.push(ArchivoFuente { ruta: e.ruta, texto });

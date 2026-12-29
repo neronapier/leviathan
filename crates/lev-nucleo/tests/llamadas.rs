@@ -17,7 +17,7 @@ impl Entorno for Prog {
     }
     /// `int escribe(const char *, ...)`
     fn importada(&self, d: u64) -> Option<Firma> {
-        (d == RANURA).then(|| Firma { nombre: "escribe".into(), params: vec![(Lugar::Entero(0), 64)], ret: Ret::Entero(32), variadica: true, no_vuelve: false, modifica: None, limpia: 0 })
+        (d == RANURA).then(|| Firma { nombre: "escribe".into(), params: vec![(Lugar::Entero(0), 64)], ret: Ret::Entero(32), variadica: true, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
     }
     fn constante(&self, d: u64, w: u8) -> Option<u64> {
         let b = self.codigo(d)?.get(..w as usize / 8)?;

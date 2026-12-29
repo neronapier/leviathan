@@ -117,6 +117,7 @@ fn expresiones<'e>(s: &'e S, f: &mut dyn FnMut(&'e E)) {
     match s {
         S::Asigna(_, _, e, _) | S::Retorna(Some(e)) | S::Si(e, ..) | S::Mientras(e, _) | S::Hasta(_, e) | S::Conmuta(e, ..) | S::Para(_, e, ..) => f(e),
         S::Guarda(_, a, b, _) | S::RetornaPar(a, b) => { f(a); f(b) }
+        S::RetornaVarios(v) => v.iter().for_each(&mut *f),
         S::Llama { a, args, .. } => { args.iter().for_each(&mut *f); if let Dest::Puntero(e) = a { f(e) } }
         _ => {}
     }
@@ -170,7 +171,8 @@ impl Tipador<'_> {
         let mut asigna: Vec<(&str, Option<&E>, A)> = vec![];
         visita(&f.cuerpo, &mut |s| match s {
             S::Asigna(n, t, e, _) => asigna.push((n, Some(e), if t.bits() == 64 { A::Nada } else { A::Otro })),
-            S::Llama { r, r2, a, args, .. } => {
+            S::Llama { r, r2, mas, a, args, .. } => {
+                for m in mas { asigna.push((&m.1, None, A::Otro)) }
                 let k = match a { Dest::Func(d, _) => self.ts.retornos.get(d).map_or(A::Nada, |k| A::Est(*k)), _ => A::Nada };
                 if let Dest::Func(d, _) = a {
                     for (j, x) in args.iter().enumerate() {
@@ -277,6 +279,7 @@ impl Tipador<'_> {
             S::Asigna(_, _, e, _) | S::Retorna(Some(e)) | S::Mientras(e, _) | S::Hasta(_, e) | S::Conmuta(e, ..) | S::Si(e, ..) => self.exp(e),
             S::Guarda(t, d, e, _) => { *d = self.direccion(d, *t); self.exp(e) }
             S::RetornaPar(a, b) => { self.exp(a); self.exp(b) }
+            S::RetornaVarios(v) => v.iter_mut().for_each(|e| self.exp(e)),
             S::Llama { a, args, .. } => { args.iter_mut().for_each(|e| self.exp(e)); if let Dest::Puntero(e) = a { self.exp(e) } }
             _ => {}
         }

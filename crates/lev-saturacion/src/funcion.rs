@@ -78,7 +78,7 @@ fn sitios(f: &mut Func) -> Vec<(usize, usize, &mut Id)> {
         let ids: Vec<&mut Id> = match &mut b.fin {
             FinB::Rama { c, .. } => vec![c],
             FinB::Salto { v, .. } => vec![v],
-            FinB::Retorna { ent, flot, seg, a, st: [x, y, z] } => vec![ent, flot, seg, a, x, y, z],
+            FinB::Retorna { ent, flot, seg, a, st: [x, y, z], mas } => [ent, flot, seg, a, x, y, z].into_iter().chain(mas).collect(),
             _ => vec![],
         };
         v.extend(ids.into_iter().map(|i| (n, largo[n], i)));

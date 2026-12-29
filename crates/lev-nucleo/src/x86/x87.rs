@@ -3,8 +3,9 @@
 //!
 //! La aritmética solo se conoce con la palabra de control habitual (64 bits de precisión, al más cercano);
 //! con otra, el resultado es indefinido. Las conversiones a entero respetan los cuatro redondeos. Los bits
-//! de excepción de la palabra de estado y C1 quedan indefinidos. FPREM siempre acaba (C2 = 0): solo se
-//! distingue del procesador si no se repite y los exponentes distan 64 o más. Se rechazan las trascendentes, FPREM1
+//! de excepción de la palabra de estado y C1 quedan indefinidos. Cuánto reduce FPREM de una vez cuando los
+//! exponentes distan 64 o más depende del procesador (de 32 a 63 bits): aquí, 32 + D mod 32, lo medido en un AMD
+//! Zen 5. Se rechazan las trascendentes, FPREM1
 //! y FBLD/FBSTP, que dependen del procesador o no caben en la IR, y guardar o cargar el entorno.
 use super::*;
 
@@ -77,6 +78,40 @@ impl T<'_> {
     fn uno(&mut self, op: X, parte: u8, a: V, w: u8) -> Id {
         let (z, e) = (self.g.k(0, 64), self.g.k(0, 16));
         self.g.real80(op, parte, [a.0, a.1, z, e], w)
+    }
+    /// ¿Se queda FPREM a medias? Y el múltiplo de `b`, por una potencia de dos, del que entonces da el resto.
+    fn prem_parcial(&mut self, a: V, b: V) -> (Id, V) {
+        // Exponente con el significando normalizado, y si es un número que no sea cero.
+        let mut mide = |x: V| {
+            let (m, z) = (self.g.k(0x7fff, 16), self.g.k(0, 16));
+            let e = self.g.bin(B::And, x.1, m);
+            let (dm, de) = (self.g.k(1 << 63, 64), self.g.k(0x3fff + 64, 16));
+            let v = [x.0, x.1, dm, de];
+            let (n, ne) = (self.g.real80(X::Mul, 0, v, 64), self.g.real80(X::Mul, 1, v, 16));
+            let ne = self.g.bin(B::And, ne, m);
+            let k = self.g.k(64, 16);
+            let ne = self.g.bin(B::Sub, ne, k);
+            let (chico, topado) = (self.g.bin(B::Eq, e, z), self.g.bin(B::Eq, e, m));
+            let (n, e) = (self.g.si(chico, n, x.0), self.g.si(chico, ne, e));
+            let k = self.g.k(63, 64);
+            let alto = self.g.bin(B::Shr, n, k);
+            let (alto, uno) = (self.g.un(U::Trunc, alto, 1), self.g.k(1, 1));
+            let finito = self.g.bin(B::Xor, topado, uno);
+            (self.g.un(U::Sext, e, 64), self.g.bin(B::And, alto, finito))
+        };
+        let ((ea, va), (eb, vb)) = (mide(a), mide(b));
+        let d = self.g.bin(B::Sub, ea, eb);
+        let k = self.g.k(63, 64);
+        let lejos = self.g.bin(B::Slt, k, d);
+        let c = self.g.bin(B::And, va, vb);
+        let c = self.g.bin(B::And, c, lejos);
+        let (k, treinta) = (self.g.k(!31, 64), self.g.k(32, 64));
+        let s = self.g.bin(B::And, d, k);
+        let s = self.g.bin(B::Sub, s, treinta);
+        let z = self.g.k(0, 16);
+        let s = (self.uno(X::DeEntero, 0, (s, z), 64), self.uno(X::DeEntero, 1, (s, z), 16));
+        let v = [b.0, b.1, s.0, s.1];
+        (c, (self.g.real80(X::Escala, 0, v, 64), self.g.real80(X::Escala, 1, v, 16)))
     }
     /// Los cuatro modos de redondeo de la palabra de control.
     fn segun_rc(&mut self, op: fn(u8) -> X, parte: u8, a: V, w: u8) -> Id {
@@ -171,13 +206,16 @@ impl T<'_> {
                 self.pon_st(0, r);
             }
             M::Fprem => {
-                // El procesador puede tardar varias veces en llegar al resto y lo avisa con C2; aquí se llega de una.
-                // Quien repite mientras C2 sea 1 obtiene lo mismo: el resto es exacto y no depende de los pasos.
-                let (a, b) = (self.st(0), self.st(1));
+                let (a, mut b) = (self.st(0), self.st(1));
+                cc[2] = Some(self.g.k(0, 1));
+                // Quien repite mientras C2 sea 1 llega al resto, que es exacto y no depende de los pasos.
+                if !self.repite {
+                    let (c2, m) = self.prem_parcial(a, b);
+                    (b, cc[2]) = (self.si80(c2, m, b), Some(c2));
+                }
                 let v = [a.0, a.1, b.0, b.1];
                 let r = (self.g.real80(X::Resto, 0, v, 64), self.g.real80(X::Resto, 1, v, 16));
                 self.pon_st(0, r);
-                cc[2] = Some(self.g.k(0, 1));
             }
             M::Frndint => {
                 let a = self.st(0);

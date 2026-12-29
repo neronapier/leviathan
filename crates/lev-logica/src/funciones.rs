@@ -16,7 +16,7 @@
 //! que haga falta y no se consiga demostrar deja la función sin N3.
 use crate::{Veredicto, demostrar_hasta};
 use lev_nucleo::c::{Dest, E, FuncionC, S, Ty};
-use lev_nucleo::convenio::{Arq, Convenio, Regs, traducir};
+use lev_nucleo::convenio::{Arq, Convenio, Instr, Regs, traducir};
 use lev_nucleo::func::{Entorno, FinB, Firma, Func, Lugar, Ret};
 use lev_nucleo::ir::*;
 use lev_nucleo::simple;
@@ -26,6 +26,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod copia;
 mod mundo;
 mod original;
+#[doc(hidden)]
+pub mod resumen;
 use copia::*;
 use original::*;
 
@@ -38,7 +40,7 @@ pub const SUPUESTOS: [&str; 16] = [
     "el demostrador (circuito, álgebra, comprobador de refutaciones) y las reglas de `simple` y del grafo son correctos",
     "convenio de llamada: parámetros y resultado donde dice la firma, DF = 0 al entrar y nadie usa más resultado que el declarado",
     "solo cuentan las entradas con las que el original no falla (división imposible o memoria no accesible)",
-    "ninguna dirección que no se calcule a partir de la pila cae en los 16 MiB bajo la pila de entrada, en la dirección de retorno ni en los argumentos en la pila, salvo las que devuelva una llamada a la que se entregó un puntero a esa zona",
+    "ninguna dirección que no se calcule a partir de la pila cae en los 16 MiB bajo la pila de entrada, en la dirección de retorno ni en los argumentos en la pila (en Win64, con los 32 bytes reservados), salvo las que devuelva una llamada a la que se entregó un puntero a esa zona",
     "la memoria de solo lectura del programa conserva su contenido, y nadie más cambia la memoria mientras tanto",
     "las operaciones de coma flotante son funciones de sus operandos, las mismas en el procesador y en el C",
     "una función llamada hace lo mismo y devuelve lo mismo en los dos lados si recibe los mismos argumentos, ve la misma memoria y se han hecho antes las mismas llamadas; que el C de esa función sea correcto se demuestra aparte, en la suya",
@@ -262,6 +264,8 @@ struct Mundo<'a> {
     /// Matriz `marco` del C, y bytes de la pila que el generador convirtió en variables.
     marco: Option<(i64, u64)>,
     promo: &'a BTreeSet<i64>,
+    /// Tipo con el que el C declara cada variable.
+    decl: BTreeMap<String, Ty>,
     /// Fin de los argumentos en la pila.
     techo: i64,
     lado: [Lado; 2],
@@ -279,6 +283,8 @@ struct Mundo<'a> {
     /// Cabeza que corresponde a cada bucle del C, por orden de aparición.
     parejas: &'a [Destino],
     lazo_c: usize,
+    /// Estado con el que retorna el original.
+    fin_o: Option<EstO>,
     orden_c: usize,
     /// Puntero al marco más bajo que se ha entregado.
     desde: i64,
@@ -299,9 +305,15 @@ const COPIA: usize = 1;
 /// no significa que sean distintos. De `f` se toman la dirección, la firma y qué bytes de la pila son variables;
 /// lo último solo orienta: si está mal, no se demuestra.
 pub fn demostrar_funcion(e: &dyn Entorno, f: &Func, c: &FuncionC, esf: Esfuerzo) -> R<Prueba> {
+    demostrar(e, f, c, esf, None)
+}
+fn demostrar(e: &dyn Entorno, f: &Func, c: &FuncionC, esf: Esfuerzo, mut resumen: Option<&mut Option<resumen::Resumen>>) -> R<Prueba> {
     let conv = e.convenio();
     if !matches!(conv.arq, Arq::X64 | Arq::Arm64) {
         return Err("arquitectura que aún no se trata".into());
+    }
+    if f.conv.go.is_some() {
+        return Err("convenio de Go, que aún no se demuestra".into());
     }
     if c.variadica {
         return Err("número variable de argumentos".into());
@@ -313,11 +325,16 @@ pub fn demostrar_funcion(e: &dyn Entorno, f: &Func, c: &FuncionC, esf: Esfuerzo)
     if !f.dudas.is_empty() || f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { .. })) {
         return Err("tiene saltos sin resolver o dudas al recuperarla".into());
     }
+    // Si C ve otros tipos que quien escribió el árbol, es un fallo de la herramienta: no se demuestra nada sobre él.
+    if let Some(x) = lev_nucleo::verificar::incoherencias(f, c).into_iter().next() {
+        return Err(x);
+    }
     let pistas = pistas(e, c)?;
     if !pistas.is_empty() && !esf.alcance.llamadas {
         return Err("hace llamadas".into());
     }
     let fl = Flujo::nuevo(e, f.dir, &pistas, esf.instrucciones)?;
+    fl.coteja(f)?;
     if !fl.lazos.is_empty() && !esf.alcance.bucles {
         return Err("tiene bucles".into());
     }
@@ -325,13 +342,10 @@ pub fn demostrar_funcion(e: &dyn Entorno, f: &Func, c: &FuncionC, esf: Esfuerzo)
     let mut hip = Hipotesis::default();
     let mut queda = esf.trabajo;
     for _ in 0..PASADAS {
-        let mut m = Mundo {
-            e, conv, g: grafo(conv), efectos: vec![], bytes: FxHashMap::default(), gemelas: FxHashMap::default(), pila: FxHashMap::default(), cocientes: FxHashMap::default(),
-            pedidas: vec![], iguales: vec![], atomos: vec![], canon: FxHashMap::default(), unir: hip.unir, queda, marco: c.marco, promo: &f.promovidas, techo: 0, lado: Default::default(), esf, hip, rehacer: false,
-            dentro: vec![], hay_sucesos: !fl.lazos.is_empty() || !pistas.is_empty(), suc: vec![], lazos: BTreeMap::new(), llamadas: FxHashMap::default(), pistas: &pistas, parejas: &parejas, lazo_c: 0, orden_c: 0,
-            desde: 0, propios: Regs::default(),
-        };
+        let mut m = Mundo::nuevo(e, c, &f.promovidas, esf, hip, queda, &pistas, &parejas);
+        m.hay_sucesos = !fl.lazos.is_empty() || !pistas.is_empty();
         let r = m.intentar(&fl, f, c);
+        if let (true, Some(x)) = (r.is_ok(), resumen.as_mut()) { **x = Some(m.resumen(&fl, m.fin_o.clone().as_ref())) }
         // Una unidad es alrededor de un microsegundo: lo que cuesta construir unos pocos nodos.
         queda = m.queda.saturating_sub(m.g.tam() as u64 / 4 + fl.orden.len() as u64);
         let rehacer = m.rehacer;
@@ -349,6 +363,19 @@ const POSIBLE: &str = "hay un caso posible, o que el modelo no descarta, en el q
 /// Motivo que no es un fallo de la demostración, sino que falta el C de una llamada.
 const FALTA: &str = "el C no hace una llamada";
 
+impl<'a> Mundo<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn nuevo(e: &'a dyn Entorno, c: &FuncionC, promo: &'a BTreeSet<i64>, esf: Esfuerzo, hip: Hipotesis, queda: u64, pistas: &'a FxHashMap<u64, Pista>, parejas: &'a [Destino]) -> Self {
+        let conv = e.convenio();
+        Mundo {
+            e, conv, g: grafo(conv), efectos: vec![], bytes: FxHashMap::default(), gemelas: FxHashMap::default(), pila: FxHashMap::default(), cocientes: FxHashMap::default(),
+            pedidas: vec![], iguales: vec![], atomos: vec![], canon: FxHashMap::default(), unir: hip.unir, queda, marco: c.marco, promo,
+            decl: c.params.iter().chain(&c.vars).cloned().chain(c.registros.iter().map(|r| (r.0.clone(), Ty::N(64)))).collect(),
+            techo: 0, lado: Default::default(), esf, hip, rehacer: false, dentro: vec![], hay_sucesos: false, suc: vec![], lazos: BTreeMap::new(), llamadas: FxHashMap::default(),
+            pistas, parejas, lazo_c: 0, orden_c: 0, fin_o: None, desde: 0, propios: Regs::default(),
+        }
+    }
+}
 impl Mundo<'_> {
     fn intentar(&mut self, fl: &Flujo, f: &Func, c: &FuncionC) -> R<Prueba> {
         let ps = f.parametros();
@@ -356,7 +383,8 @@ impl Mundo<'_> {
             return Err("los parámetros del C no son los de la firma".into());
         }
         let (conv, ret_pila) = (self.conv, self.conv.ret_pila);
-        self.techo = ps.iter().map(|p| if let Lugar::Pila(d) = p.0 { d + 8 } else { ret_pila }).max().unwrap_or(ret_pila).max(ret_pila);
+        // En Win64, también los 32 bytes que quien llama reserva para la función llamada.
+        self.techo = ps.iter().map(|p| if let Lugar::Pila(d) = p.0 { d + 8 } else { ret_pila }).max().unwrap_or(ret_pila).max(conv.pila0);
         let rsp = self.g.reg(conv.sp);
         // Dirección de retorno y argumentos, tal como estaban al entrar.
         let en_pila = |m: &mut Self, d: i64| -> Id {
@@ -387,6 +415,7 @@ impl Mundo<'_> {
             vars.insert(n.clone(), (v, *t));
         }
         let fin_o = self.original(fl)?;
+        self.fin_o = fin_o.clone();
         self.ajusta_formas(fl)?;
         if self.rehacer {
             return Err(String::new());
@@ -463,7 +492,7 @@ impl Mundo<'_> {
                     Ret::Entero(w) => ret(self, conv.ent, w, RET)?,
                     Ret::Flotante(w) => ret(self, conv.flot.ok_or("sin registro de coma flotante")?, w, RET)?,
                     Ret::Par => { ret(self, conv.ent, 64, RET)?; ret(self, conv.seg, 64, RET2)? }
-                    Ret::Nada if c.ret.is_none() && !c.par => {}
+                    Ret::Nada if c.ret.is_none() && !c.par && !c.par_doble => {}
                     _ => return Err("no se sabe qué devuelve".into()),
                 }
             }
@@ -486,10 +515,25 @@ impl Mundo<'_> {
         let mut casos: Vec<Guarda> = fin.iter().map(|e| e.guarda.clone()).collect();
         casos.extend(self.lazos.values().filter_map(|l| l.vuelta.as_ref()).map(|v| v.guarda.clone()));
         casos.extend(self.suc.iter().filter(|s| s.llamada.is_some()).map(|s| s.guarda.clone()));
-        let (a, nunca) = (self.alguna(&casos), self.k(0, 1));
-        // Con las primeras direcciones no hay memoria: quien siempre pasa por ahí siempre falla.
-        let nula = self.lado[ORIG].lect.iter().chain(&self.lado[ORIG].escr).any(|x| x.capa.is_none() && x.guarda.is_empty() && x.dir.base.is_empty() && x.dir.off < 0x1000);
-        if nula || a == nunca {
+        let (mut a, nunca) = (self.alguna(&casos), self.k(0, 1));
+        // En ese caso no puede fallar ninguna división por el camino, ni usarse una de las primeras direcciones, en
+        // las que no hay memoria.
+        let mut fallos: Vec<Guarda> = vec![];
+        for x in self.lado[ORIG].lect.iter().chain(&self.lado[ORIG].escr) {
+            if x.capa.is_none() && x.dir.base.is_empty() && x.dir.off < 0x1000 {
+                fallos.push(x.guarda.clone());
+            }
+        }
+        for ((hi, lo, d, signo), guarda, ..) in self.lado[ORIG].divs.clone() {
+            let c = self.no_falla(hi, lo, d, signo);
+            let mut g = guarda;
+            g.insert(self.no(c));
+            fallos.push(g);
+        }
+        let f = self.alguna(&fallos);
+        let f = self.no(f);
+        a = self.bin(B::And, a, f);
+        if a == nunca {
             return Err("el original falla con cualquier entrada".into());
         }
         match demostrar_hasta(&self.g, a, nunca, &[], &self.efectos, 100, &mut self.queda) {

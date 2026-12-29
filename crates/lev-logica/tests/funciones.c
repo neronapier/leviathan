@@ -24,6 +24,12 @@ int bits(u32 x) { return __builtin_popcount(x) + (x ? __builtin_ctz(x) : 32); }
 int largo(const char *s) { int n = 0; while (*s++) n++; return n; }
 int fuera(int x) { __asm__(""); return x; }
 void repone(volatile long *p) { *p = *p; }
+/* Fallan con cualquier entrada: no hay nada que demostrar. */
+int no_nula(int x) { return *(volatile int *)0 + x; }
+int no_entre_cero(int x) { int z = 0; __asm__("" : "+r"(z)); z = 0; return x / z; }
+void no_trampa(void) { __builtin_trap(); }
+/* Con una trampa propia, sí. */
+int trampa_a_veces(int x) { if (x > 5) __builtin_trap(); return x + 1; }
 /* Llamadas. */
 int llama(int x) { return fuera(x) + 1; }
 int dos(int a, int b) { int x = fuera(a); return x - fuera(b) * 2; }
@@ -47,4 +53,7 @@ void anidado(int *m, int f, int c) { for (int i = 0; i < f; i++) for (int j = 0;
 struct nodo *ultimo(struct nodo *l) { while (l->sig) l = l->sig; return l; }
 int bucle_llama(int n) { int s = 0; for (int i = 0; i < n; i++) s ^= fuera(i); return s; }
 void espera(volatile int *p) { while (*p) ; }
+#ifdef __MINGW32__
+void __main(void) {}
+#endif
 int main(void) { return 0; }
