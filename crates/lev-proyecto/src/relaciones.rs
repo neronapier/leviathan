@@ -3,7 +3,7 @@
 use crate::ancla::Ancla;
 use crate::grafo::Indice;
 use crate::material::*;
-use crate::proyecto::{self as p, ClaseTipo, Papel, Tipo, TipoCampo};
+use crate::proyecto::{self as p, Papel, Tipo, TipoCampo};
 use crate::tipos::UsoCampo;
 use lev_comun::grafo::{Certeza, Clase, Frontera, Fuente, Obra, Relacion, NADA};
 use rustc_hash::FxHashMap;
@@ -65,25 +65,27 @@ pub fn obra(i: &Indice, tipos: &[Tipo], campos: &[UsoCampo], modulos: &[p::Modul
     let nt: Vec<u32> = tipos.iter().zip(&id).map(|(t, i)| o.nodo(Clase::Tipo, &format!("t@{i}"), &t.nombre)).collect();
     let mut nc: Vec<Vec<u32>> = Vec::with_capacity(tipos.len());
     for (k, t) in tipos.iter().enumerate() {
+        let propia = matches!(t.clase, p::ClaseTipo::Propia { .. });
         nc.push(t.campos.iter().map(|c| {
             let x = o.nodo(Clase::Campo, &format!("k@{}+{:x}", id[k], c.desp), &format!("{}.{}", t.nombre, c.nombre));
-            o.une(nt[k], Relacion::Contiene, x, Deducida, Fuente::Accesos);
-            if let TipoCampo::Puntero(Some(a)) = c.tipo && let Some(a) = nt.get(a as usize) { o.une(x, Relacion::Usa, *a, Deducida, Fuente::Accesos) }
+            let de_quien = if propia { Fuente::Usuario } else { Fuente::Accesos };
+            o.une(nt[k], Relacion::Contiene, x, Deducida, de_quien);
+            if let TipoCampo::Puntero(Some(a)) = c.tipo && let Some(a) = nt.get(a as usize) { o.une(x, Relacion::Usa, *a, Deducida, de_quien) }
             x
         }).collect());
         let cz = certeza(t.certeza);
         if let Some(b) = t.base.and_then(|b| nt.get(b as usize)) { o.une(nt[k], Relacion::Hereda, *b, cz, Fuente::Datos) }
         // Lo que dice la tabla virtual.
-        if matches!(t.clase, ClaseTipo::Clase { .. }) { for m in t.metodos.iter().filter_map(|m| de(*m)) { o.une(nt[k], Relacion::Contiene, m, cz, Fuente::Datos) } }
+        if !t.tablas().is_empty() { for m in t.metodos.iter().filter_map(|m| de(*m)) { o.une(nt[k], Relacion::Contiene, m, cz, Fuente::Datos) } }
         for (r, papel) in &t.usos {
             let suyo = u.correccion.apuntan.iter().any(|a| a.0 == r.dir && a.1 == *papel);
             if let Some(x) = de(r.dir) { o.une(x, Relacion::Usa, nt[k], Deducida, if suyo { Fuente::Usuario } else { Fuente::Accesos }) }
         }
-        for (d, _) in &t.globales { if let Some(x) = en(*d) { o.une(x, Relacion::Usa, nt[k], Deducida, Fuente::Accesos) } }
+        for (d, c) in &t.globales { if let Some(x) = en(*d) { o.une(x, Relacion::Usa, nt[k], Deducida, if u.correccion.datos.iter().any(|a| (a.0, a.1) == (*d, *c)) { Fuente::Usuario } else { Fuente::Accesos }) } }
     }
     for c in campos {
         let t = c.tipo as usize;
-        let Some(k) = tipos[t].campos.iter().position(|x| x.desp <= c.desp && c.desp < x.desp + x.ancho as u64) else { continue };
+        let Some(k) = tipos[t].campos.iter().position(|x| x.desp <= c.desp && c.desp < x.desp + x.ancho as u64 * x.elementos.max(1) as u64) else { continue };
         o.une_veces(f[c.f as usize], if c.escribe { Relacion::Escribe } else { Relacion::Lee }, nc[t][k], Deducida, Fuente::Accesos, c.n);
     }
     // Quien usa un campo usa el tipo, aunque no lo reciba ni lo devuelva.

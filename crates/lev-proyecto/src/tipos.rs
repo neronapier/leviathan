@@ -4,7 +4,7 @@
 //! de una función a otra o se guarda en un campo (análisis de Steensgaard, casi lineal). Dos nodos cuyos
 //! accesos se contradicen no se funden, y un parámetro que su función nunca mira no une a quienes la llaman:
 //! así `void *` no mezcla tipos ajenos.
-use crate::ancla::Ancla;
+use crate::ancla::{Ancla, CampoPropio, Propia, QueHay};
 use crate::grafo::Indice;
 use crate::material::*;
 use crate::proyecto::*;
@@ -33,6 +33,8 @@ struct Nodo {
     apunta: BTreeMap<i64, u32>,
     /// Objeto que empieza en ese desplazamiento del propio.
     dentro: BTreeMap<i64, u32>,
+    /// La estructura del usuario que es.
+    propia: Option<u32>,
 }
 struct Union {
     padre: Vec<u32>,
@@ -54,6 +56,7 @@ impl Union {
     }
     /// Los accesos de ambos no caben en un mismo objeto.
     fn choca(&self, a: u32, b: u32) -> bool {
+        if self.distintas(a, b) { return true }
         let (a, b) = (&self.n[a as usize].campos, &self.n[b as usize].campos);
         let (a, b) = if a.len() <= b.len() { (a, b) } else { (b, a) };
         let mut mal = 0;
@@ -67,16 +70,26 @@ impl Union {
         }
         mal > 0
     }
+    /// Dos estructuras que el usuario distingue no son la misma.
+    fn distintas(&self, a: u32, b: u32) -> bool {
+        matches!((self.n[a as usize].propia, self.n[b as usize].propia), (Some(a), Some(b)) if a != b)
+    }
     fn funde(&mut self, a: u32, b: u32) {
+        self.funde_con(a, b, false)
+    }
+    /// `manda`: lo dice el usuario de una estructura suya, y los accesos de `a` y `b` no cuentan.
+    fn funde_con(&mut self, a: u32, b: u32, mut manda: bool) {
         let mut pila = vec![(a, b)];
         while let Some((a, b)) = pila.pop() {
             let (mut a, mut b) = (self.raiz(a), self.raiz(b));
-            if a == b || self.choca(a, b) { continue }
+            let manda = std::mem::take(&mut manda);
+            if a == b || self.choca(a, b) && (!manda || self.distintas(a, b)) { continue }
             let tam = |n: &Nodo| n.campos.len() + n.apunta.len() + n.dentro.len();
             if (tam(&self.n[a as usize]), b) < (tam(&self.n[b as usize]), a) { std::mem::swap(&mut a, &mut b) }
             self.padre[b as usize] = a;
             let x = std::mem::take(&mut self.n[b as usize]);
             let y = &mut self.n[a as usize];
+            y.propia = y.propia.or(x.propia);
             x.campos.into_iter().for_each(|(d, m)| *y.campos.entry(d).or_default() |= m);
             for (de, a) in [(x.apunta, &mut y.apunta), (x.dentro, &mut y.dentro)] {
                 for (d, h) in de {
@@ -248,14 +261,28 @@ pub fn con_usos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> (Ve
     let nodo_tab: Vec<u32> = tab.iter().map(|_| u.nuevo()).collect();
 
     // Primero lo que dice el usuario.
-    for (d, p, a) in &cor.apuntan {
-        let papel = |d: &u64, p: &Papel| i.pos.get(d).and_then(|k| match p { Papel::Parametro(p) => nod[*k as usize].param.get(*p as usize).copied(), Papel::Retorno => Some(nod[*k as usize].ret) });
-        let otro = match a {
+    let nodo_propia: Vec<u32> = cor.propias.iter().map(|p| { let k = u.nuevo(); u.n[k as usize].propia = Some(p.id); k }).collect();
+    let mut une = vec![];
+    for (p, k) in cor.propias.iter().zip(&nodo_propia) {
+        for c in p.campos.iter().filter(|c| c.elementos == 1) {
+            u.n[*k as usize].campos.insert(c.desp as i64, 1 << c.ancho.trailing_zeros());
+            if let QueHay::Puntero(Some(a)) = c.que { une.push((u.hijo(*k, c.desp as i64, true), a)) }
+        }
+    }
+    for (d, c, a) in &cor.datos { une.push((*glob.entry((*d, *c)).or_insert_with(|| u.nuevo()), *a)) }
+    let papel = |d: &u64, p: &Papel| i.pos.get(d).and_then(|k| match p { Papel::Parametro(p) => nod[*k as usize].param.get(*p as usize).copied(), Papel::Retorno => Some(nod[*k as usize].ret) });
+    une.extend(cor.apuntan.iter().filter_map(|(d, p, a)| Some((papel(d, p)?, *a))));
+    // Las suyas antes: a ellas se une lo que diga de lo demás.
+    une.sort_by_key(|x| !matches!(x.1, Ancla::Propia(_)));
+    let sobre: Vec<(u32, Ancla)> = cor.propias.iter().zip(&nodo_propia).filter_map(|(p, k)| Some((*k, p.sobre?))).collect();
+    for (x, a, manda) in sobre.iter().map(|x| (x.0, x.1, true)).chain(une.iter().map(|x| (x.0, x.1, matches!(x.1, Ancla::Propia(_))))) {
+        let otro = match &a {
             Ancla::Uso(d, p) => papel(d, p),
             Ancla::Global(d, c) => Some(*glob.entry((*d, *c)).or_insert_with(|| u.nuevo())),
             Ancla::Tabla(d) => tab_n.get(d).map(|k| nodo_tab[*k as usize]),
+            Ancla::Propia(n) => cor.propias.iter().position(|p| p.id == *n).map(|k| nodo_propia[k]),
         };
-        if let (Some(x), Some(y)) = (papel(d, p), otro) { u.funde(x, y) }
+        if let Some(y) = otro { u.funde_con(x, y, manda) }
     }
     // De lo más seguro a lo menos: si dos uniones se contradicen, vale la primera.
     for (f, x) in i.f.iter().zip(&nod) {
@@ -393,24 +420,30 @@ pub fn con_usos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> (Ve
         c.func.extend(v.func);
     }
 
+    let suyas: FxHashMap<u32, usize> = nodo_propia.iter().enumerate().map(|(k, v)| (u.raiz(*v), k)).collect();
     let raices: Vec<Vec<u32>> = nod.iter().map(|x| x.val.iter().map(|v| u.raiz(*v)).collect()).collect();
     // Estructura: algún campo más allá del principio. Se numeran por su primer uso.
     let mut ids: Vec<(u64, u32)> = vis.iter().filter(|(r, c)| {
         let f: BTreeSet<u32> = c.values().flat_map(|v| v.func.iter().take(8).copied()).collect();
-        c.keys().any(|d| *d > 0) && f.iter().any(|k| propias[*k as usize]) || clase.contains_key(r)
+        c.keys().any(|d| *d > 0) && f.iter().any(|k| propias[*k as usize]) || clase.contains_key(r) || suyas.contains_key(r)
     }).map(|(r, c)| (c.values().filter_map(|v| v.func.first()).min().map_or(0, |k| i.f[*k as usize].dir), *r)).collect();
-    ids.extend(clase.keys().filter(|r| !vis.contains_key(r)).map(|r| (0, *r)));
+    ids.extend(clase.keys().chain(suyas.keys().filter(|r| !clase.contains_key(r))).filter(|r| !vis.contains_key(r)).map(|r| (0, *r)));
     ids.sort_unstable();
     let num: FxHashMap<u32, u32> = ids.iter().enumerate().map(|(k, x)| (x.1, k as u32)).collect();
     let mut nombres = Unicos::default();
     // El nombre del usuario es suyo: ningún otro tipo lo usa, venga antes o después.
-    let mut unico = |s: String, suyo: bool| nombres.toma(&s, |r| suyo || !cor.nombres.iter().any(|n| n.1 == r));
+    let mut unico = |s: String, suyo: bool| nombres.toma(&s, |r| suyo || !cor.nombres.iter().map(|n| &n.1).chain(cor.propias.iter().map(|p| &p.nombre)).any(|n| n == r));
     let mut tipos: Vec<Tipo> = vec![];
     let mut de_tabla: FxHashMap<u32, u32> = FxHashMap::default();
     for (k, (_, r)) in ids.iter().enumerate() {
         let vacio = BTreeMap::new();
         let c = vis.get(r).unwrap_or(&vacio);
-        let (mut campos, tam_minimo) = campos(c, |d| u.n[*r as usize].apunta.get(&d).copied(), &u.padre, &num);
+        let (mut campos, mut tam_minimo) = campos(c, |d| u.n[*r as usize].apunta.get(&d).copied(), &u.padre, &num);
+        let propia = suyas.get(r).map(|k| &cor.propias[*k]);
+        if let Some(p) = propia {
+            campos = declarados(p, campos, c, |d| u.n[*r as usize].apunta.get(&d).map(|a| { let mut a = *a; while u.padre[a as usize] != a { a = u.padre[a as usize] } a }).and_then(|a| num.get(&a).copied()));
+            tam_minimo = tam_minimo.max(p.tam);
+        }
         let ts: Vec<u32> = clase.get(r).cloned().unwrap_or_default();
         // La más derivada da el nombre; si hay varias sin parentesco, ninguna.
         let jefe = ts.iter().copied().find(|t| ts.iter().all(|x| desciende(*t, *x)));
@@ -421,8 +454,8 @@ pub fn con_usos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> (Ve
         let mut gl = globales.remove(r).unwrap_or_default();
         gl.sort_unstable();
         let tablas: Vec<u64> = ts.iter().map(|t| tab[*t as usize].dir).collect();
-        let es = |a: &Ancla| a.esta_en(&us, &gl, &tablas);
-        let puesto = cor.nombres.iter().find(|n| es(&n.0)).map(|n| n.1.clone());
+        let es = |a: &Ancla| a.esta_en(&us, &gl, &tablas, propia.map(|p| p.id));
+        let puesto = cor.nombres.iter().find(|n| es(&n.0)).map(|n| n.1.clone()).or_else(|| propia.map(|p| p.nombre.clone()));
         let nombre = match &puesto {
             Some(n) => unico(n.clone(), true),
             None => unico(real.map_or_else(|| if ts.is_empty() { format!("estructura_{}", k + 1) } else { format!("clase_{}", k + 1) }, |s| s.replace("::", "_")), false),
@@ -434,17 +467,18 @@ pub fn con_usos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> (Ve
         c.values().flat_map(|v| &v.func).for_each(|f| *func.entry(*f).or_default() += 1);
         let mut ev = vec![];
         if puesto.is_some() { ev.push(Evidencia::de("su nombre lo ha puesto el usuario")) }
+        if propia.is_some() { ev.push(Evidencia::de("la ha definido el usuario")) }
         if let Some(t) = jefe { ev.push(Evidencia::en(tab[t as usize].dir, match real { Some(s) => format!("tabla virtual con información de tipos «{s}»"), None => "tabla de punteros a función guardada al principio del objeto".into() })) }
         let mut fv: Vec<_> = func.iter().map(|x| (std::cmp::Reverse(*x.1), *x.0)).collect();
         fv.sort();
         ev.extend(fv.iter().take(3).map(|(n, f)| Evidencia::en(i.f[*f as usize].dir, format!("{} usa {} de sus campos", i.f[*f as usize].nombre, n.0))));
-        let tr = tams.get(r).filter(|t| t.len() == 1).and_then(|t| t.first().copied()).filter(|t| *t >= tam_minimo);
-        if let Some(t) = tr { ev.push(Evidencia::de(format!("se reservan {t} bytes para ella"))) }
+        let tr = tams.get(r).filter(|t| t.len() == 1).and_then(|t| t.first().copied()).filter(|t| *t >= tam_minimo).or_else(|| propia.map(|p| tam_minimo.max(p.tam)));
+        if let Some(t) = tr.filter(|_| propia.is_none()) { ev.push(Evidencia::de(format!("se reservan {t} bytes para ella"))) }
         let certeza = if real.is_some() { Certeza::Hecho } else if func.len() > 1 { Certeza::Deducido } else { Certeza::Propuesto };
         conc.push(Conclusion { sujeto: Sujeto::Tipo(k as u32), tema: Tema::Tipo, texto: format!("{nombre}: {} campos vistos en {} funciones{}", campos.len(), func.len(), copias.get(r).map_or(String::new(), |n| format!("; {n} accesos en bloque sin interpretar"))), certeza, evidencia: ev });
         let metodos: BTreeSet<u64> = jefe.map_or(BTreeSet::new(), |t| tab[t as usize].metodos.iter().copied().collect());
         tipos.push(Tipo {
-            unidad: i.n, nombre, clase: if ts.is_empty() { ClaseTipo::Estructura } else { ClaseTipo::Clase { tablas: ts.iter().map(|t| tab[*t as usize].dir).collect() } },
+            unidad: i.n, nombre, clase: if let Some(p) = propia { ClaseTipo::Propia { id: p.id, tablas } } else if ts.is_empty() { ClaseTipo::Estructura } else { ClaseTipo::Clase { tablas: ts.iter().map(|t| tab[*t as usize].dir).collect() } },
             campos, tam_minimo, tam_reservado: tr, usos: us, globales: gl, metodos: metodos.into_iter().collect(), base: None, certeza,
         });
     }
@@ -470,6 +504,29 @@ pub fn con_usos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> (Ve
     }).collect();
     quien.sort_unstable();
     (tipos, quien)
+}
+
+/// Los campos que ha declarado el usuario, con lo que se ha visto en cada uno, y detrás de ellos los que no ha dicho.
+fn declarados(p: &Propia, vistos: Vec<Campo>, c: &BTreeMap<i64, Visto>, apunta: impl Fn(i64) -> Option<u32>) -> Vec<Campo> {
+    let largo = |c: &CampoPropio| c.ancho as u64 * c.elementos.max(1) as u64;
+    let mut r: Vec<Campo> = p.campos.iter().map(|x| {
+        let (mut l, mut e, mut f, mut otros) = (0, 0, BTreeSet::<u32>::new(), BTreeSet::new());
+        for v in c.range(x.desp as i64..(x.desp + largo(x)) as i64).map(|v| v.1) {
+            v.anchos.values().for_each(|n| { l += n.0; e += n.1 });
+            f.extend(&v.func);
+            otros.extend(v.anchos.keys().copied().filter(|a| *a != x.ancho));
+        }
+        let tipo = match x.que {
+            QueHay::Entero { con_signo } => TipoCampo::Entero { con_signo: Some(con_signo) },
+            QueHay::Flotante => TipoCampo::Flotante,
+            QueHay::Puntero(_) => TipoCampo::Puntero(if x.elementos == 1 { apunta(x.desp as i64) } else { None }),
+        };
+        Campo { desp: x.desp, ancho: x.ancho, tipo, serie: None, lecturas: l, escrituras: e, funciones: f.len() as u32, nombre: x.nombre.clone(), otros_anchos: otros.into_iter().collect(), elementos: x.elementos }
+    }).collect();
+    // Un campo visto a caballo de otro del usuario no entra: el código lo sigue leyendo por su desplazamiento.
+    r.extend(vistos.into_iter().filter(|v| !p.campos.iter().any(|x| v.desp < x.desp + largo(x) && x.desp < v.desp + v.ancho as u64) && !p.campos.iter().any(|x| x.nombre == v.nombre)));
+    r.sort_by_key(|c| c.desp);
+    r
 }
 
 /// Elige un ancho por campo y resuelve los solapes.
@@ -500,7 +557,7 @@ fn campos(c: &BTreeMap<i64, Visto>, apunta: impl Fn(i64) -> Option<u32>, padre: 
             else { TipoCampo::Entero { con_signo: match (nat(Naturaleza::ConSigno), nat(Naturaleza::SinSigno)) { (a, b) if a > b => Some(true), (a, b) if b > a => Some(false), _ => None } } };
         Campo {
             desp: d as u64, ancho: w, tipo, serie: x.escala, lecturas: x.anchos.values().map(|n| n.0).sum(), escrituras: x.anchos.values().map(|n| n.1).sum(),
-            funciones: x.func.len() as u32, nombre: format!("campo_{d:x}"), otros_anchos: x.anchos.keys().copied().filter(|a| *a != w).collect(),
+            funciones: x.func.len() as u32, nombre: format!("campo_{d:x}"), otros_anchos: x.anchos.keys().copied().filter(|a| *a != w).collect(), elementos: 1,
         }
     }).collect();
     (r, fin)

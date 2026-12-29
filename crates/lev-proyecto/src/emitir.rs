@@ -305,8 +305,9 @@ pub fn cabecera_tipos(ts: &[Tipo], usados: bool) -> String {
                 TipoCampo::Flotante => if c.ancho == 4 { "float " } else { "double " }.into(),
                 TipoCampo::Entero { con_signo } => format!("{}int{}_t ", if *con_signo == Some(true) { "" } else { "u" }, c.ancho as u32 * 8),
             };
-            let _ = writeln!(s, "    {ty}{}; /* +{:#x}: {} lecturas, {} escrituras, {} funciones{}{} */", c.nombre, c.desp, c.lecturas, c.escrituras, c.funciones, c.serie.map_or(String::new(), |e| format!("; serie de paso {e}")), if c.otros_anchos.is_empty() { String::new() } else { format!("; también con {:?} bytes", c.otros_anchos) });
-            d = c.desp + c.ancho as u64;
+            let veces = if c.elementos > 1 { format!("[{}]", c.elementos) } else { String::new() };
+            let _ = writeln!(s, "    {ty}{}{veces}; /* +{:#x}: {} lecturas, {} escrituras, {} funciones{}{} */", c.nombre, c.desp, c.lecturas, c.escrituras, c.funciones, c.serie.map_or(String::new(), |e| format!("; serie de paso {e}")), if c.otros_anchos.is_empty() { String::new() } else { format!("; también con {:?} bytes", c.otros_anchos) });
+            d = c.desp + c.ancho as u64 * c.elementos.max(1) as u64;
         }
         if let Some(n) = t.tam_reservado.filter(|n| *n > d) { let _ = writeln!(s, "    uint8_t relleno_{d:x}[{:#x}];", n - d); d = n }
         if d == 0 { let _ = writeln!(s, "    uint8_t vacio;"); }

@@ -120,6 +120,22 @@ impl Contraste {
         }
         x.escribir(&f.id)
     }
+    /// Una estructura nueva, o una de las que hay con algo cambiado.
+    fn definicion(&mut self, p: &Programa, n: usize) -> String {
+        let t = if self.azar.n(2) == 0 { self.azar.uno(&p.tipos) } else { None };
+        let mut v: Vec<String> = match t {
+            Some(t) => leviathan::correcciones::definicion(t, &p.tipos).lines().map(String::from).collect(),
+            None => vec![format!("struct ficha_{n} {{"), format!("struct ficha_{n} *otra_{n};"), "}".into()],
+        };
+        for k in 0..1 + self.azar.n(4) {
+            let sitio = 1 + self.azar.n(v.len() - 1);
+            let que = ["int", "unsigned char", "double", "int64_t", "void *", "unsigned short"][self.azar.n(6)];
+            let lista = if self.azar.n(4) == 0 { format!("[{}]", 1 + self.azar.n(20)) } else { String::new() };
+            v.insert(sitio, format!("{que} nuevo_{n}_{k}{lista};"));
+            if v.len() > 4 && self.azar.n(3) == 0 { let k = 1 + self.azar.n(v.len() - 2); v.remove(k); }
+        }
+        v.join("\n")
+    }
     /// Hace una corrección al azar y repite solo lo afectado.
     pub fn corregir(&mut self, a: &Abierto) -> (Abierto, Paso) {
         let ps = programas(a);
@@ -128,7 +144,7 @@ impl Contraste {
             let Some(&(p, _)) = self.azar.uno(&ps) else { break };
             self.n += 1;
             let n = self.n;
-            let r = match self.azar.n(20) {
+            let r = match self.azar.n(24) {
                 0..=3 => {
                     let f = &p.funciones[self.azar.n(p.funciones.len())];
                     que = format!("{} pasa a llamarse calcula_{n}", f.id);
@@ -151,18 +167,31 @@ impl Contraste {
                     let mut hecho = String::new();
                     let r = persistencia::corregir(&self.dir, |c| {
                         let Some(m) = c.programas.get_mut(&p.huella) else { return Err(String::new()) };
-                        let n = m.funciones.len() + m.datos.len() + m.tipos.len();
+                        let n = m.funciones.len() + m.datos.len() + m.tipos.len() + m.estructuras.len() + m.tipos_de_datos.len();
                         if n == 0 { return Err(String::new()) }
                         let k = k % n;
-                        let clave = m.funciones.keys().chain(m.datos.keys()).chain(m.tipos.keys()).nth(k).cloned().unwrap();
+                        let clave = m.funciones.keys().chain(m.datos.keys()).chain(m.tipos.keys()).chain(m.estructuras.keys()).chain(m.tipos_de_datos.keys()).nth(k).cloned().unwrap();
                         m.funciones.remove(&clave);
                         m.datos.remove(&clave);
                         m.tipos.remove(&clave);
+                        m.estructuras.remove(&clave);
+                        m.tipos_de_datos.remove(&clave);
                         hecho = format!("se quita lo corregido en {clave}");
                         Ok(())
                     });
                     que = hecho;
                     r
+                }
+                9 | 10 => {
+                    let t = self.definicion(p, n);
+                    que = format!("se define {t}");
+                    persistencia::corregir(&self.dir, |c| c.definir(p, &t).map(|_| ()))
+                }
+                11 => {
+                    let (Some(g), Some(t)) = (self.azar.uno(&p.globales), self.azar.uno(&p.tipos)) else { continue };
+                    let t = format!("struct {}{}", t.nombre, if self.azar.n(2) == 0 { "" } else { " *" });
+                    que = format!("el dato {} es {t}", g.nombre);
+                    persistencia::corregir(&self.dir, |c| c.tipar_dato(p, g.dir, &t))
                 }
                 _ => {
                     let f = p.funciones[self.azar.n(p.funciones.len())].clone();
