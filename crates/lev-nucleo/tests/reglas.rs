@@ -85,3 +85,19 @@ fn ver(g: &Grafo, i: Id) -> String {
         n => format!("{}:{}({})", format!("{n:?}").split('(').nth(1).unwrap_or("").split(',').next().unwrap(), g.w(i), hijos(n).into_iter().map(|h| ver(g, h)).collect::<Vec<_>>().join(", ")),
     }
 }
+
+/// Con cada valor usado dos veces en el siguiente hay 2^n caminos: las reglas no pueden bajar por todos.
+#[test]
+fn los_nodos_compartidos_no_se_repiten() {
+    let mut g = Grafo::default();
+    let (r, k) = (g.reg(Reg(0)), g.k(0xffff, 64));
+    let mut x = g.bin(B::And, r, k);
+    for n in 0..200 {
+        let k = g.k(0x9e37_79b9_7f4a_7c15 ^ n, 64);
+        let y = g.bin(B::Mul, x, k);
+        x = g.bin(if n % 2 == 0 { B::Xor } else { B::Add }, x, y);
+    }
+    let bajo = simple::un(&mut g, U::Trunc, x, 32);
+    assert_eq!(g.w(bajo), 32);
+    assert!(g.tam() < 5_000, "{}", g.tam());
+}
