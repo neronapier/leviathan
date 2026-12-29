@@ -12,6 +12,8 @@ pub struct Modulo {
     /// La función del módulo, como expresión.
     pub texto: String,
     pub parametros: &'static [&'static str],
+    /// Cómo llama a los módulos que pide, y el número de cada uno.
+    pub pide: Vec<(String, String)>,
 }
 
 struct Busca<'t> {
@@ -26,7 +28,7 @@ pub fn buscar(p: &Program, t: &str) -> Vec<Modulo> {
     b.v
 }
 
-fn clave(k: &PropertyKey) -> Option<String> {
+pub fn clave(k: &PropertyKey) -> Option<String> {
     match k {
         PropertyKey::StaticIdentifier(x) => Some(x.name.to_string()),
         PropertyKey::StaticStringLiteral(x) => x.value.as_str().map(String::from),
@@ -117,7 +119,7 @@ impl Busca<'_> {
             k += 1;
             ruta = format!("{k}/{base}");
         }
-        self.v.push(Modulo { id, ruta, origen, texto: format!("({}{f})", if metodo { "function" } else { "" }), parametros });
+        self.v.push(Modulo { id, ruta, origen, texto: format!("({}{f})", if metodo { "function" } else { "" }), parametros, pide: vec![] });
     }
     /// webpack: `{123: (module, exports, require) => {…}}`; browserify: `{1: [function (require, module, exports) {…}, {"./a": 2}]}`.
     fn tabla(&mut self, o: &ObjectExpression) -> bool {
@@ -152,6 +154,9 @@ impl Busca<'_> {
                     if funcion(e).is_some() {
                         let n = nombres.get(&k).map_or_else(|| k.clone(), |n| format!("{}_{k}", n.trim_end_matches(".js")));
                         self.suma(k, &n, Valor::Exp(e), "browserify", &["require", "module", "exports"]);
+                        if let (ArrayExpressionElement::ObjectExpression(d), Some(m)) = (&a.elements[1], self.v.last_mut()) {
+                            m.pide = d.properties.iter().filter_map(|x| match x { ObjectPropertyKind::ObjectProperty(x) => match &x.value { Expression::NumericLiteral(i) => Some((clave(&x.key)?, i.value.to_string())), _ => None }, _ => None }).collect();
+                        }
                     }
                 },
                 e => self.suma(k.clone(), &k, e, "webpack", &["module", "exports", "__webpack_require__"]),

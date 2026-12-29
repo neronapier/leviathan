@@ -42,6 +42,11 @@ fn decompilar(programa: &str, arq: &str, pelado: bool) -> Caso {
     assert!(mal.is_empty(), "{nombre}: {} incorrectas\n{}", mal.len(), mal.join("\n"));
     let mudas: Vec<_> = inf.iter().filter(|i| i.nivel < Nivel::N2 && i.limitaciones.is_empty()).map(|i| &i.nombre).collect();
     assert!(mudas.is_empty(), "{nombre}: sin motivo {mudas:?}");
+    // Si no se sabe con qué convenio se la llama, se dice y no pasa de N1, también cuando el C lleva tipos.
+    let dudosas: std::collections::BTreeSet<String> = go.funciones.iter().filter(|f| f.1.abi == AbiGo::Desconocida).map(|f| format!("0x{:x}", f.0)).collect();
+    let calladas: Vec<_> = inf.iter().filter(|i| dudosas.contains(&i.direccion) && i.nivel > Nivel::N0)
+        .filter(|i| i.nivel > Nivel::N1 || !i.limitaciones.iter().any(|l| l.starts_with("Go: rutina de"))).map(|i| &i.nombre).collect();
+    assert!(!dudosas.is_empty() && calladas.is_empty(), "{nombre}: convenio desconocido sin aviso {calladas:?}");
     let n2 = inf.iter().filter(|i| i.nivel >= Nivel::N2).count();
     println!("{nombre}: {} funciones, {n2} comprobadas", inf.len());
     // Que no haya incorrectas no puede salir de no comprobar nada.

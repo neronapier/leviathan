@@ -1,0 +1,3920 @@
+# Generado por examples/tablas_v8.rs con las fuentes y el binario oficiales de Node 24.24.0. No se edita a mano.
+[version]
+13.6.233.17
+[serie]
+espacio.kReadOnlyHeap	0
+espacio.kOld	1
+espacio.kCode	2
+espacio.kTrusted	3
+kNewObject	0
+kBackref	4
+kReadOnlyHeapRef	5
+kStartupObjectCache	6
+kRootArray	7
+kAttachedReference	8
+kSharedHeapObjectCache	9
+kNop	10
+kSynchronize	11
+kVariableRepeatRoot	12
+kOffHeapBackingStore	13
+kOffHeapResizableBackingStore	14
+kEmbedderFieldsData	15
+kApiWrapperFieldsData	16
+kVariableRawData	17
+kApiReference	18
+kExternalReference	19
+kSandboxedApiReference	20
+kSandboxedExternalReference	21
+kSandboxedRawExternalReference	22
+kClearedWeakReference	23
+kWeakPrefix	24
+kRegisterPendingForwardRef	25
+kResolvePendingForwardRef	26
+kNewContextlessMetaMap	27
+kNewContextfulMetaMap	28
+kIndirectPointerPrefix	29
+kInitializeSelfIndirectPointer	30
+kAllocateJSDispatchEntry	31
+kJSDispatchEntry	32
+kProtectedPointerPrefix	33
+kRootArrayConstants	64
+kFixedRawData	96
+kFixedRepeatRoot	128
+kHotObject	144
+[constantes]
+registro0	-7
+manejador	4
+[raices]
+free_space_map
+one_pointer_filler_map
+two_pointer_filler_map
+uninitialized_value
+undefined_value
+the_hole_value
+null_value
+true_value
+false_value
+empty_string	"
+meta_map
+byte_array_map
+fixed_array_map
+fixed_cow_array_map
+fixed_double_array_map
+hash_table_map
+symbol_map
+seq_one_byte_string_map
+internalized_one_byte_string_map
+scope_info_map
+shared_function_info_map
+instruction_stream_map
+cell_map
+global_property_cell_map
+foreign_map
+heap_number_map
+transition_array_map
+feedback_vector_map
+empty_scope_info
+empty_fixed_array
+empty_descriptor_array
+arguments_marker
+exception
+termination_exception
+optimized_out
+stale_register
+property_cell_hole_value
+hash_table_hole_value
+promise_hole_value
+script_context_table_map
+closure_feedback_cell_array_map
+feedback_metadata_map
+array_list_map
+bigint_map
+object_boilerplate_description_map
+bytecode_array_map
+code_map
+coverage_info_map
+dictionary_template_info_map
+global_dictionary_map
+global_context_side_property_cell_map
+many_closures_cell_map
+mega_dom_handler_map
+module_info_map
+name_dictionary_map
+no_closures_cell_map
+number_dictionary_map
+one_closure_cell_map
+ordered_hash_map_map
+ordered_hash_set_map
+name_to_index_hash_table_map
+registered_symbol_table_map
+ordered_name_dictionary_map
+preparse_data_map
+property_array_map
+accessor_info_map
+regexp_match_info_map
+regexp_data_map
+atom_regexp_data_map
+ir_regexp_data_map
+simple_number_dictionary_map
+small_ordered_hash_map_map
+small_ordered_hash_set_map
+small_ordered_name_dictionary_map
+source_text_module_map
+swiss_name_dictionary_map
+synthetic_module_map
+wasm_import_data_map
+wasm_capi_function_data_map
+wasm_continuation_object_map
+wasm_dispatch_table_map
+wasm_exported_function_data_map
+wasm_internal_function_map
+wasm_func_ref_map
+wasm_js_function_data_map
+wasm_null_map
+wasm_resume_data_map
+wasm_suspender_object_map
+wasm_trusted_instance_data_map
+wasm_type_info_map
+weak_fixed_array_map
+weak_array_list_map
+ephemeron_hash_table_map
+embedder_data_array_map
+weak_cell_map
+trusted_fixed_array_map
+trusted_weak_fixed_array_map
+trusted_byte_array_map
+protected_fixed_array_map
+protected_weak_fixed_array_map
+interpreter_data_map
+shared_function_info_wrapper_map
+trusted_foreign_map
+seq_two_byte_string_map
+cons_two_byte_string_map
+cons_one_byte_string_map
+thin_two_byte_string_map
+thin_one_byte_string_map
+sliced_two_byte_string_map
+sliced_one_byte_string_map
+external_two_byte_string_map
+external_one_byte_string_map
+internalized_two_byte_string_map
+external_internalized_two_byte_string_map
+external_internalized_one_byte_string_map
+uncached_external_internalized_two_byte_string_map
+uncached_external_internalized_one_byte_string_map
+uncached_external_two_byte_string_map
+uncached_external_one_byte_string_map
+shared_seq_one_byte_string_map
+shared_seq_two_byte_string_map
+shared_external_one_byte_string_map
+shared_external_two_byte_string_map
+shared_uncached_external_one_byte_string_map
+shared_uncached_external_two_byte_string_map
+undefined_map
+null_map
+boolean_map
+hole_map
+js_shared_array_map
+js_atomics_mutex_map
+js_atomics_condition_map
+empty_enum_cache
+empty_property_array
+empty_byte_array
+empty_object_boilerplate_description
+empty_array_boilerplate_description
+empty_closure_feedback_cell_array
+empty_slow_element_dictionary
+empty_ordered_hash_map
+empty_ordered_hash_set
+empty_feedback_metadata
+empty_property_dictionary
+empty_ordered_property_dictionary
+empty_swiss_property_dictionary
+noop_interceptor_info
+empty_array_list
+empty_weak_fixed_array
+empty_weak_array_list
+invalid_prototype_validity_cell
+many_closures_cell
+nan_value
+hole_nan_value
+infinity_value
+minus_zero_value
+minus_infinity_value
+max_safe_integer
+max_uint_32
+smi_min_value
+smi_max_value_plus_one
+single_character_string_table
+self_reference_marker
+basic_block_counters_marker
+global_this_binding_scope_info
+empty_function_scope_info
+native_scope_info
+shadow_realm_scope_info
+empty_symbol_table
+hash_seed
+wasm_null_padding
+wasm_null
+prototype_string	"prototype
+name_string	"name
+enumerable_string	"enumerable
+configurable_string	"configurable
+value_string	"value
+writable_string	"writable
+adoptText_string	"adoptText
+approximatelySign_string	"approximatelySign
+baseName_string	"baseName
+accounting_string	"accounting
+breakType_string	"breakType
+calendars_string	"calendars
+cardinal_string	"cardinal
+caseFirst_string	"caseFirst
+ceil_string	"ceil
+compare_string	"compare
+collation_string	"collation
+collations_string	"collations
+compact_string	"compact
+compactDisplay_string	"compactDisplay
+currency_string	"currency
+currencyDisplay_string	"currencyDisplay
+currencySign_string	"currencySign
+dateStyle_string	"dateStyle
+dateTimeField_string	"dateTimeField
+dayPeriod_string	"dayPeriod
+daysDisplay_string	"daysDisplay
+decimal_string	"decimal
+dialect_string	"dialect
+digital_string	"digital
+direction_string	"direction
+endRange_string	"endRange
+engineering_string	"engineering
+exceptZero_string	"exceptZero
+expand_string	"expand
+exponentInteger_string	"exponentInteger
+exponentMinusSign_string	"exponentMinusSign
+exponentSeparator_string	"exponentSeparator
+fallback_string	"fallback
+first_string	"first
+firstDay_string	"firstDay
+firstDayOfWeek_string	"firstDayOfWeek
+floor_string	"floor
+format_string	"format
+fraction_string	"fraction
+fractionalDigits_string	"fractionalDigits
+fractionalSecond_string	"fractionalSecond
+full_string	"full
+granularity_string	"granularity
+grapheme_string	"grapheme
+group_string	"group
+h11_string	"h11
+h12_string	"h12
+h23_string	"h23
+h24_string	"h24
+halfCeil_string	"halfCeil
+halfEven_string	"halfEven
+halfExpand_string	"halfExpand
+halfFloor_string	"halfFloor
+halfTrunc_string	"halfTrunc
+hour12_string	"hour12
+hourCycle_string	"hourCycle
+hourCycles_string	"hourCycles
+hoursDisplay_string	"hoursDisplay
+ideo_string	"ideo
+ignorePunctuation_string	"ignorePunctuation
+Invalid_Date_string	"Invalid Date
+integer_string	"integer
+isWordLike_string	"isWordLike
+kana_string	"kana
+language_string	"language
+languageDisplay_string	"languageDisplay
+lessPrecision_string	"lessPrecision
+letter_string	"letter
+list_string	"list
+literal_string	"literal
+locale_string	"locale
+loose_string	"loose
+lower_string	"lower
+ltr_string	"ltr
+maximumFractionDigits_string	"maximumFractionDigits
+maximumSignificantDigits_string	"maximumSignificantDigits
+microsecondsDisplay_string	"microsecondsDisplay
+millisecondsDisplay_string	"millisecondsDisplay
+min2_string	"min2
+minimalDays_string	"minimalDays
+minimumFractionDigits_string	"minimumFractionDigits
+minimumIntegerDigits_string	"minimumIntegerDigits
+minimumSignificantDigits_string	"minimumSignificantDigits
+minus_0	"-0
+minusSign_string	"minusSign
+minutesDisplay_string	"minutesDisplay
+monthsDisplay_string	"monthsDisplay
+morePrecision_string	"morePrecision
+nan_string	"nan
+nanosecondsDisplay_string	"nanosecondsDisplay
+narrowSymbol_string	"narrowSymbol
+negative_string	"negative
+never_string	"never
+none_string	"none
+notation_string	"notation
+normal_string	"normal
+numberingSystem_string	"numberingSystem
+numberingSystems_string	"numberingSystems
+numeric_string	"numeric
+ordinal_string	"ordinal
+percentSign_string	"percentSign
+plusSign_string	"plusSign
+quarter_string	"quarter
+region_string	"region
+relatedYear_string	"relatedYear
+roundingMode_string	"roundingMode
+roundingPriority_string	"roundingPriority
+rtl_string	"rtl
+scientific_string	"scientific
+secondsDisplay_string	"secondsDisplay
+segment_string	"segment
+SegmentIterator_string	"Segment Iterator
+Segments_string	"Segments
+sensitivity_string	"sensitivity
+sep_string	"sep
+shared_string	"shared
+signDisplay_string	"signDisplay
+standard_string	"standard
+startRange_string	"startRange
+strict_string	"strict
+stripIfInteger_string	"stripIfInteger
+style_string	"style
+term_string	"term
+textInfo_string	"textInfo
+timeStyle_string	"timeStyle
+timeZones_string	"timeZones
+timeZoneName_string	"timeZoneName
+trailingZeroDisplay_string	"trailingZeroDisplay
+trunc_string	"trunc
+two_digit_string	"2-digit
+type_string	"type
+unknown_string	"unknown
+upper_string	"upper
+usage_string	"usage
+useGrouping_string	"useGrouping
+unitDisplay_string	"unitDisplay
+weekday_string	"weekday
+weekend_string	"weekend
+weeksDisplay_string	"weeksDisplay
+weekInfo_string	"weekInfo
+yearName_string	"yearName
+yearsDisplay_string	"yearsDisplay
+ascii_nul_string	"\0
+ascii_soh_string	"\x01
+ascii_stx_string	"\x02
+ascii_etx_string	"\x03
+ascii_eot_string	"\x04
+ascii_enq_string	"\x05
+ascii_ack_string	"\x06
+ascii_bel_string	"\a
+ascii_bs_string	"\b
+ascii_ht_string	"\t
+ascii_lf_string	"\n
+ascii_vt_string	"\v
+ascii_ff_string	"\f
+ascii_cr_string	"\r
+ascii_so_string	"\x0e
+ascii_si_string	"\x0f
+ascii_dle_string	"\x10
+ascii_dc1_string	"\x11
+ascii_dc2_string	"\x12
+ascii_dc3_string	"\x13
+ascii_dc4_string	"\x14
+ascii_nak_string	"\x15
+ascii_syn_string	"\x16
+ascii_etb_string	"\x17
+ascii_can_string	"\x18
+ascii_em_string	"\x19
+ascii_sub_string	"\x1a
+ascii_esc_string	"\x1b
+ascii_fs_string	"\x1c
+ascii_gs_string	"\x1d
+ascii_rs_string	"\x1e
+ascii_us_string	"\x1f
+space_string	" 
+exclamation_mark_string	"!
+double_quotes_string	"\"
+hash_string	"#
+dollar_string	"$
+percent_sign_string	"%
+ampersand_string	"&
+single_quote_string	"\'
+open_parenthesis_string	"(
+close_parenthesis_string	")
+asterisk_string	"*
+plus_string	"+
+comma_string	",
+minus_string	"-
+dot_string	".
+slash_string	"/
+zero_string	"0
+one_string	"1
+two_string	"2
+three_string	"3
+four_string	"4
+five_string	"5
+six_string	"6
+seven_string	"7
+eight_string	"8
+nine_string	"9
+colon_string	":
+semicolon_string	";
+less_than_string	"<
+equals_string	"=
+greater_than_string	">
+question_mark_string	"?
+at_sign_string	"@
+A_string	"A
+B_string	"B
+C_string	"C
+D_string	"D
+E_string	"E
+F_string	"F
+G_string	"G
+H_string	"H
+I_string	"I
+J_string	"J
+K_string	"K
+L_string	"L
+M_string	"M
+N_string	"N
+O_string	"O
+P_string	"P
+Q_string	"Q
+R_string	"R
+S_string	"S
+T_string	"T
+U_string	"U
+V_string	"V
+W_string	"W
+X_string	"X
+Y_string	"Y
+Z_string	"Z
+open_bracket_string	"[
+backslash_string	"\\
+close_bracket_string	"]
+caret_string	"^
+underscore_string	"_
+backtick_string	"`
+a_string	"a
+b_string	"b
+c_string	"c
+d_string	"d
+e_string	"e
+f_string	"f
+g_string	"g
+h_string	"h
+i_string	"i
+j_string	"j
+k_string	"k
+l_string	"l
+m_string	"m
+n_string	"n
+o_string	"o
+p_string	"p
+q_string	"q
+r_string	"r
+s_string	"s
+t_string	"t
+u_string	"u
+v_string	"v
+w_string	"w
+x_string	"x
+y_string	"y
+z_string	"z
+open_brace_string	"{
+pipe_string	"|
+close_brace_string	"}
+tilde_string	"~
+ascii_del_string	"\x7f
+latin1_80_string	"\x80
+latin1_81_string	"\x81
+latin1_82_string	"\x82
+latin1_83_string	"\x83
+latin1_84_string	"\x84
+latin1_85_string	"\x85
+latin1_86_string	"\x86
+latin1_87_string	"\x87
+latin1_88_string	"\x88
+latin1_89_string	"\x89
+latin1_8a_string	"\x8a
+latin1_8b_string	"\x8b
+latin1_8c_string	"\x8c
+latin1_8d_string	"\x8d
+latin1_8e_string	"\x8e
+latin1_8f_string	"\x8f
+latin1_90_string	"\x90
+latin1_91_string	"\x91
+latin1_92_string	"\x92
+latin1_93_string	"\x93
+latin1_94_string	"\x94
+latin1_95_string	"\x95
+latin1_96_string	"\x96
+latin1_97_string	"\x97
+latin1_98_string	"\x98
+latin1_99_string	"\x99
+latin1_9a_string	"\x9a
+latin1_9b_string	"\x9b
+latin1_9c_string	"\x9c
+latin1_9d_string	"\x9d
+latin1_9e_string	"\x9e
+latin1_9f_string	"\x9f
+latin1_a0_string	"\xa0
+latin1_a1_string	"\xa1
+latin1_a2_string	"\xa2
+latin1_a3_string	"\xa3
+latin1_a4_string	"\xa4
+latin1_a5_string	"\xa5
+latin1_a6_string	"\xa6
+latin1_a7_string	"\xa7
+latin1_a8_string	"\xa8
+latin1_a9_string	"\xa9
+latin1_aa_string	"\xaa
+latin1_ab_string	"\xab
+latin1_ac_string	"\xac
+latin1_ad_string	"\xad
+latin1_ae_string	"\xae
+latin1_af_string	"\xaf
+latin1_b0_string	"\xb0
+latin1_b1_string	"\xb1
+latin1_b2_string	"\xb2
+latin1_b3_string	"\xb3
+latin1_b4_string	"\xb4
+latin1_b5_string	"\xb5
+latin1_b6_string	"\xb6
+latin1_b7_string	"\xb7
+latin1_b8_string	"\xb8
+latin1_b9_string	"\xb9
+latin1_ba_string	"\xba
+latin1_bb_string	"\xbb
+latin1_bc_string	"\xbc
+latin1_bd_string	"\xbd
+latin1_be_string	"\xbe
+latin1_bf_string	"\xbf
+latin1_c0_string	"\xc0
+latin1_c1_string	"\xc1
+latin1_c2_string	"\xc2
+latin1_c3_string	"\xc3
+latin1_c4_string	"\xc4
+latin1_c5_string	"\xc5
+latin1_c6_string	"\xc6
+latin1_c7_string	"\xc7
+latin1_c8_string	"\xc8
+latin1_c9_string	"\xc9
+latin1_ca_string	"\xca
+latin1_cb_string	"\xcb
+latin1_cc_string	"\xcc
+latin1_cd_string	"\xcd
+latin1_ce_string	"\xce
+latin1_cf_string	"\xcf
+latin1_d0_string	"\xd0
+latin1_d1_string	"\xd1
+latin1_d2_string	"\xd2
+latin1_d3_string	"\xd3
+latin1_d4_string	"\xd4
+latin1_d5_string	"\xd5
+latin1_d6_string	"\xd6
+latin1_d7_string	"\xd7
+latin1_d8_string	"\xd8
+latin1_d9_string	"\xd9
+latin1_da_string	"\xda
+latin1_db_string	"\xdb
+latin1_dc_string	"\xdc
+latin1_dd_string	"\xdd
+latin1_de_string	"\xde
+latin1_df_string	"\xdf
+latin1_e0_string	"\xe0
+latin1_e1_string	"\xe1
+latin1_e2_string	"\xe2
+latin1_e3_string	"\xe3
+latin1_e4_string	"\xe4
+latin1_e5_string	"\xe5
+latin1_e6_string	"\xe6
+latin1_e7_string	"\xe7
+latin1_e8_string	"\xe8
+latin1_e9_string	"\xe9
+latin1_ea_string	"\xea
+latin1_eb_string	"\xeb
+latin1_ec_string	"\xec
+latin1_ed_string	"\xed
+latin1_ee_string	"\xee
+latin1_ef_string	"\xef
+latin1_f0_string	"\xf0
+latin1_f1_string	"\xf1
+latin1_f2_string	"\xf2
+latin1_f3_string	"\xf3
+latin1_f4_string	"\xf4
+latin1_f5_string	"\xf5
+latin1_f6_string	"\xf6
+latin1_f7_string	"\xf7
+latin1_f8_string	"\xf8
+latin1_f9_string	"\xf9
+latin1_fa_string	"\xfa
+latin1_fb_string	"\xfb
+latin1_fc_string	"\xfc
+latin1_fd_string	"\xfd
+latin1_fe_string	"\xfe
+latin1_ff_string	"\xff
+add_string	"add
+AggregateError_string	"AggregateError
+alphabet_string	"alphabet
+always_string	"always
+anonymous_string	"anonymous
+apply_string	"apply
+Arguments_string	"Arguments
+arguments_string	"arguments
+arguments_to_string	"[object Arguments]
+Array_string	"Array
+array_to_string	"[object Array]
+ArrayBuffer_string	"ArrayBuffer
+ArrayIterator_string	"Array Iterator
+as_string	"as
+assert_string	"assert
+async_string	"async
+AtomicsCondition_string	"Atomics.Condition
+AtomicsMutex_string	"Atomics.Mutex
+auto_string	"auto
+BigInt_string	"BigInt
+bigint_string	"bigint
+BigInt64Array_string	"BigInt64Array
+BigUint64Array_string	"BigUint64Array
+bind_string	"bind
+blank_string	"blank
+Boolean_string	"Boolean
+boolean_string	"boolean
+boolean_to_string	"[object Boolean]
+bound__string	"bound 
+buffer_string	"buffer
+byte_length_string	"byteLength
+byte_offset_string	"byteOffset
+CompileError_string	"CompileError
+calendar_string	"calendar
+callee_string	"callee
+caller_string	"caller
+cause_string	"cause
+character_string	"character
+code_string	"code
+column_string	"column
+computed_string	"<computed>
+conjunction_string	"conjunction
+console_string	"console
+constrain_string	"constrain
+construct_string	"construct
+current_string	"current
+Date_string	"Date
+date_to_string	"[object Date]
+dateAdd_string	"dateAdd
+dateFromFields_string	"dateFromFields
+dateUntil_string	"dateUntil
+day_string	"day
+dayOfWeek_string	"dayOfWeek
+dayOfYear_string	"dayOfYear
+days_string	"days
+daysInMonth_string	"daysInMonth
+daysInWeek_string	"daysInWeek
+daysInYear_string	"daysInYear
+default_string	"default
+defineProperty_string	"defineProperty
+deleteProperty_string	"deleteProperty
+detached_string	"detached
+disjunction_string	"disjunction
+disposed_string	"disposed
+done_string	"done
+dot_brand_string	".brand
+dot_catch_string	".catch
+dot_default_string	".default
+dot_for_string	".for
+dot_generator_object_string	".generator_object
+dot_home_object_string	".home_object
+dot_new_target_string	".new.target
+dot_result_string	".result
+dot_repl_result_string	".repl_result
+dot_static_home_object_string	".static_home_object
+dot_switch_tag_string	".switch_tag
+dotAll_string	"dotAll
+Error_string	"Error
+EvalError_string	"EvalError
+element_string	"element
+epochMicroseconds_string	"epochMicroseconds
+epochMilliseconds_string	"epochMilliseconds
+epochNanoseconds_string	"epochNanoseconds
+epochSeconds_string	"epochSeconds
+era_string	"era
+eraYear_string	"eraYear
+error_string	"error
+errors_string	"errors
+error_to_string	"[object Error]
+eval_string	"eval
+exception_string	"exception
+exec_string	"exec
+false_string	"false
+fields_string	"fields
+FinalizationRegistry_string	"FinalizationRegistry
+flags_string	"flags
+Float16Array_string	"Float16Array
+Float32Array_string	"Float32Array
+Float64Array_string	"Float64Array
+fractionalSecondDigits_string	"fractionalSecondDigits
+from_string	"from
+Function_string	"Function
+function_native_code_string	"function () { [native code] }
+function_string	"function
+function_to_string	"[object Function]
+Generator_string	"Generator
+get_space_string	"get 
+get_string	"get
+getOffsetNanosecondsFor_string	"getOffsetNanosecondsFor
+getOwnPropertyDescriptor_string	"getOwnPropertyDescriptor
+getPossibleInstantsFor_string	"getPossibleInstantsFor
+getPrototypeOf_string	"getPrototypeOf
+global_string	"global
+globalThis_string	"globalThis
+groups_string	"groups
+growable_string	"growable
+has_string	"has
+hasIndices_string	"hasIndices
+hour_string	"hour
+hours_string	"hours
+hoursInDay_string	"hoursInDay
+ignoreCase_string	"ignoreCase
+id_string	"id
+illegal_access_string	"illegal access
+illegal_argument_string	"illegal argument
+inLeapYear_string	"inLeapYear
+index_string	"index
+indices_string	"indices
+Infinity_string	"Infinity
+infinity_string	"infinity
+input_string	"input
+instance_members_initializer_string	"<instance_members_initializer>
+Int16Array_string	"Int16Array
+Int32Array_string	"Int32Array
+Int8Array_string	"Int8Array
+isExtensible_string	"isExtensible
+iso8601_string	"iso8601
+isoDay_string	"isoDay
+isoHour_string	"isoHour
+isoMicrosecond_string	"isoMicrosecond
+isoMillisecond_string	"isoMillisecond
+isoMinute_string	"isoMinute
+isoMonth_string	"isoMonth
+isoNanosecond_string	"isoNanosecond
+isoSecond_string	"isoSecond
+isoYear_string	"isoYear
+Iterator_string	"Iterator
+jsMemoryEstimate_string	"jsMemoryEstimate
+jsMemoryRange_string	"jsMemoryRange
+keys_string	"keys
+largestUnit_string	"largestUnit
+last_chunk_handling_string	"lastChunkHandling
+lastIndex_string	"lastIndex
+let_string	"let
+line_string	"line
+linear_string	"linear
+LinkError_string	"LinkError
+long_string	"long
+Map_string	"Map
+MapIterator_string	"Map Iterator
+max_byte_length_string	"maxByteLength
+medium_string	"medium
+mergeFields_string	"mergeFields
+message_string	"message
+meta_string	"meta
+minus_Infinity_string	"-Infinity
+microsecond_string	"microsecond
+microseconds_string	"microseconds
+millisecond_string	"millisecond
+milliseconds_string	"milliseconds
+minute_string	"minute
+minutes_string	"minutes
+Module_string	"Module
+month_string	"month
+monthDayFromFields_string	"monthDayFromFields
+months_string	"months
+monthsInYear_string	"monthsInYear
+monthCode_string	"monthCode
+multiline_string	"multiline
+NaN_string	"NaN
+nanosecond_string	"nanosecond
+nanoseconds_string	"nanoseconds
+narrow_string	"narrow
+native_string	"native
+new_target_string	".new.target
+NFC_string	"NFC
+NFD_string	"NFD
+NFKC_string	"NFKC
+NFKD_string	"NFKD
+not_equal_string	"not-equal
+null_string	"null
+null_to_string	"[object Null]
+Number_string	"Number
+number_string	"number
+number_to_string	"[object Number]
+Object_string	"Object
+object_string	"object
+object_to_string	"[object Object]
+Object_prototype_string	"Object.prototype
+offset_string	"offset
+offsetNanoseconds_string	"offsetNanoseconds
+ok_string	"ok
+other_string	"other
+overflow_string	"overflow
+ownKeys_string	"ownKeys
+percent_string	"percent
+plainDate_string	"plainDate
+plainTime_string	"plainTime
+position_string	"position
+preventExtensions_string	"preventExtensions
+private_constructor_string	"#constructor
+Promise_string	"Promise
+promise_string	"promise
+proto_string	"__proto__
+proxy_string	"proxy
+Proxy_string	"Proxy
+query_colon_string	"(?:)
+RangeError_string	"RangeError
+raw_json_string	"rawJSON
+raw_string	"raw
+ReferenceError_string	"ReferenceError
+ReflectGet_string	"Reflect.get
+ReflectHas_string	"Reflect.has
+RegExp_string	"RegExp
+regexp_to_string	"[object RegExp]
+reject_string	"reject
+relativeTo_string	"relativeTo
+resizable_string	"resizable
+ResizableArrayBuffer_string	"ResizableArrayBuffer
+return_string	"return
+revoke_string	"revoke
+roundingIncrement_string	"roundingIncrement
+RuntimeError_string	"RuntimeError
+WebAssemblyException_string	"WebAssembly.Exception
+WebAssemblyModule_string	"WebAssembly.Module
+Script_string	"Script
+script_string	"script
+second_string	"second
+seconds_string	"seconds
+short_string	"short
+Set_string	"Set
+sentence_string	"sentence
+set_space_string	"set 
+set_string	"set
+SetIterator_string	"Set Iterator
+setPrototypeOf_string	"setPrototypeOf
+ShadowRealm_string	"ShadowRealm
+SharedArray_string	"SharedArray
+SharedArrayBuffer_string	"SharedArrayBuffer
+SharedStruct_string	"SharedStruct
+sign_string	"sign
+size_string	"size
+smallestUnit_string	"smallestUnit
+source_string	"source
+sourceText_string	"sourceText
+stack_string	"stack
+stackTraceLimit_string	"stackTraceLimit
+static_initializer_string	"<static_initializer>
+sticky_string	"sticky
+String_string	"String
+string_string	"string
+string_to_string	"[object String]
+suppressed_string	"suppressed
+SuppressedError_string	"SuppressedError
+SuspendError_string	"SuspendError
+Symbol_iterator_string	"Symbol.iterator
+Symbol_match_all_string	"Symbol.matchAll
+Symbol_replace_string	"Symbol.replace
+symbol_species_string	"[Symbol.species]
+Symbol_species_string	"Symbol.species
+Symbol_split_string	"Symbol.split
+Symbol_string	"Symbol
+symbol_string	"symbol
+SyntaxError_string	"SyntaxError
+target_string	"target
+this_function_string	".this_function
+this_string	"this
+throw_string	"throw
+timed_out_string	"timed-out
+timeZone_string	"timeZone
+toJSON_string	"toJSON
+toString_string	"toString
+true_string	"true
+total_string	"total
+TypedArrayLength_string	"get TypedArray.prototype.length
+TypeError_string	"TypeError
+Uint16Array_string	"Uint16Array
+Uint32Array_string	"Uint32Array
+Uint8Array_string	"Uint8Array
+Uint8ClampedArray_string	"Uint8ClampedArray
+undefined_string	"undefined
+undefined_to_string	"[object Undefined]
+unicode_string	"unicode
+unicodeSets_string	"unicodeSets
+unit_string	"unit
+URIError_string	"URIError
+UTC_string	"UTC
+WeakMap_string	"WeakMap
+WeakRef_string	"WeakRef
+WeakSet_string	"WeakSet
+week_string	"week
+weeks_string	"weeks
+weekOfYear_string	"weekOfYear
+with_string	"with
+word_string	"word
+yearMonthFromFields_string	"yearMonthFromFields
+year_string	"year
+years_string	"years
+not_mapped_symbol
+uninitialized_symbol
+megamorphic_symbol
+elements_transition_symbol
+mega_dom_symbol
+array_buffer_wasm_memory_symbol
+call_site_info_symbol
+class_fields_symbol
+class_positions_symbol
+error_end_pos_symbol
+error_message_symbol
+error_script_symbol
+error_stack_symbol
+error_start_pos_symbol
+frozen_symbol
+interpreter_trampoline_symbol
+native_context_index_symbol
+nonextensible_symbol
+promise_debug_message_symbol
+promise_forwarding_handler_symbol
+promise_handled_by_symbol
+promise_awaited_by_symbol
+regexp_result_names_symbol
+regexp_result_regexp_input_symbol
+regexp_result_regexp_last_index_symbol
+sealed_symbol
+shared_struct_map_elements_template_symbol
+shared_struct_map_registry_key_symbol
+strict_function_transition_symbol
+template_literal_function_literal_id_symbol
+template_literal_slot_id_symbol
+wasm_cross_instance_call_symbol
+wasm_exception_tag_symbol
+wasm_exception_values_symbol
+wasm_uncatchable_symbol
+wasm_debug_proxy_cache_symbol
+wasm_debug_proxy_names_symbol
+async_iterator_symbol	"Symbol.asyncIterator
+intl_fallback_symbol	"IntlLegacyConstructedSymbol
+match_symbol	"Symbol.match
+search_symbol	"Symbol.search
+unscopables_symbol	"Symbol.unscopables
+dispose_symbol	"Symbol.dispose
+async_dispose_symbol	"Symbol.asyncDispose
+has_instance_symbol	"Symbol.hasInstance
+to_string_tag_symbol	"Symbol.toStringTag
+promise_fulfill_reaction_job_task_map
+promise_reject_reaction_job_task_map
+callable_task_map
+callback_task_map
+promise_resolve_thenable_job_task_map
+access_check_info_map
+accessor_pair_map
+aliased_arguments_entry_map
+allocation_memento_map
+array_boilerplate_description_map
+asm_wasm_data_map
+async_generator_request_map
+break_point_map
+break_point_info_map
+bytecode_wrapper_map
+call_site_info_map
+class_boilerplate_map
+class_positions_map
+code_wrapper_map
+debug_info_map
+enum_cache_map
+error_stack_data_map
+function_template_rare_data_map
+interceptor_info_map
+module_request_map
+promise_capability_map
+promise_reaction_map
+property_descriptor_object_map
+prototype_info_map
+regexp_boilerplate_description_map
+regexp_data_wrapper_map
+script_map
+script_or_module_map
+module_info_entry_map
+stack_frame_info_map
+stack_trace_info_map
+template_object_description_map
+tuple2_map
+wasm_exception_tag_map
+function_template_info_map
+sloppy_arguments_elements_map
+descriptor_array_map
+strong_descriptor_array_map
+uncompiled_data_without_preparse_data_map
+uncompiled_data_with_preparse_data_map
+uncompiled_data_without_preparse_data_with_job_map
+uncompiled_data_with_preparse_data_and_job_map
+on_heap_basic_block_profiler_data_map
+object_template_info_map
+turbofan_bitset_type_map
+turbofan_union_type_map
+turbofan_range_type_map
+turbofan_heap_constant_type_map
+turbofan_other_number_constant_type_map
+turboshaft_word32type_map
+turboshaft_word32range_type_map
+turboshaft_word32set_type_map
+turboshaft_word64type_map
+turboshaft_word64range_type_map
+turboshaft_word64set_type_map
+turboshaft_float64type_map
+turboshaft_float64range_type_map
+turboshaft_float64set_type_map
+internal_class_map
+smi_pair_map
+smi_box_map
+exported_sub_class_base_map
+exported_sub_class_map
+abstract_internal_class_subclass1_map
+abstract_internal_class_subclass2_map
+internal_class_with_struct_elements_map
+exported_sub_class2_map
+sort_state_map
+wasm_fast_api_call_data_map
+wasm_string_view_iter_map
+allocation_site_map
+allocation_site_without_weaknext_map
+constructor_string	"constructor
+length_string	"length
+next_string	"next
+resolve_string	"resolve
+then_string	"then
+valueOf_string	"valueOf
+iterator_symbol	"Symbol.iterator
+match_all_symbol	"Symbol.matchAll
+replace_symbol	"Symbol.replace
+species_symbol	"Symbol.species
+split_symbol	"Symbol.split
+to_primitive_symbol	"Symbol.toPrimitive
+is_concat_spreadable_symbol	"Symbol.isConcatSpreadable
+load_handler1_map
+load_handler2_map
+load_handler3_map
+store_handler0_map
+store_handler1_map
+store_handler2_map
+store_handler3_map
+external_map
+message_object_map
+arguments_iterator_accessor
+array_length_accessor
+bound_function_length_accessor
+bound_function_name_accessor
+function_arguments_accessor
+function_caller_accessor
+function_name_accessor
+function_length_accessor
+function_prototype_accessor
+string_length_accessor
+value_unavailable_accessor
+wrapped_function_length_accessor
+wrapped_function_name_accessor
+empty_script
+array_constructor_protector
+no_elements_protector
+mega_dom_protector
+no_profiling_protector
+no_undetectable_objects_protector
+is_concat_spreadable_protector
+array_species_protector
+typed_array_length_protector
+typed_array_species_protector
+promise_species_protector
+regexp_species_protector
+string_length_protector
+array_iterator_protector
+array_buffer_detaching_protector
+promise_hook_protector
+promise_resolve_protector
+map_iterator_protector
+promise_then_protector
+set_iterator_protector
+string_iterator_protector
+string_wrapper_to_primitive_protector
+number_string_not_regexp_like_protector
+string_split_cache
+regexp_multiple_cache
+regexp_match_global_atom_cache
+builtins_constants_table
+source_text_module_execute_async_module_fulfilled_sfi
+source_text_module_execute_async_module_rejected_sfi
+atomics_mutex_async_unlock_resolve_handler_sfi
+atomics_mutex_async_unlock_reject_handler_sfi
+atomics_condition_acquire_lock_sfi
+async_disposable_stack_on_fulfilled_shared_fun
+async_disposable_stack_on_rejected_shared_fun
+async_dispose_from_sync_dispose_shared_fun
+proxy_revoke_shared_fun
+async_from_sync_iterator_close_sync_and_rethrow_shared_fun
+async_function_await_reject_closure_shared_fun
+async_function_await_resolve_closure_shared_fun
+async_generator_await_reject_closure_shared_fun
+async_generator_await_resolve_closure_shared_fun
+async_generator_yield_with_await_resolve_closure_shared_fun
+async_generator_return_closed_resolve_closure_shared_fun
+async_generator_return_closed_reject_closure_shared_fun
+async_generator_return_resolve_closure_shared_fun
+async_iterator_value_unwrap_shared_fun
+array_from_async_array_like_on_fulfilled_shared_fun
+array_from_async_array_like_on_rejected_shared_fun
+array_from_async_iterable_on_fulfilled_shared_fun
+array_from_async_iterable_on_rejected_shared_fun
+promise_capability_default_resolve_shared_fun
+promise_capability_default_reject_shared_fun
+promise_get_capabilities_executor_shared_fun
+promise_all_settled_resolve_element_closure_shared_fun
+promise_all_settled_reject_element_closure_shared_fun
+promise_all_resolve_element_closure_shared_fun
+promise_any_reject_element_closure_shared_fun
+promise_thrower_finally_shared_fun
+promise_value_thunk_finally_shared_fun
+promise_then_finally_shared_fun
+promise_catch_finally_shared_fun
+shadow_realm_import_value_fulfilled_shared_fun
+async_iterator_prototype_async_dispose_resolve_closure_shared_fun
+empty_trusted_byte_array
+empty_trusted_fixed_array
+empty_trusted_weak_fixed_array
+empty_protected_fixed_array
+empty_protected_weak_fixed_array
+number_string_cache
+public_symbol_table
+api_symbol_table
+api_private_symbol_table
+script_list
+materialized_objects
+detached_contexts
+feedback_vectors_for_profiling_tools
+serialized_objects
+serialized_global_proxy_sizes
+message_listeners
+current_microtask
+weak_refs_keep_during_job
+functions_marked_for_manual_optimization
+basic_block_profiling_data
+shared_wasm_memories
+locals_block_list_cache
+active_continuation
+active_suspender
+js_to_wasm_wrappers
+wasm_canonical_rtts
+error_stack_getter_fun_template
+error_stack_setter_fun_template
+last_script_id
+last_debugging_id
+last_stack_trace_id
+next_template_serial_number
+construct_stub_create_deopt_pc_offset
+construct_stub_invoke_deopt_pc_offset
+deopt_pc_offset_after_adapt_shadow_stack
+interpreter_entry_return_pc_offset
+[operandos]
+Reg	s
+RegList	s
+RegPair	s
+RegOut	s
+RegOutList	s
+RegOutPair	s
+RegOutTriple	s
+Idx	u
+UImm	u
+RegCount	u
+Imm	s
+Flag8	1
+Flag16	2
+IntrinsicId	1
+RuntimeId	2
+NativeContextIndex	1
+RegInOut	s
+[instrucciones]
+Wide	None	
+ExtraWide	None	
+DebugBreakWide	ReadWriteAccumulator	
+DebugBreakExtraWide	ReadWriteAccumulator	
+DebugBreak0	ReadWriteAccumulator	
+DebugBreak1	ReadWriteAccumulator	Reg
+DebugBreak2	ReadWriteAccumulator	Reg,Reg
+DebugBreak3	ReadWriteAccumulator	Reg,Reg,Reg
+DebugBreak4	ReadWriteAccumulator	Reg,Reg,Reg,Reg
+DebugBreak5	ReadWriteAccumulator	RuntimeId,Reg,Reg
+DebugBreak6	ReadWriteAccumulator	RuntimeId,Reg,Reg,Reg
+Ldar	WriteAccumulator	Reg
+LdaZero	WriteAccumulator	
+LdaSmi	WriteAccumulator	Imm
+LdaUndefined	WriteAccumulator	
+LdaNull	WriteAccumulator	
+LdaTheHole	WriteAccumulator	
+LdaTrue	WriteAccumulator	
+LdaFalse	WriteAccumulator	
+LdaConstant	WriteAccumulator	Idx
+LdaContextSlot	WriteAccumulator	Reg,Idx,UImm
+LdaScriptContextSlot	WriteAccumulator	Reg,Idx,UImm
+LdaImmutableContextSlot	WriteAccumulator	Reg,Idx,UImm
+LdaCurrentContextSlot	WriteAccumulator	Idx
+LdaCurrentScriptContextSlot	WriteAccumulator	Idx
+LdaImmutableCurrentContextSlot	WriteAccumulator	Idx
+Star	ReadAccumulator	RegOut
+Mov	None	Reg,RegOut
+PushContext	ReadAccumulator	RegOut
+PopContext	None	Reg
+TestReferenceEqual	ReadWriteAccumulator	Reg
+TestUndetectable	ReadWriteAccumulator	
+TestNull	ReadWriteAccumulator	
+TestUndefined	ReadWriteAccumulator	
+TestTypeOf	ReadWriteAccumulator	Flag8
+LdaGlobal	WriteAccumulator	Idx,Idx
+LdaGlobalInsideTypeof	WriteAccumulator	Idx,Idx
+StaGlobal	ReadAndClobberAccumulator	Idx,Idx
+StaContextSlot	ReadAccumulator	Reg,Idx,UImm
+StaCurrentContextSlot	ReadAccumulator	Idx
+StaScriptContextSlot	ReadAccumulator	Reg,Idx,UImm
+StaCurrentScriptContextSlot	ReadAccumulator	Idx
+LdaLookupSlot	WriteAccumulator	Idx
+LdaLookupContextSlot	WriteAccumulator	Idx,Idx,UImm
+LdaLookupScriptContextSlot	WriteAccumulator	Idx,Idx,UImm
+LdaLookupGlobalSlot	WriteAccumulator	Idx,Idx,UImm
+LdaLookupSlotInsideTypeof	WriteAccumulator	Idx
+LdaLookupContextSlotInsideTypeof	WriteAccumulator	Idx,Idx,UImm
+LdaLookupScriptContextSlotInsideTypeof	WriteAccumulator	Idx,Idx,UImm
+LdaLookupGlobalSlotInsideTypeof	WriteAccumulator	Idx,Idx,UImm
+StaLookupSlot	ReadWriteAccumulator	Idx,Flag8
+GetNamedProperty	WriteAccumulator	Reg,Idx,Idx
+GetNamedPropertyFromSuper	ReadWriteAccumulator	Reg,Idx,Idx
+GetKeyedProperty	ReadWriteAccumulator	Reg,Idx
+GetEnumeratedKeyedProperty	ReadWriteAccumulator	Reg,Reg,Reg,Idx
+LdaModuleVariable	WriteAccumulator	Imm,UImm
+StaModuleVariable	ReadAccumulator	Imm,UImm
+SetNamedProperty	ReadAndClobberAccumulator	Reg,Idx,Idx
+DefineNamedOwnProperty	ReadAndClobberAccumulator	Reg,Idx,Idx
+SetKeyedProperty	ReadAndClobberAccumulator	Reg,Reg,Idx
+DefineKeyedOwnProperty	ReadAndClobberAccumulator	Reg,Reg,Flag8,Idx
+StaInArrayLiteral	ReadAndClobberAccumulator	Reg,Reg,Idx
+DefineKeyedOwnPropertyInLiteral	ReadAccumulator	Reg,Reg,Flag8,Idx
+Add	ReadWriteAccumulator	Reg,Idx
+Sub	ReadWriteAccumulator	Reg,Idx
+Mul	ReadWriteAccumulator	Reg,Idx
+Div	ReadWriteAccumulator	Reg,Idx
+Mod	ReadWriteAccumulator	Reg,Idx
+Exp	ReadWriteAccumulator	Reg,Idx
+BitwiseOr	ReadWriteAccumulator	Reg,Idx
+BitwiseXor	ReadWriteAccumulator	Reg,Idx
+BitwiseAnd	ReadWriteAccumulator	Reg,Idx
+ShiftLeft	ReadWriteAccumulator	Reg,Idx
+ShiftRight	ReadWriteAccumulator	Reg,Idx
+ShiftRightLogical	ReadWriteAccumulator	Reg,Idx
+AddSmi	ReadWriteAccumulator	Imm,Idx
+SubSmi	ReadWriteAccumulator	Imm,Idx
+MulSmi	ReadWriteAccumulator	Imm,Idx
+DivSmi	ReadWriteAccumulator	Imm,Idx
+ModSmi	ReadWriteAccumulator	Imm,Idx
+ExpSmi	ReadWriteAccumulator	Imm,Idx
+BitwiseOrSmi	ReadWriteAccumulator	Imm,Idx
+BitwiseXorSmi	ReadWriteAccumulator	Imm,Idx
+BitwiseAndSmi	ReadWriteAccumulator	Imm,Idx
+ShiftLeftSmi	ReadWriteAccumulator	Imm,Idx
+ShiftRightSmi	ReadWriteAccumulator	Imm,Idx
+ShiftRightLogicalSmi	ReadWriteAccumulator	Imm,Idx
+Inc	ReadWriteAccumulator	Idx
+Dec	ReadWriteAccumulator	Idx
+Negate	ReadWriteAccumulator	Idx
+BitwiseNot	ReadWriteAccumulator	Idx
+ToBooleanLogicalNot	ReadWriteAccumulator	
+LogicalNot	ReadWriteAccumulator	
+TypeOf	ReadWriteAccumulator	Idx
+DeletePropertyStrict	ReadWriteAccumulator	Reg
+DeletePropertySloppy	ReadWriteAccumulator	Reg
+GetSuperConstructor	ReadAccumulator	RegOut
+FindNonDefaultConstructorOrConstruct	None	Reg,Reg,RegOutPair
+CallAnyReceiver	WriteAccumulator	Reg,RegList,RegCount,Idx
+CallProperty	WriteAccumulator	Reg,RegList,RegCount,Idx
+CallProperty0	WriteAccumulator	Reg,Reg,Idx
+CallProperty1	WriteAccumulator	Reg,Reg,Reg,Idx
+CallProperty2	WriteAccumulator	Reg,Reg,Reg,Reg,Idx
+CallUndefinedReceiver	WriteAccumulator	Reg,RegList,RegCount,Idx
+CallUndefinedReceiver0	WriteAccumulator	Reg,Idx
+CallUndefinedReceiver1	WriteAccumulator	Reg,Reg,Idx
+CallUndefinedReceiver2	WriteAccumulator	Reg,Reg,Reg,Idx
+CallWithSpread	WriteAccumulator	Reg,RegList,RegCount,Idx
+CallRuntime	WriteAccumulator	RuntimeId,RegList,RegCount
+CallRuntimeForPair	ClobberAccumulator	RuntimeId,RegList,RegCount,RegOutPair
+CallJSRuntime	WriteAccumulator	NativeContextIndex,RegList,RegCount
+InvokeIntrinsic	WriteAccumulator	IntrinsicId,RegList,RegCount
+Construct	ReadWriteAccumulator	Reg,RegList,RegCount,Idx
+ConstructWithSpread	ReadWriteAccumulator	Reg,RegList,RegCount,Idx
+ConstructForwardAllArgs	ReadWriteAccumulator	Reg,Idx
+TestEqual	ReadWriteAccumulator	Reg,Idx
+TestEqualStrict	ReadWriteAccumulator	Reg,Idx
+TestLessThan	ReadWriteAccumulator	Reg,Idx
+TestGreaterThan	ReadWriteAccumulator	Reg,Idx
+TestLessThanOrEqual	ReadWriteAccumulator	Reg,Idx
+TestGreaterThanOrEqual	ReadWriteAccumulator	Reg,Idx
+TestInstanceOf	ReadWriteAccumulator	Reg,Idx
+TestIn	ReadWriteAccumulator	Reg,Idx
+ToName	ReadWriteAccumulator	
+ToNumber	ReadWriteAccumulator	Idx
+ToNumeric	ReadWriteAccumulator	Idx
+ToObject	ReadAccumulator	RegOut
+ToString	ReadWriteAccumulator	
+ToBoolean	ReadWriteAccumulator	
+CreateRegExpLiteral	WriteAccumulator	Idx,Idx,Flag16
+CreateArrayLiteral	WriteAccumulator	Idx,Idx,Flag8
+CreateArrayFromIterable	ReadWriteAccumulator	
+CreateEmptyArrayLiteral	WriteAccumulator	Idx
+CreateObjectLiteral	WriteAccumulator	Idx,Idx,Flag8
+CreateEmptyObjectLiteral	WriteAccumulator	
+CloneObject	WriteAccumulator	Reg,Flag8,Idx
+GetTemplateObject	WriteAccumulator	Idx,Idx
+CreateClosure	WriteAccumulator	Idx,Idx,Flag8
+CreateBlockContext	WriteAccumulator	Idx
+CreateCatchContext	WriteAccumulator	Reg,Idx
+CreateFunctionContext	WriteAccumulator	Idx,UImm
+CreateEvalContext	WriteAccumulator	Idx,UImm
+CreateWithContext	WriteAccumulator	Reg,Idx
+CreateMappedArguments	WriteAccumulator	
+CreateUnmappedArguments	WriteAccumulator	
+CreateRestParameter	WriteAccumulator	
+JumpLoop	ClobberAccumulator	UImm,Imm,Idx
+Jump	None	UImm
+JumpConstant	None	Idx
+JumpIfNullConstant	ReadAccumulator	Idx
+JumpIfNotNullConstant	ReadAccumulator	Idx
+JumpIfUndefinedConstant	ReadAccumulator	Idx
+JumpIfNotUndefinedConstant	ReadAccumulator	Idx
+JumpIfUndefinedOrNullConstant	ReadAccumulator	Idx
+JumpIfTrueConstant	ReadAccumulator	Idx
+JumpIfFalseConstant	ReadAccumulator	Idx
+JumpIfJSReceiverConstant	ReadAccumulator	Idx
+JumpIfForInDoneConstant	None	Idx,Reg,Reg
+JumpIfToBooleanTrueConstant	ReadAccumulator	Idx
+JumpIfToBooleanFalseConstant	ReadAccumulator	Idx
+JumpIfToBooleanTrue	ReadAccumulator	UImm
+JumpIfToBooleanFalse	ReadAccumulator	UImm
+JumpIfTrue	ReadAccumulator	UImm
+JumpIfFalse	ReadAccumulator	UImm
+JumpIfNull	ReadAccumulator	UImm
+JumpIfNotNull	ReadAccumulator	UImm
+JumpIfUndefined	ReadAccumulator	UImm
+JumpIfNotUndefined	ReadAccumulator	UImm
+JumpIfUndefinedOrNull	ReadAccumulator	UImm
+JumpIfJSReceiver	ReadAccumulator	UImm
+JumpIfForInDone	None	UImm,Reg,Reg
+SwitchOnSmiNoFeedback	ReadAccumulator	Idx,UImm,Imm
+ForInEnumerate	WriteAccumulator	Reg
+ForInPrepare	ReadAndClobberAccumulator	RegOutTriple,Idx
+ForInNext	WriteAccumulator	Reg,Reg,RegPair,Idx
+ForInStep	None	RegInOut
+SetPendingMessage	ReadWriteAccumulator	
+Throw	ReadAccumulator	
+ReThrow	ReadAccumulator	
+Return	ReadAccumulator	
+ThrowReferenceErrorIfHole	ReadAccumulator	Idx
+ThrowSuperNotCalledIfHole	ReadAccumulator	
+ThrowSuperAlreadyCalledIfNotHole	ReadAccumulator	
+ThrowIfNotSuperConstructor	None	Reg
+SwitchOnGeneratorState	None	Reg,Idx,UImm
+SuspendGenerator	ReadAccumulator	Reg,RegList,RegCount,UImm
+ResumeGenerator	WriteAccumulator	Reg,RegOutList,RegCount
+GetIterator	WriteAccumulator	Reg,Idx,Idx
+Debugger	ClobberAccumulator	
+IncBlockCounter	None	Idx
+Abort	None	Idx
+Star15	ReadAccumulatorWriteShortStar	
+Star14	ReadAccumulatorWriteShortStar	
+Star13	ReadAccumulatorWriteShortStar	
+Star12	ReadAccumulatorWriteShortStar	
+Star11	ReadAccumulatorWriteShortStar	
+Star10	ReadAccumulatorWriteShortStar	
+Star9	ReadAccumulatorWriteShortStar	
+Star8	ReadAccumulatorWriteShortStar	
+Star7	ReadAccumulatorWriteShortStar	
+Star6	ReadAccumulatorWriteShortStar	
+Star5	ReadAccumulatorWriteShortStar	
+Star4	ReadAccumulatorWriteShortStar	
+Star3	ReadAccumulatorWriteShortStar	
+Star2	ReadAccumulatorWriteShortStar	
+Star1	ReadAccumulatorWriteShortStar	
+Star0	ReadAccumulatorWriteShortStar	
+Illegal	None	
+[internas]
+DebugBreakOnBytecode
+LoadLookupSlotForCall
+ArrayIncludes_Slow
+ArrayIndexOf
+ArrayIsArray
+ArraySpeciesConstructor
+GrowArrayElements
+IsArray
+NewArray
+NormalizeElements
+TransitionElementsKind
+TransitionElementsKindWithKind
+AtomicsLoad64
+AtomicsStore64
+AtomicsAdd
+AtomicsAnd
+AtomicsCompareExchange
+AtomicsExchange
+AtomicsNumWaitersForTesting
+AtomicsNumUnresolvedAsyncPromisesForTesting
+AtomicsOr
+AtomicsSub
+AtomicsXor
+SetAllowAtomicsWait
+AtomicsLoadSharedStructOrArray
+AtomicsStoreSharedStructOrArray
+AtomicsExchangeSharedStructOrArray
+AtomicsCompareExchangeSharedStructOrArray
+AtomicsSynchronizationPrimitiveNumWaitersForTesting
+AtomicsSychronizationNumAsyncWaitersInIsolateForTesting
+BigIntCompareToNumber
+BigIntCompareToString
+BigIntEqualToBigInt
+BigIntEqualToNumber
+BigIntEqualToString
+BigIntExponentiate
+BigIntMaxLengthBits
+BigIntToNumber
+BigIntUnaryOp
+ToBigInt
+ToBigIntConvertNumber
+ThrowConstructorNonCallableError
+ThrowNotSuperConstructor
+ThrowStaticPrototypeError
+ThrowSuperAlreadyCalledError
+ThrowSuperNotCalled
+ThrowUnsupportedSuperError
+DefineClass
+LoadFromSuper
+LoadKeyedFromSuper
+StoreKeyedToSuper
+StoreToSuper
+MapGrow
+MapShrink
+OrderedHashSetGrow
+SetGrow
+SetShrink
+OrderedHashSetShrink
+TheHole
+WeakCollectionDelete
+WeakCollectionSet
+OrderedHashMapGrow
+CompileOptimizedOSR
+CompileOptimizedOSRFromMaglev
+CompileOptimizedOSRFromMaglevInlined
+LogOrTraceOptimizedOSREntry
+CompileLazy
+CompileBaseline
+InstallBaselineCode
+InstallSFICode
+InstantiateAsmJs
+NotifyDeoptimized
+ObserveNode
+ResolvePossiblyDirectEval
+VerifyType
+CheckTurboshaftTypeOf
+FunctionLogNextExecution
+OptimizeMaglevEager
+StartMaglevOptimizeJob
+OptimizeTurbofanEager
+StartTurbofanOptimizeJob
+MarkLazyDeoptimized
+DateCurrentTime
+ClearStepping
+CollectGarbage
+DebugAsyncFunctionSuspended
+DebugBreakAtEntry
+DebugCollectCoverage
+DebugGetLoadedScriptIds
+DebugOnFunctionCall
+DebugPrepareStepInSuspendedGenerator
+DebugPromiseThen
+DebugToggleBlockCoverage
+DebugTogglePreciseCoverage
+FunctionGetInferredName
+GetBreakLocations
+GetGeneratorScopeCount
+GetGeneratorScopeDetails
+HandleDebuggerStatement
+IsBreakOnException
+LiveEditPatchScript
+ProfileCreateSnapshotDataBlob
+ScheduleBreak
+ScriptLocationFromLine2
+SetGeneratorScopeVariableValue
+IncBlockCounter
+ForInEnumerate
+ForInHasProperty
+Call
+FunctionGetScriptSource
+FunctionGetScriptId
+FunctionGetScriptSourcePosition
+FunctionGetSourceCode
+FunctionIsAPIFunction
+AsyncFunctionAwait
+AsyncFunctionEnter
+AsyncFunctionReject
+AsyncFunctionResolve
+AsyncGeneratorAwait
+AsyncGeneratorReject
+AsyncGeneratorResolve
+AsyncGeneratorYieldWithAwait
+CreateJSGeneratorObject
+GeneratorClose
+GeneratorGetFunction
+GeneratorGetResumeMode
+ElementsTransitionAndStoreIC_Miss
+KeyedLoadIC_Miss
+KeyedStoreIC_Miss
+DefineKeyedOwnIC_Miss
+StoreInArrayLiteralIC_Miss
+DefineNamedOwnIC_Slow
+KeyedStoreIC_Slow
+DefineKeyedOwnIC_Slow
+LoadElementWithInterceptor
+LoadGlobalIC_Miss
+LoadGlobalIC_Slow
+LoadIC_Miss
+LoadNoFeedbackIC_Miss
+LoadWithReceiverIC_Miss
+LoadWithReceiverNoFeedbackIC_Miss
+LoadPropertyWithInterceptor
+StoreCallbackProperty
+StoreGlobalIC_Miss
+StoreGlobalICNoFeedback_Miss
+StoreGlobalIC_Slow
+StoreIC_Miss
+DefineNamedOwnIC_Miss
+StoreInArrayLiteralIC_Slow
+StorePropertyWithInterceptor
+CloneObjectIC_Slow
+CloneObjectIC_Miss
+KeyedHasIC_Miss
+HasElementWithInterceptor
+ObjectAssignTryFastcase
+Throw
+ThrowApplyNonFunction
+ThrowCalledNonCallable
+ThrowConstructedNonConstructable
+ThrowConstructorReturnedNonObject
+ThrowInvalidStringLength
+ThrowInvalidTypedArrayAlignment
+ThrowIteratorError
+ThrowSpreadArgError
+ThrowIteratorResultNotAnObject
+ThrowNoAccess
+ThrowNotConstructor
+ThrowPatternAssignmentNonCoercible
+ThrowRangeError
+ThrowReferenceError
+ThrowAccessedUninitializedVariable
+ThrowStackOverflow
+ThrowSymbolAsyncIteratorInvalid
+ThrowSymbolIteratorInvalid
+ThrowThrowMethodMissing
+ThrowTypeError
+ThrowTypeErrorIfStrict
+ReThrow
+ReThrowWithMessage
+AccessCheck
+AllocateByteArray
+AllocateInYoungGeneration
+AllocateInOldGeneration
+AllowDynamicFunction
+CreateAsyncFromSyncIterator
+CreateListFromArrayLike
+DoubleToStringWithRadix
+FatalProcessOutOfMemoryInAllocateRaw
+FatalProcessOutOfMemoryInvalidArrayLength
+FatalInvalidSize
+GetAndResetRuntimeCallStats
+GetAndResetTurboProfilingData
+GetTemplateObject
+IncrementUseCounter
+BytecodeBudgetInterrupt_Ignition
+BytecodeBudgetInterruptWithStackCheck_Ignition
+BytecodeBudgetInterrupt_Sparkplug
+BytecodeBudgetInterruptWithStackCheck_Sparkplug
+BytecodeBudgetInterrupt_Maglev
+BytecodeBudgetInterruptWithStackCheck_Maglev
+InvalidateDependentCodeForScriptContextSlot
+NewError
+NewReferenceError
+NewTypeError
+OrdinaryHasInstance
+PropagateException
+ReportMessageFromMicrotask
+RunMicrotaskCallback
+PerformMicrotaskCheckpoint
+SharedValueBarrierSlow
+StackGuard
+HandleNoHeapWritesInterrupts
+StackGuardWithGap
+TerminateExecution
+Typeof
+UnwindAndFindExceptionHandler
+FormatList
+FormatListToParts
+StringToLowerCaseIntl
+StringToLocaleLowerCase
+StringToUpperCaseIntl
+CreateArrayLiteral
+CreateObjectLiteral
+CreateRegExpLiteral
+DynamicImportCall
+GetImportMetaObject
+GetModuleNamespace
+GetModuleNamespaceExport
+ArrayBufferMaxByteLength
+GetHoleNaNLower
+GetHoleNaNUpper
+IsSmi
+MaxSmi
+NumberToStringSlow
+StringParseFloat
+StringParseInt
+StringToNumber
+AddAsyncDisposableValue
+AddDictionaryProperty
+AddDisposableValue
+AddPrivateBrand
+AllocateHeapNumber
+CompleteInobjectSlackTrackingForMap
+CopyDataProperties
+CopyDataPropertiesWithExcludedPropertiesOnStack
+CreateDataProperty
+CreateIterResultObject
+CreatePrivateAccessors
+DefineAccessorPropertyUnchecked
+DefineKeyedOwnPropertyInLiteral
+DefineGetterPropertyUnchecked
+DefineSetterPropertyUnchecked
+DeleteProperty
+DisposeDisposableStack
+GetDerivedMap
+GetFunctionName
+GetOwnPropertyDescriptorObject
+GetOwnPropertyKeys
+GetPrivateMember
+GetProperty
+HandleExceptionsInDisposeDisposableStack
+HasFastPackedElements
+HasInPrototypeChain
+HasProperty
+InitializeDisposableStack
+InternalSetPrototype
+IsJSReceiver
+JSReceiverPreventExtensionsDontThrow
+JSReceiverPreventExtensionsThrow
+JSReceiverGetPrototypeOf
+JSReceiverSetPrototypeOfDontThrow
+JSReceiverSetPrototypeOfThrow
+LoadPrivateGetter
+LoadPrivateSetter
+NewObject
+ObjectCreate
+ObjectEntries
+ObjectEntriesSkipFastPath
+ObjectGetOwnPropertyNames
+ObjectGetOwnPropertyNamesTryFast
+ObjectHasOwnProperty
+HasOwnConstDataProperty
+ObjectIsExtensible
+ObjectKeys
+ObjectValues
+ObjectValuesSkipFastPath
+OptimizeObjectForAddingMultipleProperties
+SetDataProperties
+SetFunctionName
+SetKeyedProperty
+DefineObjectOwnProperty
+SetNamedProperty
+SetOwnPropertyIgnoreAttributes
+ShrinkNameDictionary
+ShrinkSwissNameDictionary
+ToFastProperties
+ToLength
+ToName
+ToNumber
+ToNumeric
+ToObject
+ToString
+TryMigrateInstance
+TryMigrateInstanceAndMarkMapAsMigrationTarget
+SetPrivateMember
+SwissTableAdd
+SwissTableAllocate
+SwissTableDelete
+SwissTableDetailsAt
+SwissTableElementsCount
+SwissTableEquals
+SwissTableFindEntry
+SwissTableUpdate
+SwissTableValueAt
+SwissTableKeyAt
+Add
+Equal
+GreaterThan
+GreaterThanOrEqual
+LessThan
+LessThanOrEqual
+NotEqual
+StrictEqual
+StrictNotEqual
+ReferenceEqual
+EnqueueMicrotask
+PromiseHookAfter
+PromiseHookBefore
+PromiseHookInit
+PromiseRejectEventFromStack
+PromiseRevokeReject
+RejectPromise
+ResolvePromise
+PromiseRejectAfterResolved
+PromiseResolveAfterResolved
+ConstructSuppressedError
+ConstructAggregateErrorHelper
+ConstructInternalAggregateErrorHelper
+CheckProxyGetSetTrapResult
+CheckProxyHasTrapResult
+CheckProxyDeleteTrapResult
+GetPropertyWithReceiver
+IsJSProxy
+JSProxyGetHandler
+JSProxyGetTarget
+SetPropertyWithReceiver
+RegExpBuildIndices
+RegExpGrowRegExpMatchInfo
+RegExpExecMultiple
+RegExpInitializeAndCompile
+RegExpMatchGlobalAtom
+RegExpReplaceRT
+RegExpSplit
+RegExpStringFromFlags
+StringReplaceNonGlobalRegExpWithFunction
+StringSplit
+RegExpExec
+RegExpExperimentalOneshotExec
+ThrowConstAssignError
+ThrowUsingAssignError
+DeclareEvalFunction
+DeclareEvalVar
+DeclareGlobals
+DeclareModuleExports
+DeleteLookupSlot
+LoadLookupSlot
+LoadLookupSlotInsideTypeof
+LoadLookupSlotForCall_Baseline
+NewClosure
+NewClosure_Tenured
+NewFunctionContext
+NewRestParameter
+NewSloppyArguments
+NewStrictArguments
+PushBlockContext
+PushCatchContext
+PushWithContext
+StoreGlobalNoHoleCheckForReplLetOrConst
+StoreLookupSlot_Sloppy
+StoreLookupSlot_SloppyHoisting
+StoreLookupSlot_Strict
+ShadowRealmWrappedFunctionCreate
+ShadowRealmImportValue
+ShadowRealmThrow
+FlattenString
+GetSubstitution
+InternalizeString
+StringAdd
+StringBuilderConcat
+StringCharCodeAt
+StringCodePointAt
+StringCompare
+StringEqual
+StringEscapeQuotes
+StringGreaterThan
+StringGreaterThanOrEqual
+StringIsWellFormed
+StringLastIndexOf
+StringLessThan
+StringLessThanOrEqual
+StringMaxLength
+StringReplaceOneCharWithString
+StringSubstring
+StringToArray
+StringToWellFormed
+CreatePrivateNameSymbol
+CreatePrivateBrandSymbol
+CreatePrivateSymbol
+SymbolDescriptiveString
+SymbolIsPrivate
+IsInvalidTemporalCalendarField
+Abort
+AbortCSADcheck
+AbortJS
+ActiveTierIsIgnition
+ActiveTierIsSparkplug
+ActiveTierIsMaglev
+ActiveTierIsTurbofan
+ArrayBufferDetachForceWasm
+ArrayIteratorProtector
+ArraySpeciesProtector
+BaselineOsr
+BenchMaglev
+BenchTurbofan
+CheckNoWriteBarrierNeeded
+ClearFunctionFeedback
+ClearMegamorphicStubCache
+CompleteInobjectSlackTracking
+ConstructConsString
+ConstructDouble
+ConstructInternalizedString
+ConstructSlicedString
+ConstructThinString
+CurrentFrameIsTurbofan
+DebugPrint
+DebugPrintFloat
+DebugPrintPtr
+DebugPrintWord
+DebugTrace
+DeoptimizeFunction
+DisableOptimizationFinalization
+DisallowCodegenFromStrings
+DisassembleFunction
+EnableCodeLoggingForTesting
+EnsureFeedbackVectorForFunction
+FinalizeOptimization
+ForceFlush
+GetAbstractModuleSource
+GetCallable
+GetFeedback
+GetFunctionForCurrentFrame
+GetInitializerFunction
+GetOptimizationStatus
+GetUndetectable
+GetWeakCollectionSize
+GlobalPrint
+HasCowElements
+HasDictionaryElements
+HasDoubleElements
+HasElementsInALargeObjectSpace
+HasFastElements
+HasFastProperties
+HasFixedBigInt64Elements
+HasFixedBigUint64Elements
+HasFixedFloat16Elements
+HasFixedFloat32Elements
+HasFixedFloat64Elements
+HasFixedInt16Elements
+HasFixedInt32Elements
+HasFixedInt8Elements
+HasFixedUint16Elements
+HasFixedUint32Elements
+HasFixedUint8ClampedElements
+HasFixedUint8Elements
+HasHoleyElements
+HasObjectElements
+HasPackedElements
+HasSloppyArgumentsElements
+HasSmiElements
+HasSmiOrObjectElements
+HaveSameMap
+HeapObjectVerify
+ICsAreEnabled
+InLargeObjectSpace
+InYoungGeneration
+Is64Bit
+IsAtomicsWaitAllowed
+IsBeingInterpreted
+IsConcatSpreadableProtector
+IsConcurrentRecompilationSupported
+IsDictPropertyConstTrackingEnabled
+IsEfficiencyModeEnabled
+IsInPlaceInternalizableString
+IsInternalizedString
+StringToCString
+StringUtf8Value
+IsMaglevEnabled
+IsSameHeapObject
+IsSharedString
+IsSparkplugEnabled
+IsTurbofanEnabled
+IsWasmTieringPredictable
+MapIteratorProtector
+NeverOptimizeFunction
+NewRegExpWithBacktrackLimit
+NoElementsProtector
+NotifyContextDisposed
+SetPriorityBestEffort
+SetPriorityUserVisible
+SetPriorityUserBlocking
+OptimizeMaglevOnNextCall
+OptimizeFunctionOnNextCall
+OptimizeOsr
+PrepareFunctionForOptimization
+PretenureAllocationSite
+PrintWithNameForAssert
+PromiseSpeciesProtector
+RegExpSpeciesProtector
+RegexpHasBytecode
+RegexpHasNativeCode
+RegexpIsUnmodified
+RegexpTypeTag
+RunningInSimulator
+RuntimeEvaluateREPL
+ScheduleGCInStackCheck
+SerializeDeserializeNow
+SetAllocationTimeout
+SetBatterySaverMode
+SetForceSlowPath
+SetIteratorProtector
+SharedGC
+ShareObject
+SimulateNewspaceFull
+StringIsFlat
+StringIteratorProtector
+StringWrapperToPrimitiveProtector
+SystemBreak
+TakeHeapSnapshot
+TraceEnter
+TraceExit
+TurbofanStaticAssert
+TypedArrayLengthProtector
+TypedArraySpeciesProtector
+WaitForBackgroundOptimization
+DeoptimizeNow
+LeakHole
+ArrayBufferDetach
+ArrayBufferSetDetachKey
+GrowableSharedArrayBufferByteLength
+TypedArrayCopyElements
+TypedArrayGetBuffer
+TypedArraySet
+TypedArraySortFast
+ThrowWasmSuspendError
+ThrowWasmError
+TrapHandlerThrowWasmError
+ThrowWasmStackOverflow
+WasmI32AtomicWait
+WasmI64AtomicWait
+WasmMemoryGrow
+WasmStackGuard
+WasmThrow
+WasmReThrow
+WasmThrowJSTypeError
+WasmThrowTypeError
+WasmThrowRangeError
+WasmThrowDataViewTypeError
+WasmThrowDataViewDetachedError
+WasmRefFunc
+WasmInternalFunctionCreateExternal
+WasmFunctionTableGet
+WasmFunctionTableSet
+WasmTableInit
+WasmTableCopy
+WasmTableGrow
+WasmTableFill
+WasmJSToWasmObject
+WasmGenericJSToWasmObject
+WasmGenericWasmToJSObject
+WasmCompileLazy
+WasmAllocateFeedbackVector
+WasmLiftoffDeoptFinish
+TierUpJSToWasmWrapper
+IsWasmExternalFunction
+TierUpWasmToJSWrapper
+WasmTriggerTierUp
+WasmDebugBreak
+WasmAllocateDescriptorStruct
+WasmArrayCopy
+WasmArrayNewSegment
+WasmArrayInitSegment
+WasmAllocateSuspender
+WasmCastToSpecialPrimitiveArray
+WasmStringNewSegmentWtf8
+WasmStringNewWtf8
+WasmStringNewWtf8Array
+WasmStringNewWtf16
+WasmStringNewWtf16Array
+WasmStringConst
+WasmStringMeasureUtf8
+WasmStringMeasureWtf8
+WasmStringEncodeWtf8
+WasmStringEncodeWtf16
+WasmStringEncodeWtf8Array
+WasmStringToUtf8Array
+WasmStringAsWtf8
+WasmStringViewWtf8Encode
+WasmStringViewWtf8Slice
+WasmStringFromCodePoint
+WasmStringHash
+WasmSubstring
+BuildRefTypeBitfield
+CheckIsOnCentralStack
+CountUnoptimizedWasmToJSWrapper
+DeserializeWasmModule
+DisallowWasmCodegen
+FlushLiftoffCode
+WasmTriggerCodeGC
+EstimateCurrentMemoryConsumption
+FreezeWasmLazyCompilation
+GetWasmExceptionTagId
+GetWasmExceptionValues
+GetWasmRecoveredTrapCount
+HasUnoptimizedJSToJSWrapper
+HasUnoptimizedWasmToJSWrapper
+IsAsmWasmCode
+IsLiftoffFunction
+IsThreadInWasm
+IsTurboFanFunction
+IsUncompiledWasmFunction
+IsWasmCode
+IsWasmDebugFunction
+IsWasmPartialOOBWriteNoop
+IsWasmTrapHandlerEnabled
+SerializeWasmModule
+SetWasmCompileControls
+SetWasmImportedStringsEnabled
+SetWasmInstantiateControls
+WasmArray
+WasmCompiledExportWrappersCount
+WasmDeoptsExecutedCount
+WasmDeoptsExecutedForFunction
+WasmEnterDebugging
+WasmGetNumberOfInstances
+WasmLeaveDebugging
+WasmNull
+WasmNumCodeSpaces
+WasmStruct
+WasmSwitchToTheCentralStackCount
+WasmTierUpFunction
+WasmTraceEnter
+WasmTraceExit
+WasmTraceMemory
+WasmTriggerTierUpForTesting
+JSFinalizationRegistryRegisterWeakCellWithUnregisterToken
+JSWeakRefAddToKeptObjects
+[intrinsecas]
+AsyncFunctionAwait
+AsyncFunctionEnter
+AsyncFunctionReject
+AsyncFunctionResolve
+AsyncGeneratorAwait
+AsyncGeneratorReject
+AsyncGeneratorResolve
+AsyncGeneratorYieldWithAwait
+CreateJSGeneratorObject
+GeneratorGetResumeMode
+GeneratorClose
+GetImportMetaObject
+CopyDataProperties
+CopyDataPropertiesWithExcludedPropertiesOnStack
+CreateIterResultObject
+CreateAsyncFromSyncIterator
+[mensajes]
+None	
+ConflictingPrivateName	Operation is ambiguous because there are more than one private name'%' on the object
+CyclicProto	Cyclic __proto__ value
+Debugger	Debugger: %
+DebuggerLoading	Error loading debugger
+DefaultOptionsMissing	Internal % error. Default options are missing.
+DeletePrivateField	Private fields can not be deleted
+PlaceholderOnly	%
+UncaughtException	Uncaught %
+Unsupported	Not supported
+WrongServiceType	Internal error, wrong service type: %
+WrongValueType	Internal error. Wrong value type.
+IcuError	Internal error. Icu error.
+ApplyNonFunction	Function.prototype.apply was called on %, which is % and not a function
+ArgumentsDisallowedInInitializerAndStaticBlock	'arguments' is not allowed in class field initializer or static initialization block
+ArgumentIsNonObject	% argument must be an object
+ArgumentIsNonString	% argument must be a string
+ArrayBufferDetachKeyDoesntMatch	Provided key doesn't match [[ArrayBufferDetachKey]]
+ArrayBufferTooShort	Derived ArrayBuffer constructor created a buffer which was too small
+ArrayBufferSpeciesThis	ArrayBuffer subclass returned this from species constructor
+AwaitNotInAsyncContext	await is only valid in async functions and the top level bodies of modules
+AwaitNotInDebugEvaluate	await can not be used when evaluating code while paused in the debugger
+AtomicsMutexNotOwnedByCurrentThread	Atomics.Mutex is not owned by the current agent
+AtomicsOperationNotAllowed	% cannot be called in this context
+BadRoundingType	RoundingType is not fractionDigits
+BadSortComparisonFunction	The comparison function must be either a function or undefined: %
+BigIntFromNumber	The number % cannot be converted to a BigInt because it is not an integer
+BigIntFromObject	Cannot convert % to a BigInt
+BigIntMixedTypes	Cannot mix BigInt and other types, use explicit conversions
+BigIntSerializeJSON	Do not know how to serialize a BigInt
+BigIntShr	BigInts have no unsigned right shift, use >> instead
+BigIntToNumber	Cannot convert a BigInt value to a number
+CalledNonCallable	% is not a function
+CalledOnNonObject	% called on non-object
+CalledOnNullOrUndefined	% called on null or undefined
+CallShadowRealmEvaluateThrew	ShadowRealm evaluate threw (%)
+CallSiteExpectsFunction	CallSite expects wasm object as first or function as second argument, got <%, %>
+CallSiteMethod	CallSite method % expects CallSite as receiver
+CallSiteMethodUnsupportedInShadowRealm	CallSite method % is unsupported inside ShadowRealms
+CallWrappedFunctionThrew	WrappedFunction threw (%)
+CannotBeShared	% cannot be shared
+CannotConvertToPrimitive	Cannot convert object to primitive value
+CannotPreventExt	Cannot prevent extensions
+CannotFreeze	Cannot freeze
+CannotFreezeArrayBufferView	Cannot freeze array buffer views with elements
+CannotSeal	Cannot seal
+CannotSealArrayBufferView	Cannot seal array buffer views with elements
+CannotWrap	Cannot wrap target callable (%)
+CircularStructure	Converting circular structure to JSON%
+ConstructAbstractClass	Abstract class % not directly constructable
+ConstAssign	Assignment to constant variable.
+ConstructorClassField	Classes may not have a field named 'constructor'
+ConstructorNonCallable	Class constructor % cannot be invoked without 'new'
+AnonymousConstructorNonCallable	Class constructors cannot be invoked without 'new'
+ConstructorNotFunction	Constructor % requires 'new'
+ConstructorNotReceiver	The .constructor property is not an object
+CurrencyCode	Currency code is required with currency style.
+CyclicModuleDependency	Detected cycle while resolving name '%' in '%'
+DataViewNotArrayBuffer	First argument to DataView constructor must be an ArrayBuffer
+DateType	this is not a Date object.
+DebuggerFrame	Debugger: Invalid frame index.
+DebuggerType	Debugger: Parameters have wrong types.
+DeclarationMissingInitializer	Missing initializer in % declaration
+DefineDisallowed	Cannot define property %, object is not extensible
+DefineDisallowedFixedLayout	Cannot define property %, object has fixed layout
+DetachedOperation	Cannot perform % on a detached ArrayBuffer
+DoNotUse	Do not use %; %
+DuplicateTemplateProperty	Object template has duplicate property '%'
+ExtendsValueNotConstructor	Class extends value % is not a constructor or null
+FirstArgumentNotRegExp	First argument to % must not be a regular expression
+FunctionBind	Bind must be called on a function
+GeneratorRunning	Generator is already running
+IllegalInvocation	Illegal invocation
+ImmutablePrototypeSet	Immutable prototype object '%' cannot have their prototype set
+ImportAttributesDuplicateKey	Import attribute has duplicate key '%'
+ImportCallNotNewExpression	Cannot use new with import
+ImportOutsideModule	Cannot use import statement outside a module
+ImportMetaOutsideModule	Cannot use 'import.meta' outside a module
+ImportMissingSpecifier	import() requires a specifier
+ImportShadowRealmRejected	Cannot import in ShadowRealm (%)
+IncompatibleMethodReceiver	Method % called on incompatible receiver %
+InstanceofNonobjectProto	Function has non-object prototype '%' in instanceof check
+InvalidArgument	invalid_argument
+InvalidArgumentForTemporal	Invalid argument for Temporal %
+InvalidOption	invalid option %
+InvalidInOperatorUse	Cannot use 'in' operator to search for '%' in %
+InvalidRawJsonValue	Invalid value for JSON.rawJSON
+InvalidRegExpExecResult	RegExp exec method returned something other than an Object or null
+InvalidUnit	Invalid unit argument for %() '%'
+IsNotNumber	Type of '%' must be 'number', found '%'
+IterableYieldedNonString	Iterable yielded % which is not a string
+IteratorReduceNoInitial	Reduce of a done iterator with no initial value
+IteratorResultNotAnObject	Iterator result % is not an object
+SpreadIteratorSymbolNonCallable	Spread syntax requires ...iterable[Symbol.iterator] to be a function
+FirstArgumentIteratorSymbolNonCallable	% requires that the property of the first argument, items[Symbol.iterator], when exists, be a function
+FirstArgumentAsyncIteratorSymbolNonCallable	% requires that the property of the first argument, items[Symbol.asyncIterator], when exists, be a function
+IteratorValueNotAnObject	Iterator value % is not an entry object
+KeysMethodInvalid	Result of the keys method is not an object
+LanguageID	Language ID should be string or object.
+LocaleNotEmpty	First argument to Intl.Locale constructor can't be empty or missing
+LocaleBadParameters	Incorrect locale information provided
+ListFormatBadParameters	Incorrect ListFormat information provided
+MapperFunctionNonCallable	flatMap mapper function is not callable
+MethodInvokedOnWrongType	Method invoked on an object that is not %.
+NoAccess	no access
+NonCallableInInstanceOfCheck	Right-hand side of 'instanceof' is not callable
+NonCoercible	Cannot destructure '%' as it is %.
+NonCoercibleWithProperty	Cannot destructure property '%' of '%' as it is %.
+NonExtensibleProto	% is not extensible
+NonObjectAttributesOption	The 'with' option must be an object
+NonObjectInInstanceOfCheck	Right-hand side of 'instanceof' is not an object
+NonObjectPrivateNameAccess	Cannot access private name % from %
+NonObjectPropertyLoad	Cannot read properties of %
+NonObjectPropertyLoadWithProperty	Cannot read properties of % (reading '%')
+NonObjectPropertyStore	Cannot set properties of %
+NonObjectPropertyStoreWithProperty	Cannot set properties of % (setting '%')
+NonObjectImportArgument	The second argument to import() must be an object
+NonStringImportAttributeValue	Import attribute value must be a string
+NoSetterInCallback	Cannot set property % of % which has only a getter
+NotAnIterator	% is not an iterator
+PromiseNewTargetUndefined	Promise constructor cannot be invoked without 'new'
+NotConstructor	% is not a constructor
+NotDateObject	this is not a Date object.
+NotGeneric	% requires that 'this' be a %
+NotCallable	% is not a function
+NotCallableOrIterable	% is not a function or its return value is not iterable
+NotCallableOrAsyncIterable	% is not a function or its return value is not async iterable
+NotFiniteNumber	Value need to be finite number for %()
+NotIterable	% is not iterable
+NotIterableNoSymbolLoad	% is not iterable (cannot read property %)
+NotAsyncIterable	% is not async iterable
+NotPropertyName	% is not a valid property name
+NotTypedArray	this is not a typed array.
+NotSuperConstructor	Super constructor % of % is not a constructor
+NotSuperConstructorAnonymousClass	Super constructor % of anonymous class is not a constructor
+NotIntegerTypedArray	% is not an integer typed array.
+NotInt32OrBigInt64TypedArray	% is not an int32 or BigInt64 typed array.
+NotSharedTypedArray	% is not a shared typed array.
+ObjectFixedLayout	Cannot add property %, object has fixed layout
+ObjectGetterExpectingFunction	Object.prototype.__defineGetter__: Expecting function
+ObjectGetterCallable	Getter must be a function: %
+ObjectNotExtensible	Cannot add property %, object is not extensible
+ObjectSetterExpectingFunction	Object.prototype.__defineSetter__: Expecting function
+ObjectSetterCallable	Setter must be a function: %
+OrdinaryFunctionCalledAsConstructor	Function object that's not a constructor was created with new
+PromiseCyclic	Chaining cycle detected for promise %
+PromiseExecutorAlreadyInvoked	Promise executor has already been invoked with non-undefined arguments
+PromiseNonCallable	Promise resolve or reject function is not callable
+PropertyDescObject	Property description must be an object: %
+PropertyNotFunction	'%' returned for property '%' of object '%' is not a function
+ProtoObjectOrNull	Object prototype may only be an Object or null: %
+PrototypeParentNotAnObject	Class extends value does not have valid prototype property %
+ProxyConstructNonObject	'construct' on proxy: trap returned non-object ('%')
+ProxyDefinePropertyNonConfigurable	'defineProperty' on proxy: trap returned truish for defining non-configurable property '%' which is either non-existent or configurable in the proxy target
+ProxyDefinePropertyNonConfigurableWritable	'defineProperty' on proxy: trap returned truish for defining non-configurable property '%' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+ProxyDefinePropertyNonExtensible	'defineProperty' on proxy: trap returned truish for adding property '%'  to the non-extensible proxy target
+ProxyDefinePropertyIncompatible	'defineProperty' on proxy: trap returned truish for adding property '%'  that is incompatible with the existing property in the proxy target
+ProxyDeletePropertyNonConfigurable	'deleteProperty' on proxy: trap returned truish for property '%' which is non-configurable in the proxy target
+ProxyDeletePropertyNonExtensible	'deleteProperty' on proxy: trap returned truish for property '%' but the proxy target is non-extensible
+ProxyGetNonConfigurableData	'get' on proxy: property '%' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '%' but got '%')
+ProxyGetNonConfigurableAccessor	'get' on proxy: property '%' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '%')
+ProxyGetOwnPropertyDescriptorIncompatible	'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property '%' that is incompatible with the existing property in the proxy target
+ProxyGetOwnPropertyDescriptorInvalid	'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property '%'
+ProxyGetOwnPropertyDescriptorNonConfigurable	'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '%' which is either non-existent or configurable in the proxy target
+ProxyGetOwnPropertyDescriptorNonConfigurableWritable	'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property '%' which is non-configurable, writable in the proxy target
+ProxyGetOwnPropertyDescriptorNonExtensible	'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '%' which exists in the non-extensible proxy target
+ProxyGetOwnPropertyDescriptorUndefined	'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '%' which is non-configurable in the proxy target
+ProxyGetPrototypeOfInvalid	'getPrototypeOf' on proxy: trap returned neither object nor null
+ProxyGetPrototypeOfNonExtensible	'getPrototypeOf' on proxy: proxy target is non-extensible but the trap did not return its actual prototype
+ProxyHasNonConfigurable	'has' on proxy: trap returned falsish for property '%' which exists in the proxy target as non-configurable
+ProxyHasNonExtensible	'has' on proxy: trap returned falsish for property '%' but the proxy target is not extensible
+ProxyIsExtensibleInconsistent	'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is '%')
+ProxyNonObject	Cannot create proxy with a non-object as target or handler
+ProxyOwnKeysMissing	'ownKeys' on proxy: trap result did not include '%'
+ProxyOwnKeysNonExtensible	'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible
+ProxyOwnKeysDuplicateEntries	'ownKeys' on proxy: trap returned duplicate entries
+ProxyPreventExtensionsExtensible	'preventExtensions' on proxy: trap returned truish but the proxy target is extensible
+ProxyPrivate	Cannot pass private property name to proxy trap
+ProxyRevoked	Cannot perform '%' on a proxy that has been revoked
+ProxySetFrozenData	'set' on proxy: trap returned truish for property '%' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+ProxySetFrozenAccessor	'set' on proxy: trap returned truish for property '%' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter
+ProxySetPrototypeOfNonExtensible	'setPrototypeOf' on proxy: trap returned truish for setting a new prototype on the non-extensible proxy target
+ProxyTrapReturnedFalsish	'%' on proxy: trap returned falsish
+ProxyTrapReturnedFalsishFor	'%' on proxy: trap returned falsish for property '%'
+RedefineDisallowed	Cannot redefine property: %
+RedefineExternalArray	Cannot redefine a property of an object with external array elements
+ReduceNoInitial	Reduce of empty array with no initial value
+RegExpFlags	Cannot supply flags when constructing one RegExp from another
+RegExpNonObject	% getter called on non-object %
+RegExpNonRegExp	% getter called on non-RegExp object
+RegExpGlobalInvokedOnNonGlobal	% called with a non-global RegExp argument
+RelativeDateTimeFormatterBadParameters	Incorrect RelativeDateTimeFormatter provided
+ResolverNotAFunction	Promise resolver % is not a function
+ReturnMethodNotCallable	The iterator's 'return' method is not callable
+SizeIsNaN	The .size property is NaN
+ShadowRealmErrorStackNonString	Error stack is not a string in ShadowRealm (%)
+ShadowRealmErrorStackThrows	Error stack getter threw in ShadowRealm (%)
+SharedArrayBufferTooShort	Derived SharedArrayBuffer constructor created a buffer which was too small
+SharedArrayBufferSpeciesThis	SharedArrayBuffer subclass returned this from species constructor
+SharedStructTypeRegistryMismatch	SharedStructType registered as '%' does not match
+StaticPrototype	Classes may not have a static property named 'prototype'
+StrictDeleteProperty	Cannot delete property '%' of %
+StrictPoisonPill	'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+StrictReadOnlyProperty	Cannot assign to read only property '%' of % '%'
+StrictCannotCreateProperty	Cannot create property '%' on % '%'
+StringMatchAllNullOrUndefinedFlags	The .flags property of the argument to String.prototype.matchAll cannot be null or undefined
+SymbolIteratorInvalid	Result of the Symbol.iterator method is not an object
+SymbolAsyncIteratorInvalid	Result of the Symbol.asyncIterator method is not an object
+SymbolKeyFor	% is not a symbol
+SymbolToNumber	Cannot convert a Symbol value to a number
+SymbolToString	Cannot convert a Symbol value to a string
+ThrowMethodMissing	The iterator does not provide a 'throw' method.
+TopLevelAwaitStalled	Top-level await promise never resolved
+UndefinedOrNullToObject	Cannot convert undefined or null to object
+UsingAssign	Assignment to using variable.
+ValueAndAccessor	Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, %
+VarRedeclaration	Identifier '%' has already been declared
+VarNotAllowedInEvalScope	Identifier '%' cannot be declared with 'var' in current evaluation scope, consider trying 'let' instead
+WrongArgs	%: Arguments list has wrong type
+NotDefined	% is not defined
+SuperAlreadyCalled	Super constructor may only be called once
+AccessedUninitializedVariable	Cannot access '%' before initialization
+UnsupportedSuper	Unsupported reference to 'super'
+AccessedUnavailableVariable	Cannot access '%' from debugger
+DisposableStackIsDisposed	Cannot call % on an already-disposed DisposableStack
+NotAnAsyncDisposableStack	Receiver is not an AsyncDisposableStack
+BigIntDivZero	Division by zero
+BigIntTooBig	Maximum BigInt size exceeded
+CantSetOptionXWhenYIsUsed	Can't set option % when % is used
+DateRange	Provided date is not in valid range.
+ExpectedLocation	Expected letters optionally connected with underscores or hyphens for a location, got %
+InvalidArrayBufferLength	Invalid array buffer length
+InvalidArrayBufferMaxLength	Invalid array buffer max length
+InvalidArrayBufferResizeLength	%: Invalid length parameter
+ArrayBufferAllocationFailed	Array buffer allocation failed
+Invalid	Invalid % : %
+InvalidArrayLength	Invalid array length
+InvalidAtomicAccessIndex	Invalid atomic access index
+InvalidCalendar	Invalid calendar specified: %
+InvalidCodePoint	Invalid code point %
+InvalidCountValue	Invalid count value: %
+InvalidDataViewAccessorOffset	Offset is outside the bounds of the DataView
+InvalidDataViewLength	Invalid DataView length %
+InvalidOffset	Start offset % is outside the bounds of the buffer
+InvalidHint	Invalid hint: %
+InvalidIndex	Invalid value: not (convertible to) a safe integer
+InvalidLanguageTag	Invalid language tag: %
+InvalidWeakMapKey	Invalid value used as weak map key
+InvalidWeakSetValue	Invalid value used in weak set
+InvalidShadowRealmEvaluateSourceText	Invalid value used as source text
+InvalidStringLength	Invalid string length
+InvalidTimeValue	Invalid time value
+InvalidTimeValueForTemporal	Invalid time value for Temporal %
+InvalidTimeZone	Invalid time zone specified: %
+InvalidTypedArrayAlignment	% of % should be a multiple of %
+InvalidTypedArrayIndex	Invalid typed array index
+InvalidTypedArrayLength	Invalid typed array length: %
+LetInLexicalBinding	let is disallowed as a lexically bound name
+LocaleMatcher	Illegal value for localeMatcher:%
+MaximumFractionDigitsNotEqualMinimumFractionDigits	maximumFractionDigits not equal to minimumFractionDigits
+NormalizationForm	The normalization form should be one of %.
+OutOfMemory	%: Out of memory
+ZeroDigitNumericSeparator	Numeric separator can not be used after leading 0.
+NumberFormatRange	% argument must be between 0 and 100
+TrailingNumericSeparator	Numeric separators are not allowed at the end of numeric literals
+ContinuousNumericSeparator	Only one underscore is allowed as numeric separator
+PropertyValueOutOfRange	% value is out of range.
+StackOverflow	Maximum call stack size exceeded
+ToPrecisionFormatRange	toPrecision() argument must be between 1 and 100
+ToRadixFormatRange	toString() radix argument must be between 2 and 36
+SharedArraySizeOutOfRange	SharedArray length out of range
+StructFieldCountOutOfRange	Struct field count out of range (maximum of 999 allowed)
+TypedArraySetOffsetOutOfBounds	offset is out of bounds
+TypedArraySetSourceTooLarge	Source is too large
+TypedArrayTooLargeToSort	Custom comparefn not supported for huge TypedArrays
+ValueOutOfRange	Value % out of range for % options property %
+CollectionGrowFailed	% maximum size exceeded
+MustBePositive	% must be positive
+ArgumentIsNotUndefinedOrInteger	% argument must be undefined or an integer
+AmbiguousExport	The requested module '%' contains conflicting star exports for name '%'
+BadGetterArity	Getter must not have any formal parameters.
+BadSetterArity	Setter must have exactly one formal parameter.
+Base64ExtraBits	The base64 input terminates with non-zero padding bits.
+Base64InputRemainder	The base64 input terminates with a single character, excluding padding (=).
+BigIntInvalidString	Invalid BigInt string
+ConstructorIsAccessor	Class constructor may not be an accessor
+ConstructorIsGenerator	Class constructor may not be a generator
+ConstructorIsAsync	Class constructor may not be an async method
+ConstructorIsPrivate	Class constructor may not be a private method
+DerivedConstructorReturnedNonObject	Derived constructors may only return object or undefined
+DuplicateConstructor	A class may only have one constructor
+DuplicateExport	Duplicate export of '%'
+DuplicateProto	Duplicate __proto__ fields are not allowed in object literals
+ForInOfLoopInitializer	% loop variable declaration may not have an initializer.
+ForOfLet	The left-hand side of a for-of loop may not start with 'let'.
+ForOfAsync	The left-hand side of a for-of loop may not be 'async'.
+ForInOfLoopMultiBindings	Invalid left-hand side in % loop: Must have a single binding.
+GeneratorInSingleStatementContext	Generators can only be declared at the top level or inside a block.
+AsyncFunctionInSingleStatementContext	Async functions can only be declared at the top level or inside a block.
+IllegalBreak	Illegal break statement
+ModuleExportNameWithoutFromClause	String literal module export names must be followed by a 'from' clause
+NoIterationStatement	Illegal continue statement: no surrounding iteration statement
+IllegalContinue	Illegal continue statement: '%' does not denote an iteration statement
+IllegalLanguageModeDirective	Illegal '%' directive in function with non-simple parameter list
+IllegalReturn	Illegal return statement
+IntrinsicWithSpread	Intrinsic calls do not support spread arguments
+InvalidBase64Character	Found a character that cannot be part of a valid base64 string.
+InvalidRestBindingPattern	`...` must be followed by an identifier in declaration contexts
+InvalidPropertyBindingPattern	Illegal property in declaration context
+InvalidRestAssignmentPattern	`...` must be followed by an assignable reference in assignment contexts
+InvalidEscapedReservedWord	Keyword must not contain escaped characters
+InvalidEscapedMetaProperty	'%' must not contain escaped characters
+InvalidLhsInAssignment	Invalid left-hand side in assignment
+InvalidCoverInitializedName	Invalid shorthand property initializer
+InvalidDestructuringTarget	Invalid destructuring assignment target
+InvalidLhsInFor	Invalid left-hand side in for-loop
+InvalidLhsInPostfixOp	Invalid left-hand side expression in postfix operation
+InvalidLhsInPrefixOp	Invalid left-hand side expression in prefix operation
+InvalidHexString	Input string must contain hex characters in even length
+InvalidModuleExportName	Invalid module export name: contains unpaired surrogate
+InvalidRegExpFlags	Invalid flags supplied to RegExp constructor '%'
+InvalidOrUnexpectedToken	Invalid or unexpected token
+InvalidPrivateBrandInstance	Receiver must be an instance of class %
+InvalidPrivateBrandStatic	Receiver must be class %
+InvalidPrivateBrandReinitialization	Cannot initialize private methods of class % twice on the same object
+InvalidPrivateFieldReinitialization	Cannot initialize % twice on the same object
+InvalidPrivateFieldResolution	Private field '%' must be declared in an enclosing class
+InvalidPrivateMemberRead	Cannot read private member % from an object whose class did not declare it
+InvalidPrivateMemberWrite	Cannot write private member % to an object whose class did not declare it
+InvalidPrivateMethodWrite	Private method '%' is not writable
+InvalidPrivateGetterAccess	'%' was defined without a getter
+InvalidPrivateSetterAccess	'%' was defined without a setter
+InvalidSizeValue	'%' is an invalid size
+InvalidUnusedPrivateStaticMethodAccessedByDebugger	Unused static private method '%' cannot be accessed at debug time
+InvalidUsingInForInLoop	Invalid 'using' in for-in loop
+JsonParseUnexpectedEOS	Unexpected end of JSON input
+JsonParseUnexpectedTokenNumber	Unexpected number in JSON at position % (line % column %)
+JsonParseUnexpectedTokenString	Unexpected string in JSON at position % (line % column %)
+JsonParseUnterminatedString	Unterminated string in JSON at position % (line % column %)
+JsonParseExpectedPropNameOrRBrace	Expected property name or '}' in JSON at position % (line % column %)
+JsonParseExpectedCommaOrRBrack	Expected ',' or ']' after array element in JSON at position % (line % column %)
+JsonParseExpectedCommaOrRBrace	Expected ',' or '}' after property value in JSON at position % (line % column %)
+JsonParseExpectedDoubleQuotedPropertyName	Expected double-quoted property name in JSON at position % (line % column %)
+JsonParseExponentPartMissingNumber	Exponent part is missing a number in JSON at position % (line % column %)
+JsonParseExpectedColonAfterPropertyName	Expected ':' after property name in JSON at position % (line % column %)
+JsonParseUnterminatedFractionalNumber	Unterminated fractional number in JSON at position % (line % column %)
+JsonParseUnexpectedNonWhiteSpaceCharacter	Unexpected non-whitespace character after JSON at position % (line % column %)
+JsonParseBadEscapedCharacter	Bad escaped character in JSON at position % (line % column %)
+JsonParseBadControlCharacter	Bad control character in string literal in JSON at position % (line % column %)
+JsonParseBadUnicodeEscape	Bad Unicode escape in JSON at position % (line % column %)
+JsonParseNoNumberAfterMinusSign	No number after minus sign in JSON at position % (line % column %)
+JsonParseShortString	\"%\" is not valid JSON
+JsonParseUnexpectedTokenShortString	Unexpected token '%', \"%\" is not valid JSON
+JsonParseUnexpectedTokenSurroundStringWithContext	Unexpected token '%', ...\"%\"... is not valid JSON
+JsonParseUnexpectedTokenEndStringWithContext	Unexpected token '%', ...\"%\" is not valid JSON
+JsonParseUnexpectedTokenStartStringWithContext	Unexpected token '%', \"%\"... is not valid JSON
+LabelRedeclaration	Label '%' has already been declared
+LabelledFunctionDeclaration	Labelled function declaration not allowed as the body of a control flow structure
+MalformedArrowFunParamList	Malformed arrow function parameter list
+MalformedRegExp	Invalid regular expression: /%/%: %
+MalformedRegExpFlags	Invalid regular expression flags
+ModuleExportUndefined	Export '%' is not defined in module
+MissingFunctionName	Function statements require a function name
+HtmlCommentInModule	HTML comments are not allowed in modules
+MultipleDefaultsInSwitch	More than one default clause in switch statement
+NewlineAfterThrow	Illegal newline after throw
+NoCatchOrFinally	Missing catch or finally after try
+ParamAfterRest	Rest parameter must be last formal parameter
+FlattenPastSafeLength	Flattening % elements on an array-like of length % is disallowed, as the total surpasses 2**53-1
+PushPastSafeLength	Pushing % elements on an array-like of length % is disallowed, as the total surpasses 2**53-1
+ElementAfterRest	Rest element must be last element
+BadSetterRestParameter	Setter function argument must not be a rest parameter
+ParamDupe	Duplicate parameter name not allowed in this context
+ArgStringTerminatesParametersEarly	Arg string terminates parameters early
+UnexpectedEndOfArgString	Unexpected end of arg string
+RestDefaultInitializer	Rest parameter may not have a default initializer
+RuntimeWrongNumArgs	Runtime function given wrong number of arguments
+SuperNotCalled	Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+SingleFunctionLiteral	Single function literal required
+SloppyFunction	In non-strict mode code, functions can only be declared at top level, inside a block, or as the body of an if statement.
+SpeciesNotConstructor	object.constructor[Symbol.species] is not a constructor
+StrictDelete	Delete of an unqualified identifier in strict mode.
+StrictEvalArguments	Unexpected eval or arguments in strict mode
+StrictFunction	In strict mode code, functions can only be declared at top level or inside a block.
+StrictOctalLiteral	Octal literals are not allowed in strict mode.
+StrictDecimalWithLeadingZero	Decimals with leading zeros are not allowed in strict mode.
+StrictOctalEscape	Octal escape sequences are not allowed in strict mode.
+Strict8Or9Escape	\\8 and \\9 are not allowed in strict mode.
+StrictWith	Strict mode code may not include a with statement
+TemplateOctalLiteral	Octal escape sequences are not allowed in template strings.
+Template8Or9Escape	\\8 and \\9 are not allowed in template strings.
+ThisFormalParameter	'this' is not a valid formal parameter name
+AwaitBindingIdentifier	'await' is not a valid identifier name in an async function
+AwaitExpressionFormalParameter	Illegal await-expression in formal parameters of async function
+TooManyArguments	Too many arguments in function call (only 65535 allowed)
+TooManyParameters	Too many parameters in function definition (only 65534 allowed)
+TooManyProperties	Too many properties to enumerate
+TooManySpreads	Literal containing too many nested spreads (up to 65534 allowed)
+TooManyVariables	Too many variables declared (only 4194303 allowed)
+TooManyElementsInPromiseCombinator	Too many elements passed to Promise.%
+TypedArrayTooShort	Derived TypedArray constructor created an array which was too small
+UnexpectedEOS	Unexpected end of input
+UnexpectedPrivateField	Unexpected private field
+UnexpectedReserved	Unexpected reserved word
+UnexpectedStrictReserved	Unexpected strict mode reserved word
+UnexpectedSuper	'super' keyword unexpected here
+UnexpectedNewTarget	new.target expression is not allowed here
+UnexpectedTemplateString	Unexpected template string
+UnexpectedToken	Unexpected token '%'
+UnexpectedTokenUnaryExponentiation	Unary operator used immediately before exponentiation expression. Parenthesis must be used to disambiguate operator precedence
+UnexpectedTokenIdentifier	Unexpected identifier '%'
+UnexpectedTokenNumber	Unexpected number
+UnexpectedTokenString	Unexpected string
+UnexpectedTokenRegExp	Unexpected regular expression
+UnexpectedLexicalDeclaration	Lexical declaration cannot appear in a single-statement context
+UnknownLabel	Undefined label '%'
+UnresolvableExport	The requested module '%' does not provide an export named '%'
+UnterminatedArgList	missing ) after argument list
+UnterminatedRegExp	Invalid regular expression: missing /
+UnterminatedTemplate	Unterminated template literal
+UnterminatedTemplateExpr	Missing } in template expression
+FoundNonCallableHasInstance	Found non-callable @@hasInstance
+InvalidHexEscapeSequence	Invalid hexadecimal escape sequence
+InvalidUnicodeEscapeSequence	Invalid Unicode escape sequence
+UndefinedUnicodeCodePoint	Undefined Unicode code-point
+YieldInParameter	Yield expression not allowed in formal parameter
+CodeGenFromStrings	%
+NoSideEffectDebugEvaluate	Possible side-effect in debug-evaluate
+URIMalformed	URI malformed
+WasmTrapUnreachable	unreachable
+WasmTrapMemOutOfBounds	memory access out of bounds
+WasmTrapUnalignedAccess	operation does not support unaligned accesses
+WasmTrapDivByZero	divide by zero
+WasmTrapDivUnrepresentable	divide result unrepresentable
+WasmTrapRemByZero	remainder by zero
+WasmTrapFloatUnrepresentable	float unrepresentable in integer range
+WasmTrapTableOutOfBounds	table index is out of bounds
+WasmTrapFuncSigMismatch	null function or function signature mismatch
+WasmTrapMultiReturnLengthMismatch	multi-return length mismatch
+WasmTrapJSTypeError	type incompatibility when transforming from/to JS
+WasmTrapDataSegmentOutOfBounds	data segment out of bounds
+WasmTrapElementSegmentOutOfBounds	element segment out of bounds
+WasmTrapRethrowNull	rethrowing null value
+WasmTrapNullDereference	dereferencing a null pointer
+WasmTrapIllegalCast	illegal cast
+WasmTrapArrayOutOfBounds	array element access out of bounds
+WasmTrapArrayTooLarge	requested new array is too large
+WasmTrapStringInvalidUtf8	invalid UTF-8 string
+WasmTrapStringInvalidWtf8	invalid WTF-8 string
+WasmTrapStringOffsetOutOfBounds	string offset out of bounds
+WasmSuspendError	trying to suspend without WebAssembly.promising
+WasmTrapStringIsolatedSurrogate	Failed to encode string as UTF-8: contains unpaired surrogate
+WasmSuspendJSFrames	trying to suspend JS frames
+WasmExceptionError	wasm exception
+WasmObjectsAreOpaque	WebAssembly objects are opaque
+AsmJsInvalid	Invalid asm.js: %
+AsmJsCompiled	Converted asm.js to WebAssembly: %
+AsmJsInstantiated	Instantiated asm.js: %
+AsmJsLinkingFailed	Linking failure in asm.js: %
+DataCloneError	% could not be cloned.
+DataCloneErrorOutOfMemory	Data cannot be cloned, out of memory.
+DataCloneErrorDetachedArrayBuffer	An ArrayBuffer is detached and could not be cloned.
+DataCloneErrorNonDetachableArrayBuffer	ArrayBuffer is not detachable and could not be cloned.
+DataCloneErrorSharedArrayBufferTransferred	A SharedArrayBuffer could not be cloned. SharedArrayBuffer must not be transferred.
+DataCloneDeserializationError	Unable to deserialize cloned data.
+DataCloneDeserializationVersionError	Unable to deserialize cloned data due to invalid or unsupported version.
+TraceEventCategoryError	Trace event category must be a string.
+TraceEventNameError	Trace event name must be a string.
+TraceEventNameLengthError	Trace event name must not be an empty string.
+TraceEventPhaseError	Trace event phase must be a number.
+TraceEventIDError	Trace event id must be a number.
+InvalidWeakRefsUnregisterToken	Invalid unregisterToken ('%')
+WeakRefsCleanupMustBeCallable	FinalizationRegistry: cleanup must be callable
+InvalidWeakRefsRegisterTarget	FinalizationRegistry.prototype.register: invalid target
+WeakRefsRegisterTargetAndHoldingsMustNotBeSame	FinalizationRegistry.prototype.register: target and holdings must not be same
+InvalidWeakRefsWeakRefConstructorTarget	WeakRef: invalid target
+OptionalChainingNoNew	Invalid optional chain from new expression
+OptionalChainingNoSuper	Invalid optional chain from super property
+OptionalChainingNoTemplate	Invalid tagged template on optional chain
+AllPromisesRejected	All promises were rejected
+CannotDeepFreezeObject	Cannot DeepFreeze object of type %
+CannotDeepFreezeValue	Cannot DeepFreeze non-const value %
+SuppressedErrorDuringDisposal	An error was suppressed during disposal
+ExpectAnObjectWithUsing	An object is expected with `using` declarations
+[contexto]
+GLOBAL_PROXY_INDEX	global_proxy_object
+EMBEDDER_DATA_INDEX	embedder_data
+CONTINUATION_PRESERVED_EMBEDDER_DATA_INDEX	continuation_preserved_embedder_data
+GENERATOR_NEXT_INTERNAL	generator_next_internal
+ASYNC_MODULE_EVALUATE_INTERNAL	async_module_evaluate_internal
+REFLECT_APPLY_INDEX	reflect_apply
+REFLECT_CONSTRUCT_INDEX	reflect_construct
+PERFORM_PROMISE_THEN_INDEX	perform_promise_then
+PROMISE_THEN_INDEX	promise_then
+PROMISE_RESOLVE_INDEX	promise_resolve
+FUNCTION_PROTOTYPE_APPLY_INDEX	function_prototype_apply
+UINT8_ARRAY_FUN_INDEX	uint8_array_fun
+INT8_ARRAY_FUN_INDEX	int8_array_fun
+UINT16_ARRAY_FUN_INDEX	uint16_array_fun
+INT16_ARRAY_FUN_INDEX	int16_array_fun
+UINT32_ARRAY_FUN_INDEX	uint32_array_fun
+INT32_ARRAY_FUN_INDEX	int32_array_fun
+BIGUINT64_ARRAY_FUN_INDEX	biguint64_array_fun
+BIGINT64_ARRAY_FUN_INDEX	bigint64_array_fun
+UINT8_CLAMPED_ARRAY_FUN_INDEX	uint8_clamped_array_fun
+FLOAT32_ARRAY_FUN_INDEX	float32_array_fun
+FLOAT64_ARRAY_FUN_INDEX	float64_array_fun
+FLOAT16_ARRAY_FUN_INDEX	float16_array_fun
+RAB_GSAB_UINT8_ARRAY_MAP_INDEX	rab_gsab_uint8_array_map
+RAB_GSAB_INT8_ARRAY_MAP_INDEX	rab_gsab_int8_array_map
+RAB_GSAB_UINT16_ARRAY_MAP_INDEX	rab_gsab_uint16_array_map
+RAB_GSAB_INT16_ARRAY_MAP_INDEX	rab_gsab_int16_array_map
+RAB_GSAB_UINT32_ARRAY_MAP_INDEX	rab_gsab_uint32_array_map
+RAB_GSAB_INT32_ARRAY_MAP_INDEX	rab_gsab_int32_array_map
+RAB_GSAB_BIGUINT64_ARRAY_MAP_INDEX	rab_gsab_biguint64_array_map
+RAB_GSAB_BIGINT64_ARRAY_MAP_INDEX	rab_gsab_bigint64_array_map
+RAB_GSAB_UINT8_CLAMPED_ARRAY_MAP_INDEX	rab_gsab_uint8_clamped_array_map
+RAB_GSAB_FLOAT32_ARRAY_MAP_INDEX	rab_gsab_float32_array_map
+RAB_GSAB_FLOAT64_ARRAY_MAP_INDEX	rab_gsab_float64_array_map
+RAB_GSAB_FLOAT16_ARRAY_MAP_INDEX	rab_gsab_float16_array_map
+ABSTRACT_MODULE_SOURCE_FUNCTION_INDEX	abstract_module_source_function
+ABSTRACT_MODULE_SOURCE_PROTOTYPE_INDEX	abstract_module_source_prototype
+ACCESSOR_PROPERTY_DESCRIPTOR_MAP_INDEX	accessor_property_descriptor_map
+ALLOW_CODE_GEN_FROM_STRINGS_INDEX	allow_code_gen_from_strings
+ARRAY_BUFFER_FUN_INDEX	array_buffer_fun
+ARRAY_BUFFER_MAP_INDEX	array_buffer_map
+ARRAY_BUFFER_NOINIT_FUN_INDEX	array_buffer_noinit_fun
+ARRAY_FUNCTION_INDEX	array_function
+ARRAY_JOIN_STACK_INDEX	array_join_stack
+ARRAY_FROM_ASYNC_INDEX	from_async
+ASYNC_FROM_SYNC_ITERATOR_MAP_INDEX	async_from_sync_iterator_map
+ASYNC_FUNCTION_FUNCTION_INDEX	async_function_constructor
+ASYNC_FUNCTION_OBJECT_MAP_INDEX	async_function_object_map
+ASYNC_GENERATOR_FUNCTION_FUNCTION_INDEX	async_generator_function_function
+BIGINT_FUNCTION_INDEX	bigint_function
+BOOLEAN_FUNCTION_INDEX	boolean_function
+BOUND_FUNCTION_WITH_CONSTRUCTOR_MAP_INDEX	bound_function_with_constructor_map
+BOUND_FUNCTION_WITHOUT_CONSTRUCTOR_MAP_INDEX	bound_function_without_constructor_map
+CALL_AS_CONSTRUCTOR_DELEGATE_INDEX	call_as_constructor_delegate
+CALL_AS_FUNCTION_DELEGATE_INDEX	call_as_function_delegate
+CALLSITE_FUNCTION_INDEX	callsite_function
+CONTEXT_EXTENSION_FUNCTION_INDEX	context_extension_function
+DATA_PROPERTY_DESCRIPTOR_MAP_INDEX	data_property_descriptor_map
+DATA_VIEW_FUN_INDEX	data_view_fun
+DATE_FUNCTION_INDEX	date_function
+DEBUG_CONTEXT_ID_INDEX	debug_context_id
+EMPTY_FUNCTION_INDEX	empty_function
+ERROR_MESSAGE_FOR_CODE_GEN_FROM_STRINGS_INDEX	error_message_for_code_gen_from_strings
+ERROR_MESSAGE_FOR_WASM_CODE_GEN_INDEX	error_message_for_wasm_code_gen
+ERRORS_THROWN_INDEX	errors_thrown
+EXTRAS_BINDING_OBJECT_INDEX	extras_binding_object
+FAST_ALIASED_ARGUMENTS_MAP_INDEX	fast_aliased_arguments_map
+FAST_TEMPLATE_INSTANTIATIONS_CACHE_INDEX	fast_template_instantiations_cache
+FUNCTION_FUNCTION_INDEX	function_function
+FUNCTION_PROTOTYPE_INDEX	function_prototype
+GENERATOR_FUNCTION_FUNCTION_INDEX	generator_function_function
+GENERATOR_OBJECT_PROTOTYPE_MAP_INDEX	generator_object_prototype_map
+ASYNC_GENERATOR_OBJECT_PROTOTYPE_MAP_INDEX	async_generator_object_prototype_map
+INITIAL_ARRAY_ITERATOR_MAP_INDEX	initial_array_iterator_map
+INITIAL_ARRAY_ITERATOR_PROTOTYPE_INDEX	initial_array_iterator_prototype
+INITIAL_ARRAY_PROTOTYPE_INDEX	initial_array_prototype
+INITIAL_ERROR_PROTOTYPE_INDEX	initial_error_prototype
+INITIAL_GENERATOR_PROTOTYPE_INDEX	initial_generator_prototype
+INITIAL_ASYNC_ITERATOR_PROTOTYPE_INDEX	initial_async_iterator_prototype
+INITIAL_ASYNC_GENERATOR_PROTOTYPE_INDEX	initial_async_generator_prototype
+INITIAL_ITERATOR_PROTOTYPE_INDEX	initial_iterator_prototype
+INITIAL_DISPOSABLE_STACK_PROTOTYPE_INDEX	initial_disposable_stack_prototype
+INITIAL_MAP_ITERATOR_PROTOTYPE_INDEX	initial_map_iterator_prototype
+INITIAL_MAP_PROTOTYPE_MAP_INDEX	initial_map_prototype_map
+INITIAL_OBJECT_PROTOTYPE_INDEX	initial_object_prototype
+INITIAL_SET_ITERATOR_PROTOTYPE_INDEX	initial_set_iterator_prototype
+INITIAL_SET_PROTOTYPE_INDEX	initial_set_prototype
+INITIAL_SET_PROTOTYPE_MAP_INDEX	initial_set_prototype_map
+INITIAL_STRING_ITERATOR_MAP_INDEX	initial_string_iterator_map
+INITIAL_STRING_ITERATOR_PROTOTYPE_INDEX	initial_string_iterator_prototype
+INITIAL_STRING_PROTOTYPE_INDEX	initial_string_prototype
+INITIAL_WEAKMAP_PROTOTYPE_MAP_INDEX	initial_weakmap_prototype_map
+INITIAL_WEAKSET_PROTOTYPE_MAP_INDEX	initial_weakset_prototype_map
+INTL_COLLATOR_FUNCTION_INDEX	intl_collator_function
+INTL_DATE_TIME_FORMAT_FUNCTION_INDEX	intl_date_time_format_function
+INTL_DISPLAY_NAMES_FUNCTION_INDEX	intl_display_names_function
+INTL_DURATION_FORMAT_FUNCTION_INDEX	intl_duration_format_function
+INTL_NUMBER_FORMAT_FUNCTION_INDEX	intl_number_format_function
+INTL_LOCALE_FUNCTION_INDEX	intl_locale_function
+INTL_LIST_FORMAT_FUNCTION_INDEX	intl_list_format_function
+INTL_PLURAL_RULES_FUNCTION_INDEX	intl_plural_rules_function
+INTL_RELATIVE_TIME_FORMAT_FUNCTION_INDEX	intl_relative_time_format_function
+INTL_SEGMENTER_FUNCTION_INDEX	intl_segmenter_function
+INTL_SEGMENTS_MAP_INDEX	intl_segments_map
+INTL_SEGMENT_DATA_OBJECT_MAP_INDEX	intl_segment_data_object_map
+INTL_SEGMENT_DATA_OBJECT_WORDLIKE_MAP_INDEX	intl_segment_data_object_wordlike_map
+INTL_SEGMENT_ITERATOR_MAP_INDEX	intl_segment_iterator_map
+ITERATOR_FILTER_HELPER_MAP_INDEX	iterator_filter_helper_map
+ITERATOR_MAP_HELPER_MAP_INDEX	iterator_map_helper_map
+ITERATOR_TAKE_HELPER_MAP_INDEX	iterator_take_helper_map
+ITERATOR_DROP_HELPER_MAP_INDEX	iterator_drop_helper_map
+ITERATOR_FLAT_MAP_HELPER_MAP_INDEX	iterator_flatMap_helper_map
+ITERATOR_FUNCTION_INDEX	iterator_function
+VALID_ITERATOR_WRAPPER_MAP_INDEX	valid_iterator_wrapper_map
+ITERATOR_RESULT_MAP_INDEX	iterator_result_map
+JS_ARRAY_PACKED_SMI_ELEMENTS_MAP_INDEX	js_array_packed_smi_elements_map
+JS_ARRAY_HOLEY_SMI_ELEMENTS_MAP_INDEX	js_array_holey_smi_elements_map
+JS_ARRAY_PACKED_ELEMENTS_MAP_INDEX	js_array_packed_elements_map
+JS_ARRAY_HOLEY_ELEMENTS_MAP_INDEX	js_array_holey_elements_map
+JS_ARRAY_PACKED_DOUBLE_ELEMENTS_MAP_INDEX	js_array_packed_double_elements_map
+JS_ARRAY_HOLEY_DOUBLE_ELEMENTS_MAP_INDEX	js_array_holey_double_elements_map
+JS_ARRAY_TEMPLATE_LITERAL_OBJECT_MAP	js_array_template_literal_object_map
+JS_DISPOSABLE_STACK_FUNCTION_INDEX	js_disposable_stack_function
+JS_ASYNC_DISPOSABLE_STACK_FUNCTION_INDEX	js_async_disposable_stack_function
+JS_DISPOSABLE_STACK_MAP_INDEX	js_disposable_stack_map
+JS_MAP_FUN_INDEX	js_map_fun
+JS_MAP_MAP_INDEX	js_map_map
+JS_MODULE_NAMESPACE_MAP	js_module_namespace_map
+JS_RAW_JSON_MAP	js_raw_json_map
+JS_SET_FUN_INDEX	js_set_fun
+JS_SET_MAP_INDEX	js_set_map
+JS_WEAK_MAP_FUN_INDEX	js_weak_map_fun
+JS_WEAK_SET_FUN_INDEX	js_weak_set_fun
+JS_WEAK_REF_FUNCTION_INDEX	js_weak_ref_fun
+JS_FINALIZATION_REGISTRY_FUNCTION_INDEX	js_finalization_registry_fun
+JS_TEMPORAL_CALENDAR_FUNCTION_INDEX	temporal_calendar_function
+JS_TEMPORAL_DURATION_FUNCTION_INDEX	temporal_duration_function
+JS_TEMPORAL_INSTANT_FUNCTION_INDEX	temporal_instant_function
+JS_TEMPORAL_PLAIN_DATE_FUNCTION_INDEX	temporal_plain_date_function
+JS_TEMPORAL_PLAIN_DATE_TIME_FUNCTION_INDEX	temporal_plain_date_time_function
+JS_TEMPORAL_PLAIN_MONTH_DAY_FUNCTION_INDEX	temporal_plain_month_day_function
+JS_TEMPORAL_PLAIN_TIME_FUNCTION_INDEX	temporal_plain_time_function
+JS_TEMPORAL_PLAIN_YEAR_MONTH_FUNCTION_INDEX	temporal_plain_year_month_function
+JS_TEMPORAL_TIME_ZONE_FUNCTION_INDEX	temporal_time_zone_function
+JS_TEMPORAL_ZONED_DATE_TIME_FUNCTION_INDEX	temporal_zoned_date_time_function
+JSON_OBJECT	json_object
+PROMISE_WITHRESOLVERS_RESULT_MAP_INDEX	promise_withresolvers_result_map
+TEMPORAL_OBJECT_INDEX	temporal_object
+TEMPORAL_INSTANT_FIXED_ARRAY_FROM_ITERABLE_FUNCTION_INDEX	temporal_instant_fixed_array_from_iterable
+STRING_FIXED_ARRAY_FROM_ITERABLE_FUNCTION_INDEX	string_fixed_array_from_iterable
+META_MAP_INDEX	meta_map
+FUNCTION_CONTEXT_MAP_INDEX	function_context_map
+MODULE_CONTEXT_MAP_INDEX	module_context_map
+EVAL_CONTEXT_MAP_INDEX	eval_context_map
+SCRIPT_CONTEXT_MAP_INDEX	script_context_map
+AWAIT_CONTEXT_MAP_INDEX	await_context_map
+BLOCK_CONTEXT_MAP_INDEX	block_context_map
+CATCH_CONTEXT_MAP_INDEX	catch_context_map
+WITH_CONTEXT_MAP_INDEX	with_context_map
+DEBUG_EVALUATE_CONTEXT_MAP_INDEX	debug_evaluate_context_map
+JS_RAB_GSAB_DATA_VIEW_MAP_INDEX	js_rab_gsab_data_view_map
+MAP_CACHE_INDEX	map_cache
+MAP_KEY_ITERATOR_MAP_INDEX	map_key_iterator_map
+MAP_KEY_VALUE_ITERATOR_MAP_INDEX	map_key_value_iterator_map
+MAP_VALUE_ITERATOR_MAP_INDEX	map_value_iterator_map
+MATH_RANDOM_INDEX_INDEX	math_random_index
+MATH_RANDOM_STATE_INDEX	math_random_state
+MATH_RANDOM_CACHE_INDEX	math_random_cache
+NORMALIZED_MAP_CACHE_INDEX	normalized_map_cache
+NUMBER_FUNCTION_INDEX	number_function
+OBJECT_FUNCTION_INDEX	object_function
+OBJECT_FUNCTION_PROTOTYPE_INDEX	object_function_prototype
+OBJECT_FUNCTION_PROTOTYPE_MAP_INDEX	object_function_prototype_map
+PROMISE_HOOK_INIT_FUNCTION_INDEX	promise_hook_init_function
+PROMISE_HOOK_BEFORE_FUNCTION_INDEX	promise_hook_before_function
+PROMISE_HOOK_AFTER_FUNCTION_INDEX	promise_hook_after_function
+PROMISE_HOOK_RESOLVE_FUNCTION_INDEX	promise_hook_resolve_function
+PROXY_CALLABLE_MAP_INDEX	proxy_callable_map
+PROXY_CONSTRUCTOR_MAP_INDEX	proxy_constructor_map
+PROXY_FUNCTION_INDEX	proxy_function
+PROXY_MAP_INDEX	proxy_map
+PROXY_REVOCABLE_RESULT_MAP_INDEX	proxy_revocable_result_map
+PROMISE_PROTOTYPE_INDEX	promise_prototype
+RECORDER_CONTEXT_ID	recorder_context_id
+REGEXP_EXEC_FUNCTION_INDEX	regexp_exec_function
+REGEXP_FUNCTION_INDEX	regexp_function
+REGEXP_LAST_MATCH_INFO_INDEX	regexp_last_match_info
+REGEXP_MATCH_ALL_FUNCTION_INDEX	regexp_match_all_function
+REGEXP_MATCH_FUNCTION_INDEX	regexp_match_function
+REGEXP_PROTOTYPE_INDEX	regexp_prototype
+REGEXP_PROTOTYPE_MAP_INDEX	regexp_prototype_map
+REGEXP_REPLACE_FUNCTION_INDEX	regexp_replace_function
+REGEXP_RESULT_MAP_INDEX	regexp_result_map
+REGEXP_RESULT_WITH_INDICES_MAP_INDEX	regexp_result_with_indices_map
+REGEXP_RESULT_INDICES_MAP_INDEX	regexp_result_indices_map
+REGEXP_SEARCH_FUNCTION_INDEX	regexp_search_function
+REGEXP_SPLIT_FUNCTION_INDEX	regexp_split_function
+INITIAL_REGEXP_STRING_ITERATOR_PROTOTYPE_MAP_INDEX	initial_regexp_string_iterator_prototype_map
+SCRIPT_CONTEXT_TABLE_INDEX	script_context_table
+SCRIPT_EXECUTION_CALLBACK_INDEX	script_execution_callback
+SECURITY_TOKEN_INDEX	security_token
+SERIALIZED_OBJECTS	serialized_objects
+SET_VALUE_ITERATOR_MAP_INDEX	set_value_iterator_map
+SET_KEY_VALUE_ITERATOR_MAP_INDEX	set_key_value_iterator_map
+SHARED_ARRAY_BUFFER_FUN_INDEX	shared_array_buffer_fun
+SLOPPY_ARGUMENTS_MAP_INDEX	sloppy_arguments_map
+SLOW_ALIASED_ARGUMENTS_MAP_INDEX	slow_aliased_arguments_map
+STRICT_ARGUMENTS_MAP_INDEX	strict_arguments_map
+SLOW_OBJECT_WITH_NULL_PROTOTYPE_MAP	slow_object_with_null_prototype_map
+SLOW_OBJECT_WITH_OBJECT_PROTOTYPE_MAP	slow_object_with_object_prototype_map
+SLOW_TEMPLATE_INSTANTIATIONS_CACHE_INDEX	slow_template_instantiations_cache
+ATOMICS_WAITASYNC_PROMISES	atomics_waitasync_promises
+WASM_DEBUG_MAPS	wasm_debug_maps
+REGEXP_SPECIES_PROTECTOR_INDEX	regexp_species_protector
+SLOPPY_FUNCTION_MAP_INDEX	sloppy_function_map
+SLOPPY_FUNCTION_WITH_NAME_MAP_INDEX	sloppy_function_with_name_map
+SLOPPY_FUNCTION_WITHOUT_PROTOTYPE_MAP_INDEX	sloppy_function_without_prototype_map
+SLOPPY_FUNCTION_WITH_READONLY_PROTOTYPE_MAP_INDEX	sloppy_function_with_readonly_prototype_map
+STRICT_FUNCTION_MAP_INDEX	strict_function_map
+STRICT_FUNCTION_WITH_NAME_MAP_INDEX	strict_function_with_name_map
+STRICT_FUNCTION_WITH_READONLY_PROTOTYPE_MAP_INDEX	strict_function_with_readonly_prototype_map
+STRICT_FUNCTION_WITHOUT_PROTOTYPE_MAP_INDEX	strict_function_without_prototype_map
+METHOD_WITH_NAME_MAP_INDEX	method_with_name_map
+ASYNC_FUNCTION_MAP_INDEX	async_function_map
+ASYNC_FUNCTION_WITH_NAME_MAP_INDEX	async_function_with_name_map
+GENERATOR_FUNCTION_MAP_INDEX	generator_function_map
+GENERATOR_FUNCTION_WITH_NAME_MAP_INDEX	generator_function_with_name_map
+ASYNC_GENERATOR_FUNCTION_MAP_INDEX	async_generator_function_map
+ASYNC_GENERATOR_FUNCTION_WITH_NAME_MAP_INDEX	async_generator_function_with_name_map
+CLASS_FUNCTION_MAP_INDEX	class_function_map
+STRING_FUNCTION_INDEX	string_function
+STRING_FUNCTION_PROTOTYPE_MAP_INDEX	string_function_prototype_map
+SYMBOL_FUNCTION_INDEX	symbol_function
+IS_WASM_JS_INSTALLED_INDEX	is_wasm_js_installed
+IS_WASM_JSPI_INSTALLED_INDEX	is_wasm_jspi_installed
+WASM_WEBASSEMBLY_OBJECT_INDEX	wasm_webassembly_object
+WASM_EXPORTED_FUNCTION_MAP_INDEX	wasm_exported_function_map
+WASM_TAG_CONSTRUCTOR_INDEX	wasm_tag_constructor
+WASM_EXCEPTION_CONSTRUCTOR_INDEX	wasm_exception_constructor
+WASM_GLOBAL_CONSTRUCTOR_INDEX	wasm_global_constructor
+WASM_INSTANCE_CONSTRUCTOR_INDEX	wasm_instance_constructor
+WASM_JS_TAG_INDEX	wasm_js_tag
+WASM_MEMORY_CONSTRUCTOR_INDEX	wasm_memory_constructor
+WASM_MODULE_CONSTRUCTOR_INDEX	wasm_module_constructor
+WASM_TABLE_CONSTRUCTOR_INDEX	wasm_table_constructor
+WASM_SUSPENDING_CONSTRUCTOR_INDEX	wasm_suspending_constructor
+WASM_SUSPENDER_CONSTRUCTOR_INDEX	wasm_suspender_constructor
+WASM_SUSPENDING_MAP	wasm_suspending_map
+WASM_SUSPENDING_PROTOTYPE	wasm_suspending_prototype
+WASM_MEMORY_MAP_DESCRIPTOR_CONSTRUCTOR_INDEX	wasm_memory_map_descriptor_constructor
+TEMPLATE_WEAKMAP_INDEX	template_weakmap
+TYPED_ARRAY_FUN_INDEX	typed_array_function
+TYPED_ARRAY_PROTOTYPE_INDEX	typed_array_prototype
+ARRAY_ENTRIES_ITERATOR_INDEX	array_entries_iterator
+ARRAY_FOR_EACH_ITERATOR_INDEX	array_for_each_iterator
+ARRAY_KEYS_ITERATOR_INDEX	array_keys_iterator
+ARRAY_VALUES_ITERATOR_INDEX	array_values_iterator
+ERROR_FUNCTION_INDEX	error_function
+ERROR_TO_STRING	error_to_string
+EVAL_ERROR_FUNCTION_INDEX	eval_error_function
+AGGREGATE_ERROR_FUNCTION_INDEX	aggregate_error_function
+GLOBAL_EVAL_FUN_INDEX	global_eval_fun
+GLOBAL_PARSE_FLOAT_FUN_INDEX	global_parse_float_fun
+GLOBAL_PARSE_INT_FUN_INDEX	global_parse_int_fun
+GLOBAL_PROXY_FUNCTION_INDEX	global_proxy_function
+MAP_DELETE_INDEX	map_delete
+MAP_GET_INDEX	map_get
+MAP_HAS_INDEX	map_has
+MAP_SET_INDEX	map_set
+FUNCTION_HAS_INSTANCE_INDEX	function_has_instance
+FUNCTION_TO_STRING_INDEX	function_to_string
+OBJECT_TO_STRING	object_to_string
+OBJECT_VALUE_OF_FUNCTION_INDEX	object_value_of_function
+PROMISE_ALL_INDEX	promise_all
+PROMISE_ALL_SETTLED_INDEX	promise_all_settled
+PROMISE_ANY_INDEX	promise_any
+PROMISE_FUNCTION_INDEX	promise_function
+RANGE_ERROR_FUNCTION_INDEX	range_error_function
+REFERENCE_ERROR_FUNCTION_INDEX	reference_error_function
+SET_ADD_INDEX	set_add
+SET_DELETE_INDEX	set_delete
+SET_HAS_INDEX	set_has
+SHADOW_REALM_IMPORT_VALUE_REJECTED_INDEX	shadow_realm_import_value_rejected
+SUPPRESSED_ERROR_FUNCTION_INDEX	suppressed_error_function
+SYNTAX_ERROR_FUNCTION_INDEX	syntax_error_function
+TYPE_ERROR_FUNCTION_INDEX	type_error_function
+URI_ERROR_FUNCTION_INDEX	uri_error_function
+WASM_COMPILE_ERROR_FUNCTION_INDEX	wasm_compile_error_function
+WASM_LINK_ERROR_FUNCTION_INDEX	wasm_link_error_function
+WASM_SUSPEND_ERROR_FUNCTION_INDEX	wasm_suspend_error_function
+WASM_RUNTIME_ERROR_FUNCTION_INDEX	wasm_runtime_error_function
+WEAKMAP_SET_INDEX	weakmap_set
+WEAKMAP_GET_INDEX	weakmap_get
+WEAKMAP_DELETE_INDEX	weakmap_delete
+WEAKSET_ADD_INDEX	weakset_add
+WRAPPED_FUNCTION_MAP_INDEX	wrapped_function_map
+RETAINED_MAPS	retained_maps
+SHARED_SPACE_JS_OBJECT_HAS_INSTANCE_INDEX	shared_space_js_object_has_instance
+[clases]
+SharedFunctionInfo	8	8	trusted_function_data
+SharedFunctionInfo	16	8	untrusted_function_data
+SharedFunctionInfo	24	8	name_or_scope_info
+SharedFunctionInfo	32	8	outer_scope_info_or_feedback_metadata
+SharedFunctionInfo	40	8	script
+SharedFunctionInfo	48	2	length
+SharedFunctionInfo	50	2	formal_parameter_count
+SharedFunctionInfo	52	2	function_token_offset
+SharedFunctionInfo	54	1	expected_nof_properties
+SharedFunctionInfo	55	1	flags2
+SharedFunctionInfo	56	4	flags
+SharedFunctionInfo	60	4	function_literal_id
+SharedFunctionInfo	64	4	unique_id
+SharedFunctionInfo	68	2	age
+SharedFunctionInfo	70	2	padding
+BytecodeArray	8	8	length
+BytecodeArray	16	8	wrapper
+BytecodeArray	24	8	source_position_table
+BytecodeArray	32	8	handler_table
+BytecodeArray	40	8	constant_pool
+BytecodeArray	48	4	frame_size
+BytecodeArray	52	2	parameter_size
+BytecodeArray	54	2	max_arguments
+BytecodeArray	56	4	incoming_new_target_or_generator_register
+BytecodeArray	60	4	optional_padding
+BytecodeArray	-	1	bytes
+ScopeInfo	8	4	flags
+ScopeInfo	12	4	optional_padding
+ScopeInfo	16	8	parameter_count
+ScopeInfo	24	8	context_local_count
+ScopeInfo	32	8	position_info
+ScopeInfo	-	8	module_variable_count
+ScopeInfo	-	8	context_local_names
+ScopeInfo	-	8	context_local_names_hashtable
+ScopeInfo	-	8	context_local_infos
+ScopeInfo	-	8	saved_class_variable_info
+ScopeInfo	-	8	function_variable_info
+ScopeInfo	-	8	inferred_function_name
+ScopeInfo	-	8	outer_scope_info
+ScopeInfo	-	8	module_info
+ScopeInfo	-	8	module_variables
+ScopeInfo	-	8	dependent_code
+UncompiledData	8	8	inferred_name
+UncompiledData	16	4	start_position
+UncompiledData	20	4	end_position
+UncompiledData	8	8	inferred_name
+UncompiledData	16	4	start_position
+UncompiledData	20	4	end_position
+UncompiledDataWithPreparseData	24	8	preparse_data
+InterpreterData	8	8	bytecode_array
+InterpreterData	16	8	interpreter_trampoline
+ObjectBoilerplateDescription	8	8	length
+ObjectBoilerplateDescription	16	8	backing_store_size
+ObjectBoilerplateDescription	24	8	flags
+ObjectBoilerplateDescription	-	8	raw_entries
+ArrayBoilerplateDescription	8	8	flags
+ArrayBoilerplateDescription	16	8	constant_elements
+RegExpBoilerplateDescription	8	8	data
+RegExpBoilerplateDescription	16	8	source
+RegExpBoilerplateDescription	24	8	flags
+ClassBoilerplate	8	8	arguments_count
+ClassBoilerplate	16	8	static_properties_template
+ClassBoilerplate	24	8	static_elements_template
+ClassBoilerplate	32	8	static_computed_properties
+ClassBoilerplate	40	8	instance_properties_template
+ClassBoilerplate	48	8	instance_elements_template
+ClassBoilerplate	56	8	instance_computed_properties
+TemplateObjectDescription	8	8	raw_strings
+TemplateObjectDescription	16	8	cooked_strings
+Script	8	8	source
+Script	16	8	name
+Script	24	8	line_offset
+Script	32	8	column_offset
+Script	40	8	context_data
+Script	48	8	script_type
+Script	56	8	line_ends
+Script	64	8	id
+Script	72	8	eval_from_shared_or_wrapped_arguments
+Script	80	8	eval_from_position
+Script	88	8	infos
+Script	96	8	compiled_lazy_function_positions
+Script	104	8	flags
+Script	112	8	source_url
+Script	120	8	source_mapping_url
+Script	128	8	host_defined_options
+Script	136	8	source_hash
+ClassPositions	8	8	start
+ClassPositions	16	8	end
+[bits]
+BigInt	length	1	30
+ScopeFlags	scope_type	0	4
+ScopeFlags	sloppy_eval_can_extend_vars	4	1
+ScopeFlags	language_mode	5	1
+ScopeFlags	declaration_scope	6	1
+ScopeFlags	receiver_variable	7	2
+ScopeFlags	class_scope_has_private_brand	9	1
+ScopeFlags	has_saved_class_variable	10	1
+ScopeFlags	has_new_target	11	1
+ScopeFlags	function_variable	12	2
+ScopeFlags	has_inferred_function_name	14	1
+ScopeFlags	is_asm_module	15	1
+ScopeFlags	has_simple_parameters	16	1
+ScopeFlags	function_kind	17	5
+ScopeFlags	has_outer_scope_info	22	1
+ScopeFlags	is_debug_evaluate_scope	23	1
+ScopeFlags	force_context_allocation	24	1
+ScopeFlags	private_name_lookup_skips_outer_class	25	1
+ScopeFlags	has_context_extension_slot	26	1
+ScopeFlags	some_context_has_extension	27	1
+ScopeFlags	is_hidden	28	1
+ScopeFlags	is_empty	29	1
+ScopeFlags	is_wrapped_function	30	1
+VariableProperties	variable_mode	0	4
+VariableProperties	init_flag	4	1
+VariableProperties	maybe_assigned_flag	5	1
+VariableProperties	parameter_number	6	16
+VariableProperties	is_static_flag	22	1
+SharedFunctionInfoFlags	function_kind	0	5
+SharedFunctionInfoFlags	is_native	5	1
+SharedFunctionInfoFlags	is_strict	6	1
+SharedFunctionInfoFlags	function_syntax_kind	7	3
+SharedFunctionInfoFlags	is_class_constructor	10	1
+SharedFunctionInfoFlags	has_duplicate_parameters	11	1
+SharedFunctionInfoFlags	allow_lazy_compilation	12	1
+SharedFunctionInfoFlags	is_asm_wasm_broken	13	1
+SharedFunctionInfoFlags	function_map_index	14	5
+SharedFunctionInfoFlags	disabled_optimization_reason	19	4
+SharedFunctionInfoFlags	requires_instance_members_initializer	23	1
+SharedFunctionInfoFlags	construct_as_builtin	24	1
+SharedFunctionInfoFlags	name_should_print_as_anonymous	25	1
+SharedFunctionInfoFlags	has_reported_binary_coverage	26	1
+SharedFunctionInfoFlags	is_top_level	27	1
+SharedFunctionInfoFlags	properties_are_final	28	1
+SharedFunctionInfoFlags	private_name_lookup_skips_outer_class	29	1
+SharedFunctionInfoFlags	live_edited	30	1
+SharedFunctionInfoFlags2	class_scope_has_private_brand	0	1
+SharedFunctionInfoFlags2	has_static_private_methods_or_accessors	1	1
+SharedFunctionInfoFlags2	is_sparkplug_compiling	2	1
+SharedFunctionInfoFlags2	maglev_compilation_failed	3	1
+SharedFunctionInfoFlags2	cached_tiering_decision	4	3
+SharedFunctionInfoFlags2	function_context_independent_compiled	7	1
+JSRegExpFlags	global	0	1
+JSRegExpFlags	ignore_case	1	1
+JSRegExpFlags	multiline	2	1
+JSRegExpFlags	sticky	3	1
+JSRegExpFlags	unicode	4	1
+JSRegExpFlags	dot_all	5	1
+JSRegExpFlags	linear	6	1
+JSRegExpFlags	has_indices	7	1
+JSRegExpFlags	unicode_sets	8	1
+[enumeraciones]
+ScopeType	SCRIPT_SCOPE	0
+ScopeType	REPL_MODE_SCOPE	1
+ScopeType	CLASS_SCOPE	2
+ScopeType	EVAL_SCOPE	3
+ScopeType	FUNCTION_SCOPE	4
+ScopeType	MODULE_SCOPE	5
+ScopeType	CATCH_SCOPE	6
+ScopeType	BLOCK_SCOPE	7
+ScopeType	WITH_SCOPE	8
+ScopeType	SHADOW_REALM_SCOPE	9
+VariableMode	kLet	0
+VariableMode	kConst	1
+VariableMode	kUsing	2
+VariableMode	kAwaitUsing	3
+VariableMode	kVar	4
+VariableMode	kTemporary	5
+VariableMode	kDynamic	6
+VariableMode	kDynamicGlobal	7
+VariableMode	kDynamicLocal	8
+VariableMode	kPrivateMethod	9
+VariableMode	kPrivateSetterOnly	10
+VariableMode	kPrivateGetterOnly	11
+VariableMode	kPrivateGetterAndSetter	12
+VariableAllocationInfo	NONE	0
+VariableAllocationInfo	STACK	1
+VariableAllocationInfo	CONTEXT	2
+VariableAllocationInfo	UNUSED	3
+FunctionKind	kNormalFunction	0
+FunctionKind	kModule	1
+FunctionKind	kModuleWithTopLevelAwait	2
+FunctionKind	kBaseConstructor	3
+FunctionKind	kDefaultBaseConstructor	4
+FunctionKind	kDefaultDerivedConstructor	5
+FunctionKind	kDerivedConstructor	6
+FunctionKind	kGetterFunction	7
+FunctionKind	kStaticGetterFunction	8
+FunctionKind	kSetterFunction	9
+FunctionKind	kStaticSetterFunction	10
+FunctionKind	kArrowFunction	11
+FunctionKind	kAsyncArrowFunction	12
+FunctionKind	kAsyncFunction	13
+FunctionKind	kAsyncConciseMethod	14
+FunctionKind	kStaticAsyncConciseMethod	15
+FunctionKind	kAsyncConciseGeneratorMethod	16
+FunctionKind	kStaticAsyncConciseGeneratorMethod	17
+FunctionKind	kAsyncGeneratorFunction	18
+FunctionKind	kGeneratorFunction	19
+FunctionKind	kConciseGeneratorMethod	20
+FunctionKind	kStaticConciseGeneratorMethod	21
+FunctionKind	kConciseMethod	22
+FunctionKind	kStaticConciseMethod	23
+FunctionKind	kClassMembersInitializerFunction	24
+FunctionKind	kClassStaticInitializerFunction	25
+FunctionKind	kInvalid	26
+FunctionKind	kLastFunctionKind	25
+ResumeMode	kNext	0
+ResumeMode	kReturn	1
+ResumeMode	kThrow	2
+ResumeMode	kRethrow	3
+ModuleImportPhase	kSource	0
+ModuleImportPhase	kEvaluation	1
+TypeOf	Number
+TypeOf	String
+TypeOf	Symbol
+TypeOf	Boolean
+TypeOf	BigInt
+TypeOf	Undefined
+TypeOf	Function
+TypeOf	Object
+TypeOf	Other
+[lectura]
+suma	2817815431
+0	37432	"Symbol.asyncIterator
+0	37496	"IntlLegacyConstructedSymbol
+0	37568	"Symbol.match
+0	37624	"Symbol.search
+0	37680	"Symbol.unscopables
+0	37744	"Symbol.dispose
+0	37800	"Symbol.asyncDispose
+0	37864	"Symbol.hasInstance
+0	37928	"Symbol.toStringTag
+0	37968	"Symbol.toPrimitive
+0	38008	"Symbol.isConcatSpreadable
+0	39320	"Array Iterator.prototype.next
+0	39368	"Date.prototype [ @@toPrimitive ]
+0	39416	"[Generator].prototype.next
+0	39464	"[Generator].prototype.return
+0	39512	"[Generator].prototype.throw
+0	39560	"Map.prototype.set
+0	39600	"Map.prototype.delete
+0	39640	"Map.prototype.get
+0	39680	"Map.prototype.has
+0	39720	"Map.prototype.entries
+0	39760	"get Map.prototype.size
+0	39800	"Map.prototype.forEach
+0	39840	"Map.prototype.keys
+0	39880	"Map.prototype.values
+0	39920	"Map Iterator.prototype.next
+0	39968	"[object 
+0	39992	"Object.prototype.toString
+0	40040	"RegExp.prototype.compile
+0	40080	"Set.prototype.has
+0	40120	"Set.prototype.add
+0	40160	"Set.prototype.delete
+0	40200	"TaggedNotEqual(key, HashTableHoleConstant()) [../deps/v8/src/builtins/builtins-collections-gen.cc:2026]
+0	40320	"Set.prototype.entries
+0	40360	"get Set.prototype.size
+0	40400	"Set.prototype.forEach
+0	40440	"Set.prototype.values
+0	40480	"Set Iterator.prototype.next
+0	40528	"ShadowRealm.prototype.importValue
+0	40584	"Atomics.load
+0	40616	"Atomics.store
+0	40648	"Atomics.exchange
+0	40680	"Atomics.add
+0	40712	"Atomics.sub
+0	40744	"Atomics.and
+0	40776	"Atomics.or
+0	40808	"Atomics.xor
+0	40840	"String.prototype.matchAll
+0	40888	"RegExp.prototype.@@matchAll
+0	40936	"String.prototype.replace
+0	40976	"String.prototype.split
+0	41016	"TypedArray
+0	41048	"get TypedArray.prototype.byteLength
+0	41104	"get TypedArray.prototype.byteOffset
+0	41160	"%TypedArray%.prototype.map
+0	41208	"Torque assert '(paramType & kValueTypeIsRefBit) != 0' failed [src/builtins/wasm-to-js.tq:157]
+0	41320	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/wasm-to-js.tq:260]
+0	41432	"WeakMap.prototype.get
+0	41472	"WeakMap.prototype.has
+0	41512	"WeakMap.prototype.set
+0	41552	"WeakMap.prototype.delete
+0	41592	"TaggedNotEqual(key, TheHoleConstant()) [../deps/v8/src/builtins/builtins-collections-gen.cc:2992]
+0	41712	"WeakSet.prototype.has
+0	41752	"WeakSet.prototype.add
+0	41792	"WeakSet.prototype.delete
+0	41832	"TaggedNotEqual(value, TheHoleConstant()) [../deps/v8/src/builtins/builtins-collections-gen.cc:3043]
+0	41952	"[AsyncGenerator].prototype.next
+0	42000	"[AsyncGenerator].prototype.return
+0	42056	"[AsyncGenerator].prototype.throw
+0	42104	"[AsyncModule].evaluate
+0	42144	"Temporal.Calendar.prototype.fields
+0	42200	"Array.prototype.every
+0	42240	"Array.prototype.filter
+0	42280	"Torque assert 'Convert<uintptr>(endIndex) <= Convert<uintptr>(this.length) && Convert<uintptr>(startIndex) <= Convert<uintptr>(endIndex)' failed [src/builtins/torque-internal.tq:150]
+0	42480	"Array.prototype.find
+0	42520	"Array.prototype.findIndex
+0	42568	"Array.prototype.findLast
+0	42608	"Array.prototype.findLastIndex
+0	42656	"Array.prototype.forEach
+0	42696	"Array.fromAsync
+0	42728	"%Array%.from
+0	42760	"toLocaleString
+0	42792	"join
+0	42816	"%TypedArray%.prototype.join
+0	42864	"%TypedArray%.prototype.toLocaleString
+0	42920	"Array.prototype.map
+0	42960	"Array.prototype.reduceRight
+0	43008	"Array.prototype.reduce
+0	43048	"Array.prototype.some
+0	43088	"get ArrayBuffer.prototype.byteLength
+0	43144	"get ArrayBuffer.prototype.maxByteLength
+0	43200	"get ArrayBuffer.prototype.resizable
+0	43256	"get ArrayBuffer.prototype.detached
+0	43312	"get SharedArrayBuffer.prototype.maxByteLength
+0	43376	"get SharedArrayBuffer.prototype.growable
+0	43432	"Boolean.prototype.toString
+0	43480	"Boolean.prototype.valueOf
+0	43528	"String.prototype.toString
+0	43576	"String.prototype.valueOf
+0	43616	"String.prototype.charAt
+0	43656	"String.prototype.charCodeAt
+0	43704	"String.prototype.codePointAt
+0	43752	"String.prototype.concat
+0	43792	"ToObject
+0	43816	"get DataView.prototype.buffer
+0	43864	"get DataView.prototype.byteLength
+0	43920	"get DataView.prototype.byteOffset
+0	43976	"DataView.prototype.getUint8
+0	44024	"DataView.prototype.getInt8
+0	44072	"DataView.prototype.getUint16
+0	44120	"DataView.prototype.getInt16
+0	44168	"DataView.prototype.getUint32
+0	44216	"DataView.prototype.getInt32
+0	44264	"DataView.prototype.getFloat16
+0	44312	"DataView.prototype.getFloat32
+0	44360	"DataView.prototype.getFloat64
+0	44408	"DataView.prototype.getBigUint64
+0	44456	"DataView.prototype.getBigInt64
+0	44504	"DataView.prototype.setUint8
+0	44552	"DataView.prototype.setInt8
+0	44600	"DataView.prototype.setUint16
+0	44648	"DataView.prototype.setInt16
+0	44696	"DataView.prototype.setUint32
+0	44744	"DataView.prototype.setInt32
+0	44792	"DataView.prototype.setFloat16
+0	44840	"DataView.prototype.setFloat32
+0	44888	"DataView.prototype.setFloat64
+0	44936	"DataView.prototype.setBigUint64
+0	44984	"DataView.prototype.setBigInt64
+0	45032	"FinalizationRegistry.prototype.register
+0	45088	"set Iterator.prototype[Symbol.toStringTag]
+0	45152	"set Iterator.prototype.constructor
+0	45208	"Iterator.from
+0	45240	"%WrapForValidIteratorPrototype%.next
+0	45296	"%WrapForValidIteratorPrototype%.return
+0	45352	"Iterator Helper.prototype.next
+0	45400	"Iterator Helper.prototype.return
+0	45448	"Iterator.prototype.map
+0	45488	"Iterator.prototype.filter
+0	45536	"Iterator.prototype.take
+0	45576	"Iterator.prototype.drop
+0	45616	"Iterator.prototype.flatMap
+0	45664	"Iterator.prototype.reduce
+0	45712	"Iterator.prototype.toArray
+0	45760	"Iterator.prototype.forEach
+0	45808	"Iterator.prototype.some
+0	45848	"Iterator.prototype.every
+0	45888	"Iterator.prototype.find
+0	45928	"Map.groupBy
+0	45960	"Number.prototype.toString
+0	46008	"Number.prototype.valueOf
+0	46048	"Object.groupBy
+0	46080	"Object.setPrototypeOf
+0	46120	"Object.prototype.toLocaleString
+0	46168	"PromiseReject
+0	46200	"Promise.all
+0	46232	"all
+0	46256	"Torque assert 'remainingElementsCount >= 0' failed [src/builtins/promise-all.tq:289]
+0	46360	"Promise.allSettled
+0	46400	"Torque assert 'value != PromiseHole' failed [src/builtins/promise-all-element-closure.tq:15]
+0	46512	"Torque assert 'remainingElementsCount >= 0' failed [src/builtins/promise-all-element-closure.tq:140]
+0	46632	"status
+0	46656	"fulfilled
+0	46688	"rejected
+0	46712	"reason
+0	46736	"Promise.any
+0	46768	"any
+0	46792	"Torque assert 'errors.length == index - 1' failed [src/builtins/promise-any.tq:329]
+0	46896	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-constructor.tq:95]
+0	47008	"Promise.prototype.finally
+0	47056	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-finally.tq:175]
+0	47160	"Promise.race
+0	47192	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-race.tq:17]
+0	47296	"PromiseResolve
+0	47328	"Promise.prototype.then
+0	47368	"Promise.try
+0	47400	"Promise.withResolvers
+0	47440	"Proxy.revocable
+0	47472	"Reflect.isExtensible
+0	47512	"Reflect.preventExtensions
+0	47560	"Reflect.getPrototypeOf
+0	47600	"Reflect.setPrototypeOf
+0	47640	"Reflect.deleteProperty
+0	47680	"Reflect.getOwnPropertyDescriptor
+0	47728	"RegExp.prototype.exec
+0	47768	"%RegExpStringIterator%.prototype.next
+0	47824	"RegExp.prototype.@@match
+0	47864	"RegExp.prototype.@@replace
+0	47912	"RegExp.prototype.@@search
+0	47960	"RegExp.prototype.source
+0	48000	"RegExp.prototype.@@split
+0	48040	"RegExp.prototype.test
+0	48080	"RegExp.prototype.global
+0	48120	"RegExp.prototype.ignoreCase
+0	48168	"RegExp.prototype.multiline
+0	48216	"RegExp.prototype.hasIndices
+0	48264	"RegExp.prototype.linear
+0	48304	"RegExp.prototype.dotAll
+0	48344	"RegExp.prototype.sticky
+0	48384	"RegExp.prototype.unicode
+0	48424	"RegExp.prototype.unicodeSets
+0	48472	"RegExp.prototype.flags
+0	48512	"Set.prototype.difference
+0	48552	"Set.prototype.intersection
+0	48600	"Set.prototype.isDisjointFrom
+0	48648	"Set.prototype.isSubsetOf
+0	48688	"Set.prototype.isSupersetOf
+0	48736	"Set.prototype.symmetricDifference
+0	48792	"Set.prototype.union
+0	48832	"String.prototype.at
+0	48872	"String.prototype.endsWith
+0	48920	"="
+0	48944	"</
+0	48968	"String.prototype.anchor
+0	49008	"String.prototype.big
+0	49048	"big
+0	49072	"String.prototype.blink
+0	49112	"blink
+0	49136	"String.prototype.bold
+0	49176	"String.prototype.fontcolor
+0	49224	"font
+0	49248	"color
+0	49272	"String.prototype.fontsize
+0	49320	"String.prototype.fixed
+0	49360	"tt
+0	49384	"String.prototype.italics
+0	49424	"String.prototype.link
+0	49464	"href
+0	49488	"String.prototype.small
+0	49528	"small
+0	49552	"String.prototype.strike
+0	49592	"strike
+0	49616	"String.prototype.sub
+0	49656	"sub
+0	49680	"String.prototype.sup
+0	49720	"sup
+0	49744	"String.prototype.includes
+0	49792	"String.prototype.indexOf
+0	49832	"String.prototype.isWellFormed
+0	49880	"String.prototype[Symbol.iterator]
+0	49936	"String Iterator.prototype.next
+0	49984	"String.prototype.match
+0	50024	"String.prototype.search
+0	50064	"String.prototype.padStart
+0	50112	"String.prototype.padEnd
+0	50152	"String.prototype.repeat
+0	50192	"String.prototype.replaceAll
+0	50240	"String.prototype.slice
+0	50280	"String.prototype.startsWith
+0	50328	"String.prototype.substr
+0	50368	"String.prototype.substring
+0	50416	"String.prototype.toWellFormed
+0	50464	"String.prototype.trim
+0	50504	"String.prototype.trimLeft
+0	50552	"String.prototype.trimRight
+0	50600	"Symbol.prototype.description
+0	50648	"Symbol.prototype [ @@toPrimitive ]
+0	50704	"Symbol.prototype.toString
+0	50752	"Symbol.prototype.valueOf
+0	50792	"%TypedArray%.prototype.at
+0	50840	"start offset
+0	50872	"Construct
+0	50904	"byte length
+0	50936	"TypedArray's constructor
+0	50976	"%TypedArray%.prototype.every
+0	51024	"%TypedArray%.prototype.entries
+0	51072	"%TypedArray%.prototype.filter
+0	51120	"%TypedArray%.prototype.find
+0	51168	"%TypedArray%.prototype.findIndex
+0	51216	"%TypedArray%.prototype.findLast
+0	51264	"%TypedArray%.prototype.findIndexLast
+0	51320	"%TypedArray%.prototype.forEach
+0	51368	"%TypedArray%.from
+0	51408	"%TypedArray%.prototype.keys
+0	51456	"%TypedArray%.of
+0	51488	"%TypedArray%.prototype.reduce
+0	51536	"%TypedArray%.prototype.reduceRight
+0	51592	"%TypedArray%.prototype.set
+0	51640	"%TypedArray%.prototype.slice
+0	51688	"%TypedArray%.prototype.some
+0	51736	"%TypedArray%.prototype.sort
+0	51784	"%TypedArray%.prototype.subarray
+0	51832	"%TypedArray%.prototype.toReversed
+0	51888	"%TypedArray%.prototype.toSorted
+0	51936	"%TypedArray%.prototype.values
+0	51984	"%TypedArray%.prototype.with
+0	52032	"Torque assert 'result == kStoreSucceded' failed [src/builtins/typed-array.tq:119]
+0	52136	"WeakRef.prototype.deref
+0	52288	"Node id: 
+0	52320	"Actual value: 
+0	52352	"Expected type: 
+0	52384	"Actual value (high): 
+0	52424	"Actual vlaue (low): 
+0	52464	"DebugPrint (word): : 
+0	52504	"DebugPrint (float64): : 
+0	52544	"a == 1
+0	52568	"a == -1
+0	52592	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:573]
+0	52704	"Torque assert '(paramType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:721]
+0	52816	"Torque assert 'this.paramBufferEnd == 0 || this.nextStack <= this.paramBufferEnd' failed [src/builtins/js-to-wasm.tq:386]
+0	52960	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:944]
+0	53072	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:1060]
+0	53184	"String.prototype.toLowerCase
+0	53232	"Intl.ListFormat.prototype.format
+0	53280	"Intl.ListFormat.prototype.formatToParts
+0	53336	"String.prototype.toLocaleLowerCase
+0	53392	"() {}
+0	53416	"[Symbol.iterator]
+0	53456	"GeneratorFunction
+0	53496	"[Symbol.asyncIterator]
+0	53536	"Async-from-Sync Iterator
+0	53576	"AsyncGeneratorFunction
+0	53616	"AsyncGenerator
+0	53648	"AsyncFunction
+0	53680	"assign
+0	53704	"getOwnPropertyDescriptors
+0	53752	"getOwnPropertyNames
+0	53792	"getOwnPropertySymbols
+0	53832	"hasOwn
+0	53856	"is
+0	53880	"seal
+0	53904	"create
+0	53928	"defineProperties
+0	53960	"freeze
+0	53984	"isFrozen
+0	54008	"isSealed
+0	54032	"entries
+0	54056	"fromEntries
+0	54088	"values
+0	54112	"groupBy
+0	54136	"__defineGetter__
+0	54168	"__defineSetter__
+0	54200	"hasOwnProperty
+0	54232	"__lookupGetter__
+0	54264	"__lookupSetter__
+0	54296	"isPrototypeOf
+0	54328	"propertyIsEnumerable
+0	54368	"get __proto__
+0	54400	"set __proto__
+0	54432	"call
+0	54456	"[Symbol.hasInstance]
+0	54496	"get [Symbol.species]
+0	54536	"isArray
+0	54560	"fromAsync
+0	54592	"of
+0	54616	"at
+0	54640	"concat
+0	54664	"copyWithin
+0	54696	"fill
+0	54720	"find
+0	54744	"findIndex
+0	54776	"findLast
+0	54800	"findLastIndex
+0	54832	"lastIndexOf
+0	54864	"pop
+0	54888	"push
+0	54912	"reverse
+0	54936	"shift
+0	54960	"unshift
+0	54984	"slice
+0	55008	"sort
+0	55032	"splice
+0	55056	"includes
+0	55080	"indexOf
+0	55104	"forEach
+0	55128	"filter
+0	55152	"flat
+0	55176	"flatMap
+0	55200	"map
+0	55224	"every
+0	55248	"some
+0	55272	"reduce
+0	55296	"reduceRight
+0	55328	"toReversed
+0	55360	"toSorted
+0	55384	"toSpliced
+0	55416	"toExponential
+0	55448	"toFixed
+0	55472	"toPrecision
+0	55504	"isFinite
+0	55528	"isInteger
+0	55560	"isNaN
+0	55584	"isSafeInteger
+0	55616	"parseFloat
+0	55648	"parseInt
+0	55672	"MAX_VALUE
+0	55704	"MIN_VALUE
+0	55736	"NEGATIVE_INFINITY
+0	55776	"POSITIVE_INFINITY
+0	55816	"MAX_SAFE_INTEGER
+0	55848	"MIN_SAFE_INTEGER
+0	55880	"EPSILON
+0	55904	"fromCharCode
+0	55936	"fromCodePoint
+0	55968	"anchor
+0	55992	"bold
+0	56016	"charAt
+0	56040	"charCodeAt
+0	56072	"codePointAt
+0	56104	"endsWith
+0	56128	"fontcolor
+0	56160	"fontsize
+0	56184	"fixed
+0	56208	"isWellFormed
+0	56240	"italics
+0	56264	"link
+0	56288	"localeCompare
+0	56320	"match
+0	56344	"matchAll
+0	56368	"normalize
+0	56400	"padEnd
+0	56424	"padStart
+0	56448	"repeat
+0	56472	"replace
+0	56496	"replaceAll
+0	56528	"search
+0	56552	"split
+0	56576	"substr
+0	56600	"substring
+0	56632	"startsWith
+0	56664	"toWellFormed
+0	56696	"trim
+0	56720	"trimStart
+0	56752	"trimLeft
+0	56776	"trimEnd
+0	56800	"trimRight
+0	56832	"toLocaleLowerCase
+0	56872	"toLocaleUpperCase
+0	56912	"toLowerCase
+0	56944	"toUpperCase
+0	56976	"String Iterator
+0	57008	"StringIterator
+0	57040	"for
+0	57064	"keyFor
+0	57088	"asyncIterator
+0	57120	"hasInstance
+0	57152	"isConcatSpreadable
+0	57192	"iterator
+0	57216	"species
+0	57240	"toPrimitive
+0	57272	"toStringTag
+0	57304	"unscopables
+0	57336	"dispose
+0	57360	"asyncDispose
+0	57392	"description
+0	57424	"get description
+0	57456	"[Symbol.toPrimitive]
+0	57496	"now
+0	57520	"parse
+0	57544	"toDateString
+0	57576	"toTimeString
+0	57608	"toISOString
+0	57640	"toUTCString
+0	57672	"toGMTString
+0	57704	"getDate
+0	57728	"setDate
+0	57752	"getDay
+0	57776	"getFullYear
+0	57808	"setFullYear
+0	57840	"getHours
+0	57864	"setHours
+0	57888	"getMilliseconds
+0	57920	"setMilliseconds
+0	57952	"getMinutes
+0	57984	"setMinutes
+0	58016	"getMonth
+0	58040	"setMonth
+0	58064	"getSeconds
+0	58096	"setSeconds
+0	58128	"getTime
+0	58152	"setTime
+0	58176	"getTimezoneOffset
+0	58216	"getUTCDate
+0	58248	"setUTCDate
+0	58280	"getUTCDay
+0	58312	"getUTCFullYear
+0	58344	"setUTCFullYear
+0	58376	"getUTCHours
+0	58408	"setUTCHours
+0	58440	"getUTCMilliseconds
+0	58480	"setUTCMilliseconds
+0	58520	"getUTCMinutes
+0	58552	"setUTCMinutes
+0	58584	"getUTCMonth
+0	58616	"setUTCMonth
+0	58648	"getUTCSeconds
+0	58680	"setUTCSeconds
+0	58712	"getYear
+0	58736	"setYear
+0	58760	"toLocaleDateString
+0	58800	"toLocaleTimeString
+0	58840	"allSettled
+0	58872	"race
+0	58896	"withResolvers
+0	58928	"catch
+0	58952	"finally
+0	58976	"get dotAll
+0	59008	"get flags
+0	59040	"get global
+0	59072	"get hasIndices
+0	59104	"get ignoreCase
+0	59136	"get multiline
+0	59168	"get source
+0	59200	"get sticky
+0	59232	"get unicode
+0	59264	"get unicodeSets
+0	59296	"compile
+0	59320	"test
+0	59344	"[Symbol.match]
+0	59376	"[Symbol.matchAll]
+0	59416	"[Symbol.replace]
+0	59448	"[Symbol.search]
+0	59480	"[Symbol.split]
+0	59512	"get input
+0	59544	"set input
+0	59576	"$_
+0	59600	"get $_
+0	59624	"set $_
+0	59648	"lastMatch
+0	59680	"get lastMatch
+0	59712	"set lastMatch
+0	59744	"$&
+0	59768	"get $&
+0	59792	"set $&
+0	59816	"lastParen
+0	59848	"get lastParen
+0	59880	"set lastParen
+0	59912	"$+
+0	59936	"get $+
+0	59960	"set $+
+0	59984	"leftContext
+0	60016	"get leftContext
+0	60048	"set leftContext
+0	60080	"$`
+0	60104	"get $`
+0	60128	"set $`
+0	60152	"rightContext
+0	60184	"get rightContext
+0	60216	"set rightContext
+0	60248	"$'
+0	60272	"get $'
+0	60296	"set $'
+0	60320	"$1
+0	60344	"get $1
+0	60368	"set $1
+0	60392	"$2
+0	60416	"get $2
+0	60440	"set $2
+0	60464	"$3
+0	60488	"get $3
+0	60512	"set $3
+0	60536	"$4
+0	60560	"get $4
+0	60584	"set $4
+0	60608	"$5
+0	60632	"get $5
+0	60656	"set $5
+0	60680	"$6
+0	60704	"get $6
+0	60728	"set $6
+0	60752	"$7
+0	60776	"get $7
+0	60800	"set $7
+0	60824	"$8
+0	60848	"get $8
+0	60872	"set $8
+0	60896	"$9
+0	60920	"get $9
+0	60944	"set $9
+0	60968	"RegExp String Iterator
+0	61008	"RegExpStringIterator
+0	61048	"captureStackTrace
+0	61088	"JSON
+0	61112	"stringify
+0	61144	"isRawJSON
+0	61176	"Math
+0	61200	"abs
+0	61224	"acos
+0	61248	"acosh
+0	61272	"asin
+0	61296	"asinh
+0	61320	"atan
+0	61344	"atanh
+0	61368	"atan2
+0	61392	"cbrt
+0	61416	"expm1
+0	61440	"clz32
+0	61464	"cos
+0	61488	"cosh
+0	61512	"exp
+0	61536	"fround
+0	61560	"hypot
+0	61584	"imul
+0	61608	"log
+0	61632	"log1p
+0	61656	"log2
+0	61680	"log10
+0	61704	"max
+0	61728	"min
+0	61752	"pow
+0	61776	"random
+0	61800	"round
+0	61824	"sin
+0	61848	"sinh
+0	61872	"sqrt
+0	61896	"tan
+0	61920	"tanh
+0	61944	"LN10
+0	61968	"LN2
+0	61992	"LOG10E
+0	62016	"LOG2E
+0	62040	"PI
+0	62064	"SQRT1_2
+0	62088	"SQRT2
+0	62112	"Intl
+0	62136	"getCanonicalLocales
+0	62176	"supportedValuesOf
+0	62216	"DateTimeFormat
+0	62248	"supportedLocalesOf
+0	62288	"Intl.DateTimeFormat
+0	62328	"resolvedOptions
+0	62360	"formatToParts
+0	62392	"get format
+0	62424	"formatRange
+0	62456	"formatRangeToParts
+0	62496	"NumberFormat
+0	62528	"Intl.NumberFormat
+0	62568	"Collator
+0	62592	"Intl.Collator
+0	62624	"get compare
+0	62656	"v8BreakIterator
+0	62688	"get adoptText
+0	62720	"get first
+0	62752	"get next
+0	62776	"get current
+0	62808	"get breakType
+0	62840	"PluralRules
+0	62872	"Intl.PluralRules
+0	62904	"select
+0	62928	"selectRange
+0	62960	"RelativeTimeFormat
+0	63000	"Intl.RelativeTimeFormat
+0	63040	"ListFormat
+0	63072	"Intl.ListFormat
+0	63104	"Locale
+0	63128	"Intl.Locale
+0	63160	"maximize
+0	63184	"minimize
+0	63208	"get language
+0	63240	"get script
+0	63272	"get region
+0	63304	"get baseName
+0	63336	"get calendar
+0	63368	"get caseFirst
+0	63400	"get collation
+0	63432	"get firstDayOfWeek
+0	63472	"get hourCycle
+0	63504	"get numeric
+0	63536	"get numberingSystem
+0	63576	"get calendars
+0	63608	"get collations
+0	63640	"get hourCycles
+0	63672	"get numberingSystems
+0	63712	"get textInfo
+0	63744	"get timeZones
+0	63776	"get weekInfo
+0	63808	"getCalendars
+0	63840	"getCollations
+0	63872	"getHourCycles
+0	63904	"getNumberingSystems
+0	63944	"getTimeZones
+0	63976	"getTextInfo
+0	64008	"getWeekInfo
+0	64040	"DisplayNames
+0	64072	"Intl.DisplayNames
+0	64112	"Segmenter
+0	64144	"Intl.Segmenter
+0	64176	"containing
+0	64208	"Segmenter String Iterator
+0	64256	"DurationFormat
+0	64288	"Intl.DurationFormat
+0	64328	"isView
+0	64352	"get byteLength
+0	64384	"arrayBufferConstructor_DoNotInitialize
+0	64440	"get maxByteLength
+0	64480	"get resizable
+0	64512	"resize
+0	64536	"transfer
+0	64560	"transferToFixedLength
+0	64600	"get detached
+0	64632	"get growable
+0	64664	"grow
+0	64688	"Atomics
+0	64712	"load
+0	64736	"store
+0	64760	"and
+0	64784	"or
+0	64808	"xor
+0	64832	"exchange
+0	64856	"compareExchange
+0	64888	"isLockFree
+0	64920	"wait
+0	64944	"waitAsync
+0	64976	"notify
+0	65000	"get buffer
+0	65032	"get byteOffset
+0	65064	"get length
+0	65096	"[Symbol.toStringTag]
+0	65136	"get [Symbol.toStringTag]
+0	65176	"subarray
+0	65200	"BYTES_PER_ELEMENT
+0	65240	"DataView
+0	65264	"getInt8
+0	65288	"setInt8
+0	65312	"getUint8
+0	65336	"setUint8
+0	65360	"getInt16
+0	65384	"setInt16
+0	65408	"getUint16
+0	65440	"setUint16
+0	65472	"getInt32
+0	65496	"setInt32
+0	65520	"getUint32
+0	65552	"setUint32
+0	65584	"getFloat32
+0	65616	"setFloat32
+0	65648	"getFloat64
+0	65680	"setFloat64
+0	65712	"getBigInt64
+0	65744	"setBigInt64
+0	65776	"getBigUint64
+0	65808	"setBigUint64
+0	65840	"delete
+0	65864	"clear
+0	65888	"get size
+0	65912	"asUintN
+0	65936	"asIntN
+0	65960	"difference
+0	65992	"intersection
+0	66024	"isSubsetOf
+0	66056	"isSupersetOf
+0	66088	"isDisjointFrom
+0	66120	"symmetricDifference
+0	66160	"union
+0	66184	"Iterator Helper
+0	66216	"toArray
+0	66240	"set [Symbol.toStringTag]
+0	66280	"get constructor
+0	66312	"set constructor
+0	66344	"take
+0	66368	"drop
+0	66392	"revocable
+0	66424	"Reflect
+0	66448	"register
+0	66472	"unregister
+0	66504	"deref
+0	66528	"SetIterator
+0	66560	"MapIterator
+0	66592	"CallSite
+0	66616	"getColumnNumber
+0	66648	"getEnclosingColumnNumber
+0	66688	"getEnclosingLineNumber
+0	66728	"getEvalOrigin
+0	66760	"getFileName
+0	66792	"getFunction
+0	66824	"getFunctionName
+0	66856	"getLineNumber
+0	66888	"getMethodName
+0	66920	"getPosition
+0	66952	"getPromiseIndex
+0	66984	"getScriptNameOrSourceURL
+0	67024	"getScriptHash
+0	67056	"getThis
+0	67080	"getTypeName
+0	67112	"isAsync
+0	67136	"isConstructor
+0	67168	"isEval
+0	67192	"isNative
+0	67216	"isPromiseAll
+0	67248	"isToplevel
+0	67280	"decodeURI
+0	67312	"decodeURIComponent
+0	67352	"encodeURI
+0	67384	"encodeURIComponent
+0	67424	"escape
+0	67448	"unescape
+0	67472	"isTraceCategoryEnabled
+0	67512	"trace
+0	67536	"getContinuationPreservedEmbedderData
+0	67592	"setContinuationPreservedEmbedderData
+0	67648	"debug
+0	67672	"info
+0	67696	"warn
+0	67720	"dir
+0	67744	"dirxml
+0	67768	"table
+0	67792	"groupCollapsed
+0	67824	"groupEnd
+0	67848	"count
+0	67872	"countReset
+0	67904	"profile
+0	67928	"profileEnd
+0	67960	"time
+0	67984	"timeLog
+0	68008	"timeEnd
+0	68032	"timeStamp
+0	68064	"context
+0	68088	"validate
+0	68112	"instantiate
+0	68144	"imports
+0	68168	"exports
+0	68192	"customSections
+0	68224	"Instance
+0	68248	"get exports
+0	68280	"Table
+0	68304	"Memory
+0	68328	"Global
+0	68352	"get value
+0	68384	"set value
+0	68416	"Tag
+0	68440	"JSTag
+0	68464	"Exception
+0	68496	"getArg
+0	68520	"get stack

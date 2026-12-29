@@ -1,4 +1,4 @@
-//! Ida y vuelta con Hermes, programas al azar, reconocimiento de V8 y entradas dañadas.
+//! Ida y vuelta con Hermes, programas al azar y entradas dañadas. Las de V8 están en `v8.rs`.
 //!
 //! El original y el resultado se ejecutan en Node y se compara lo que escriben. Los programas son propios o del
 //! generador. Hay bytecode ya compilado en `datos/hbc`; con `LEV_HERMESC` (carpeta con compiladores oficiales de
@@ -6,7 +6,7 @@
 
 #[path = "comun/azar.rs"]
 mod azar;
-use lev_jsbc::{decompilar, reconocer, HERMES, V8};
+use lev_jsbc::{decompilar, reconocer, HERMES};
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -241,28 +241,4 @@ fn versiones_no_admitidas() {
     for x in &mut c[..8] { *x = !*x }
     assert_eq!(reconocer(&c), Some(HERMES));
     assert!(decompilar(&c).unwrap_err().contains("delta"));
-}
-
-#[test]
-fn v8() {
-    let b = std::fs::read(datos().join("v8/suma.jsc")).unwrap();
-    assert_eq!(reconocer(&b), Some(V8));
-    let e = decompilar(&b).unwrap_err();
-    assert!(e.contains("14.6.202.34") && e.contains("97ffbd52") && e.contains("no se decompila"), "{e}");
-    // Cortado sigue siendo de V8, y se dice.
-    assert!(decompilar(&b[..200]).unwrap_err().contains("dañado"));
-    // Versión que no existe: el hash no da con ninguna, pero el tamaño encaja.
-    let mut c = b.clone();
-    c[4..8].copy_from_slice(&[1, 2, 3, 4]);
-    assert_eq!(reconocer(&c), Some(V8));
-    assert!(decompilar(&c).unwrap_err().contains("04030201"));
-    for n in 0..b.len() { let _ = (reconocer(&b[..n]), decompilar(&b[..n])); }
-    // Instantánea: número de contextos, reproducible, dos sumas y la versión en 64 bytes.
-    let mut s = [3u32, 1, 7, 7].map(u32::to_le_bytes).concat();
-    s.extend(b"15.0.245.31-electron.0");
-    s.resize(400, 0);
-    assert_eq!(reconocer(&s), Some(V8));
-    assert!(decompilar(&s).unwrap_err().contains("15.0.245.31-electron.0"));
-    // Lo que solo se parece.
-    for x in [&b"\x01\x02\xde\xc0"[..], &[0xa9, 6, 0xde, 0xc0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4], b"function f() {}", b"", &[0; 200]] { assert_eq!(reconocer(x), None) }
 }

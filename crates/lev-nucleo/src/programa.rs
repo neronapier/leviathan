@@ -62,7 +62,7 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
     let mut negados: FxHashSet<(u64, u8)> = FxHashSet::default();
     let mut pend: Vec<u64> = dirs.to_vec();
     for ronda in 1..=RONDAS {
-        let res: Vec<_> = pend.par_iter().map(|&d| (d, resumen(d))).collect();
+        let res: Vec<_> = pend.par_iter().with_max_len(1).map(|&d| (d, resumen(d))).collect();
         let mut sig: FxHashSet<u64> = FxHashSet::default();
         let mut rehacer: FxHashSet<u64> = FxHashSet::default();
         let mut cambian: Vec<u64> = vec![];

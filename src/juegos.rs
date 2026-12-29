@@ -1,6 +1,7 @@
 //! Juegos: su motor guarda el código y los recursos en contenedores propios, repartidos en varios archivos.
 use crate::analisis::Control;
 use crate::motores::{escribir, Salida};
+use lev_comun::grafo::Clase;
 use anyhow::Result;
 use lev_juegos::{Arbol, Deteccion, Motor};
 use lev_proyecto::material::{ArchivoFuente, Unidad};
@@ -91,14 +92,18 @@ pub fn nativo_propio(ds: &[Deteccion], ruta: &str) -> bool {
 pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -> Result<Salida> {
     /// Texto que se entrega también al reconstructor de proyectos.
     const MAX_TEXTO: usize = 256 << 20;
+    /// Recursos que entran en el grafo: un juego puede llevar cientos de miles.
+    const MAX_RECURSOS: usize = 200_000;
     let mut usadas = HashSet::new();
+    let (mut puestos, mut otros) = (vec![], vec![]);
     let (mut n, mut fallo, mut textos, mut total) = (0usize, None, vec![], 0usize);
     let inf = lev_juegos::extraer(a, &mut |e| {
         if fallo.is_some() || ctl.cancelar.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
+        let puesto;
         match escribir(destino, &e.ruta, &e.datos, &mut usadas) {
-            Ok(_) => n += 1,
+            Ok(d) => { n += 1; puesto = crate::motores::desde(&d, destino) }
             Err(x) => return fallo = Some(x),
         }
         ctl.hechas.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -106,8 +111,9 @@ pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -
             if let Ok(texto) = String::from_utf8(e.datos) {
                 total += texto.len();
                 textos.push(ArchivoFuente { ruta: e.ruta, texto });
+                puestos.push(puesto);
             }
-        }
+        } else if otros.len() < MAX_RECURSOS { otros.push(puesto) }
     });
     ctl.comprobar()?;
     if let Some(e) = fallo {
@@ -118,6 +124,8 @@ pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -
     for d in ds {
         notas.extend(d.cifrado.iter().map(|c| format!("{}: {c}", nombre(d.motor))));
     }
+    let mut obra = crate::motores::del_texto(textos.iter().zip(&puestos).map(|(a, r)| (&r[..], &a.texto[..])));
+    for r in &otros { obra.nodo(Clase::Recurso, &format!("r@{r}"), r); }
     let unidad = (!textos.is_empty()).then(|| Box::new(Unidad { lenguaje: lenguaje.to_lowercase(), archivos: textos, ..Default::default() }));
-    Ok(Salida { lenguaje, archivos: n, notas, unidad })
+    Ok(Salida { lenguaje, archivos: n, notas, unidad, grafo: Some(Box::new(obra)) })
 }

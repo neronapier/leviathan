@@ -111,7 +111,7 @@ fn lo_incremental_es_identico_a_lo_completo() {
         let Caso { _d, mut c } = caso(fuente, opt, semilla);
         c.op.saturar = saturar;
         let mut a = c.abrir(false);
-        for k in 0..30 {
+        for k in 0..40 {
             let (b, p) = c.corregir(&a);
             let d = c.comparar();
             assert!(d.is_empty(), "{fuente} {opt}, corrección {k} ({}):\n{}", p.que, d.join("\n"));
@@ -179,4 +179,56 @@ fn correcciones_ilegibles_se_apartan() {
         assert_eq!(postcard::to_allocvec(&a.docs).unwrap(), postcard::to_allocvec(&b.docs).unwrap());
     }
     assert_eq!(std::fs::read_dir(&c.dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains("apartado")).count(), 4);
+}
+
+#[test]
+fn una_estructura_nueva_llega_a_todas_partes() {
+    let Caso { _d, c } = caso("persistencia/cuentas.c", "-O2", 1);
+    let a = c.abrir(false);
+    let (mezclar, rendir) = (buscar(nativo(&a).0, "mezclar").unwrap(), buscar(nativo(&a).0, "rendir").unwrap());
+    let niveles = |a: &Abierto| nativo(a).1.iter().map(|i| i.nivel).collect::<Vec<_>>();
+
+    // Definirla no cambia nada más: queda declarada y en el grafo, sin que nadie la use.
+    let b = cambia(&c, &a, |x, p| x.definir(p, "struct ficha { long haber; int clave; int veces; struct ficha *otra; double premio; /* fin */ };").map(|_| ()));
+    let tipo = |a: &Abierto, n: &str| nativo(a).0.tipos.iter().find(|t| t.nombre == n).cloned();
+    assert_eq!(tipo(&b, "ficha").unwrap().campos.iter().map(|c| (c.desp, &c.nombre[..])).collect::<Vec<_>>(), [(0, "haber"), (8, "clave"), (12, "veces"), (16, "otra"), (24, "premio")]);
+    let en = |a: &Abierto, id: &str| { let g = a.grafo().unwrap(); g.por_id(id).map(|n| (g.nodos[n as usize].nombre.clone(), g.quien_usa(n).iter().map(|u| g.nodos[u.quien as usize].nombre.clone()).collect::<Vec<_>>())) };
+    assert_eq!(en(&b, "t@u1").unwrap().0, "ficha");
+
+    // Puesta en un parámetro, se extiende a quienes comparten el objeto, con sus campos en el código.
+    let d = cambia(&c, &b, |x, p| x.firmar(p, rendir, "double rendir(struct ficha *f, double plazo)"));
+    let (i, t) = de(&d, "rendir");
+    assert!(t.contains("struct ficha *f") && t.contains("f->haber") && t.contains("f->premio"), "{t}\n{:?}", i.correcciones);
+    assert!(de(&d, "sumar").1.contains("->otra") && nativo(&d).0.cabecera.contains("struct ficha {"), "{}", de(&d, "sumar").1);
+    assert_eq!(niveles(&d), niveles(&a));
+    let (_, usan) = en(&d, "t@u1").unwrap();
+    for f in ["rendir", "abrir", "ingresar", "sumar"] { assert!(usan.iter().any(|x| x == f), "{f}: {usan:?}") }
+    assert_eq!(en(&d, "k@u1+18").unwrap().0, "ficha.premio");
+
+    // Cambiar un campo de la definición cambia todo lo que lo usa; el puntero sigue puesto.
+    let e = cambia(&c, &d, |x, p| x.definir(p, "struct ficha { long haber; int clave; int veces; struct ficha *otra; double interes; char nota[12]; }").map(|_| ()));
+    assert!(de(&e, "rendir").1.contains("f->interes") && nativo(&e).0.cabecera.contains("nota[12]"));
+    // La que se usa no se puede quitar.
+    assert!(persistencia::corregir(&c.dir, |x| x.quitar_estructura(nativo(&e).0, "ficha")).is_err());
+
+    // Un parámetro que la función usa como número no pasa a ser un puntero, y se dice o se deja en lo que era.
+    let f = cambia(&c, &e, |x, p| x.firmar(p, mezclar, "int64_t mezclar(struct ficha *a, int64_t b)"));
+    let (i, t) = de(&f, "mezclar");
+    assert!(t.contains("struct ficha *") || i.correcciones.iter().any(|x| x.contains("no se aplica")), "{t}\n{:?}", i.correcciones);
+    assert!(!i.diverge);
+
+    // Un dato: `primera` apunta a una.
+    let primera = nativo(&f).0.globales.iter().find(|g| g.nombre == "primera").unwrap().dir;
+    let g = cambia(&c, &f, |x, p| x.tipar_dato(p, primera, "struct ficha *"));
+    let z = c.abrir(true);
+    assert_eq!(postcard::to_allocvec(&g.docs).unwrap(), postcard::to_allocvec(&z.docs).unwrap());
+
+    // Sin nada que la cite se quita, y todo vuelve a ser lo de siempre.
+    let h = cambia(&c, &g, |x, p| { x.firmar(p, rendir, "")?; x.firmar(p, mezclar, "")?; x.tipar_dato(p, primera, "")?; x.quitar_estructura(p, "ficha") });
+    assert_eq!(postcard::to_allocvec(&h.docs).unwrap(), postcard::to_allocvec(&a.docs).unwrap());
+
+    // Lo que no se entiende se rechaza con su motivo.
+    for t in ["struct", "struct x {", "struct x { int a, b; }", "struct x { int a:3; }", "struct x { struct y b; }", "struct x { int a; int a; }", "struct x { int a[0]; }", "struct x { int a[99999999]; }", "struct x { }", "struct main { int a; }", "struct x { struct nadie *a; }", "struct x { int a; } /* ", "struct é { int a; }", "struct mezclar { int a; }", "struct x { void a; }"] {
+        assert!(persistencia::corregir(&c.dir, |x| x.definir(nativo(&h).0, t).map(|_| ())).is_err(), "{t}");
+    }
 }

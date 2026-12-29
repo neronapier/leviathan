@@ -17,7 +17,7 @@ use lev_nucleo::generar::{generar, Nombres};
 use lev_nucleo::ir::{masc, Nodo};
 use lev_nucleo::programa::{construir_seguro, estabilizar_con, resumir, Resumen};
 use lev_nucleo::tipar::{self, tipar};
-use lev_nucleo::verificar::{comparar, Imagen};
+use lev_nucleo::verificar::{comparar, comparar_grabando, comparar_otro, Grabacion, Imagen};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -91,6 +91,10 @@ impl Prog {
             let r = self.memoria.numero(r());
             p.v.push((c, r));
         }
+    }
+    /// Anota también lo que preguntó otro cálculo cuyo resultado se aprovecha en este.
+    fn hereda(&self, e: &Entrada) {
+        e.lecturas.iter().for_each(|(c, _)| self.anota(*c, || self.respuesta(*c)));
     }
     /// Lo que se sabe de la firma de una función del programa, deducido o, si no se pudo, dicho por el usuario.
     fn firma_propia(&self, d: u64) -> Option<Firma> {
@@ -569,8 +573,9 @@ fn para_tipar(ts: &[lev_proyecto::Tipo]) -> tipar::Tipos {
         let mut fin = 0;
         let campos = t.campos.iter().filter(|c| {
             let va = c.desp >= fin;
-            if va { fin = c.desp + c.ancho as u64 }
-            va
+            if va { fin = c.desp + c.ancho as u64 * c.elementos.max(1) as u64 }
+            // Una lista no es un valor: lo que se lee de ella se escribe por su desplazamiento.
+            va && c.elementos <= 1
         }).map(|c| {
             let w = c.ancho as u8 * 8;
             let (t, apunta) = match &c.tipo {
@@ -598,23 +603,48 @@ fn lineas(origen: Vec<(usize, u64)>) -> Vec<Linea> {
     origen.into_iter().for_each(|(n, d)| l.entry(n).or_default().push(hexa(d)));
     l.into_iter().map(|(n, dirs)| Linea { n, dirs }).collect()
 }
+/// La función con lo que el programa hace dudar de su convenio. Toda comprobación parte de aquí: si a una le faltara la duda,
+/// un C con tipos podría llegar a un nivel que al C sin tipos se le niega.
+fn construir_con_duda(p: &Prog, d: u64) -> Result<Func, String> {
+    let mut f = construir_seguro(p, d)?;
+    if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
+    Ok(f)
+}
+/// Lo que se ejecutó del original al comprobar el C sin tipos, y en qué se apoya: sirve para comprobar otro C de la misma
+/// función sin repetirlo. Falta si aquel resultado se recordaba.
+type Ejecutado = Option<(Func, Grabacion)>;
+/// Comprueba el C sin tipos de una función.
+fn evidencia(p: &Prog, d: u64, c: &FuncionC, nombre: &str, op: &Opciones) -> (Result<Informe, String>, Ejecutado, Arc<Entrada>) {
+    let mut hecho = None;
+    let clave = Sha256::digest(codifica(0, c)).into();
+    let (r, e) = p.memoria.recordar(Paso::Comparar, d, clave, p, |p| {
+        let mut f = construir_con_duda(p, d)?;
+        if op.saturar { saturada(&mut f)? }
+        let (r, g) = catch_unwind(AssertUnwindSafe(|| comparar_grabando(p, &f, c, op.entradas as u64))).map_err(|_| "fallo interno al generar o comparar")?;
+        let mut inf = Informe::nuevo(nombre.into(), d, Ok(r), op);
+        if op.demostrar { inf.demostrada(demostrar(p, &f, c)) }
+        hecho = Some((f, g));
+        Ok(inf)
+    });
+    (r, hecho, e)
+}
 /// Lo que el usuario dice de cómo se declara el parámetro `k`.
 type Fijos = Vec<(usize, TipoC)>;
 
 /// La función escrita con los tipos recuperados. `None` si no hay nada que cambiar, o si lo escrito no pasa las
 /// mismas comprobaciones que `antes` con al menos el mismo nivel: entonces se queda como estaba. Dice además si se declara
 /// como quiere el usuario y en qué se apoya la comprobación.
-fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::Tipos, fijos: &Fijos, antes: &Informe, op: &Opciones) -> Option<(FuncionC, Informe, bool, Arc<Entrada>)> {
+fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::Tipos, fijos: &Fijos, antes: &Informe, ya: (&Ejecutado, &Entrada), op: &Opciones) -> Option<(FuncionC, Informe, bool, Arc<Entrada>)> {
     catch_unwind(AssertUnwindSafe(|| {
         let vale = |n: FuncionC, suyo: bool| {
-            let (i, e) = comprobar(p, &n, d, antes, op);
+            let (i, e) = comprobar(p, &n, d, antes, ya, op);
             let i = i?;
             (!i.diverge && i.nivel >= antes.nivel).then_some((n, i, suyo, e))
         };
         if !fijos.is_empty() {
             for para in [true, false] {
                 let mut n = tipar(c, d, ts, para).unwrap_or_else(|| c.clone());
-                if fijos.iter().all(|(k, t)| fijar(&mut n, *k, t)) && let Some(x) = vale(n, true) { return Some(x) }
+                if fijos.iter().all(|(k, t)| fijar(&mut n, *k, t, ts.params.get(&(d, *k)).map(|e| &ts.estructuras[*e].nombre[..]))) && let Some(x) = vale(n, true) { return Some(x) }
             }
         }
         // Si los bucles reescritos no se dejan comprobar igual de bien, al menos los campos.
@@ -622,7 +652,7 @@ fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::
     })).ok()?
 }
 /// Declara un parámetro como dice el usuario; falso si no se puede.
-fn fijar(c: &mut FuncionC, k: usize, t: &TipoC) -> bool {
+fn fijar(c: &mut FuncionC, k: usize, t: &TipoC, suya: Option<&str>) -> bool {
     let Some((n, _)) = c.params.get(k).cloned() else { return false };
     let hay = c.punteros.iter().find(|p| p.0 == n).map(|p| p.1.clone());
     match t {
@@ -630,14 +660,14 @@ fn fijar(c: &mut FuncionC, k: usize, t: &TipoC) -> bool {
         TipoC::Valor(t) => lev_nucleo::fijar::declarar(c, &n, *t),
         TipoC::Puntero => hay.is_some() || lev_nucleo::fijar::apuntar(c, &n, "void *"),
         TipoC::Elementos(t) => { let t = format!("{} *", t.nombre()); hay.as_deref().map_or_else(|| lev_nucleo::fijar::apuntar(c, &n, &t), |h| h == t) }
-        // La estructura la ponen los tipos recuperados, que ya saben que es suya.
-        TipoC::Estructura(_) => hay.is_some_and(|h| h.starts_with("struct ")),
+        // La estructura la ponen los tipos recuperados, que ya saben que es suya; salvo si la función no la mira.
+        TipoC::Estructura(_) => hay.map_or_else(|| suya.is_some_and(|s| lev_nucleo::fijar::apuntar(c, &n, &format!("{s} *"))), |h| h.starts_with("struct ")),
         TipoC::Vacio => false,
     }
 }
 /// Comprueba un C ya con tipos. Los nombres de las estructuras y de sus campos no dicen nada al verificador, así que se
 /// comprueba con otros fijos: que cambien, o que se numeren de otra forma, no obliga a repetirlo.
-fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, op: &Opciones) -> (Option<Informe>, Arc<Entrada>) {
+fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, (hecho, e): (&Ejecutado, &Entrada), op: &Opciones) -> (Option<Informe>, Arc<Entrada>) {
     let mut n = n.clone();
     let mut vistas: FxHashMap<String, Arc<str>> = FxHashMap::default();
     lev_nucleo::fijar::renombrar_tipos(&mut n, &mut |t| {
@@ -648,16 +678,20 @@ fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, op: &Opciones) -> 
     let clave = Sha256::digest(codifica(demuestra as u8, &n)).into();
     p.memoria.recordar(Paso::Comprobar, d, clave, p, |p| {
         catch_unwind(AssertUnwindSafe(|| {
-            let mut f = construir_seguro(p, d).ok()?;
+            let informe = |r| Informe::nuevo(antes.nombre.clone(), d, Ok(r), op);
+            let demostrada = |mut i: Informe, f: &Func| { if demuestra { i.demostrada(demostrar(p, f, &n)) } i };
+            if let Some((f, g)) = hecho {
+                p.hereda(e);
+                return Some(demostrada(informe(comparar_otro(p, f, &n, g)), f));
+            }
+            let mut f = construir_con_duda(p, d).ok()?;
             if op.saturar { saturada(&mut f).ok()? }
-            let mut i = Informe::nuevo(antes.nombre.clone(), d, Ok(comparar(p, d, &f, &n, op.entradas as u64)), op);
-            if demuestra { i.demostrada(demostrar(p, &f, &n)) }
-            Some(i)
+            Some(demostrada(informe(comparar(p, d, &f, &n, op.entradas as u64)), &f))
         })).ok()?
     })
 }
 
-/// Lo que se obtiene de una función sin contar con los tipos de las demás.
+/// Lo que se obtiene de una función sin contar con los tipos de las demás. El C está por comprobar.
 #[derive(Serialize, Deserialize)]
 struct Hecha {
     fun: Funcion,
@@ -676,10 +710,8 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let mut proto = format!("uint64_t {}();", p.funcion(d));
     let mut mat = m::Funcion { dir: d, nombre: p.funcion(d), estado: m::EstadoTexto::Parcial, ..Default::default() };
     let mut citados = BTreeSet::new();
-    let mut prueba = None;
     let mut arbol = None;
-    let r = construir_seguro(p, d).and_then(|mut f| {
-        if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
+    let r = construir_con_duda(p, d).and_then(|mut f| {
         // Va antes que todo lo demás: el C, las referencias y el verificador ven la misma función.
         if op.saturar {
             saturada(&mut f)?;
@@ -695,24 +727,13 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
             let c = generar(&f, &v)?;
             citados = v.citados.take();
             proto = c.prototipo();
-            let r = comparar(p, d, &f, &c, op.entradas as u64);
-            if op.demostrar {
-                prueba = Some(demostrar(p, &f, &c));
-            }
             arbol = Some(c);
-            Ok(r)
+            Ok(())
         })).unwrap_or_else(|_| Err("fallo interno al generar o comparar".into()))
     });
-    let r = match r {
-        Ok(r) => Ok(r),
-        Err(e) => { fun.error = Some(e.clone()); Err(e) }
-    };
-    let mut inf = Informe::nuevo(fun.nombre.clone(), d, r, op);
-    if let Some(x) = prueba {
-        inf.demostrada(x);
-    }
-    // Lo que el verificador da por incorrecto no se compila: queda como comentario.
-    mat.estado = if arbol.is_some() && !inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial };
+    fun.error = r.err();
+    // Lo que se compruebe después de lo que tiene C sustituye a esto.
+    let inf = Informe::nuevo(fun.nombre.clone(), d, Err(fun.error.clone().unwrap_or_default()), op);
     mat.origen_nombre = if p.bin.funcion(d).is_some_and(|f| f.nombre.is_some()) { m::OrigenNombre::Real } else { m::OrigenNombre::Inventado };
     mat.fuente = p.bin.depuracion.as_ref().and_then(|x| x.archivos.get(x.funcion(d)?.archivo? as usize).cloned());
     Hecha { fun, inf, usa, proto, mat, citados, arbol }
@@ -780,8 +801,8 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let Firmas { p, seguro, fallidas } = firmar(comun, memoria.clone(), &dirs, &suyo);
     ctl.comprobar()?;
     let datos = material::Datos::nuevo(&p, b);
-    ctl.fijar(format!("Decompilando y verificando {nombre}"), dirs.len())?;
-    let hechas: Vec<_> = dirs.par_iter().map(|&d| {
+    ctl.fijar(format!("Decompilando {nombre}"), dirs.len())?;
+    let hechas: Vec<_> = dirs.par_iter().with_max_len(1).map(|&d| {
         if ctl.cancelar.load(Relaxed) {
             return None;
         }
@@ -795,7 +816,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let (mut hechas, entradas): (Vec<Hecha>, Vec<Arc<Entrada>>) = hechas.into_iter().flatten().unzip();
     let mats: Vec<m::Funcion> = hechas.iter_mut().map(|h| std::mem::take(&mut h.mat)).collect();
     let citados: BTreeSet<u64> = hechas.iter_mut().flat_map(|h| std::mem::take(&mut h.citados)).collect();
-    // Segunda pasada: con lo que hace cada función se sabe qué hay detrás de los punteros.
+    // Con lo que hace cada función se sabe qué hay detrás de los punteros. Después se comprueba cada una, sin tipos y con ellos.
     let vacia = material::Globales::default();
     let mut previa = material::unidad(&p, &datos, nombre, mats, &vacia, String::new());
     // Un campo o un tipo no se pueden llamar como una función: el texto no los distinguiría.
@@ -804,10 +825,16 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     de_tipos.nombres.retain(|n| !propios.contains(n.1.as_str()));
     de_tipos.campos.retain(|n| !propios.contains(n.2.as_str()));
     de_tipos.apuntan.retain(|x| !fallidas.contains_key(&x.0));
+    for e in &mut de_tipos.propias {
+        if propios.contains(e.nombre.as_str()) { e.nombre = format!("estructura_u{}", e.id) }
+        for c in &mut e.campos { if propios.contains(c.nombre.as_str()) { c.nombre = format!("campo_{:x}", c.desp) } }
+    }
     previa.correccion = de_tipos.clone();
     let tipos = lev_proyecto::tipos_de(&previa);
-    let mats = std::mem::take(&mut previa.funciones);
+    let mut mats = std::mem::take(&mut previa.funciones);
     drop(previa);
+    // Lo pedido que no ha podido ser: los accesos de uno y otro se contradicen.
+    let contradichas: FxHashSet<u64> = de_tipos.apuntan.iter().filter(|(d, p, a)| a.buscar(&tipos).is_some() && a.buscar(&tipos) != lev_proyecto::Ancla::Uso(*d, *p).buscar(&tipos)).map(|x| x.0).collect();
     let libres = para_tipar(&tipos);
     let mut ts = para_tipar(&tipos);
     let mut fijos: FxHashMap<u64, Fijos> = FxHashMap::default();
@@ -817,22 +844,37 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
             fijos.entry(*d).or_default().push((k, t.clone()));
         }
     }
-    ctl.fijar(format!("Aplicando los tipos recuperados en {nombre}"), hechas.len())?;
+    ctl.fijar(format!("Verificando {nombre}"), hechas.len())?;
     let ninguno = vec![];
-    let (usan, con): (Vec<bool>, Vec<Option<Arc<Entrada>>>) = hechas.par_iter_mut().map(|h| {
-        if ctl.cancelar.load(Relaxed) { return (false, None) }
-        ctl.hechas.fetch_add(1, Relaxed);
+    let (usan, con): (Vec<bool>, Vec<[Option<Arc<Entrada>>; 2]>) = hechas.par_iter_mut().with_max_len(1).map(|h| {
+        if ctl.cancelar.load(Relaxed) { return (false, [None, None]) }
         let d = h.fun.dir;
+        let (mut hecho, mut apoyo) = (None, None);
+        if let Some(c) = &h.arbol {
+            let (r, x, e) = evidencia(&p, d, c, &h.fun.nombre, op);
+            (hecho, apoyo) = (x, Some(e));
+            match r {
+                Ok(i) => h.inf = i,
+                Err(e) => {
+                    (h.inf, h.arbol) = (Informe::nuevo(h.fun.nombre.clone(), d, Err(e.clone()), op), None);
+                    h.fun.error = Some(e);
+                }
+            }
+        }
         let mios = fijos.get(&d).unwrap_or(&ninguno);
-        let r = if h.inf.diverge { None } else { h.arbol.as_ref().and_then(|c| con_tipos(&p, c, d, &ts, &libres, mios, &h.inf, op)) };
+        let r = if h.inf.diverge { None } else { h.arbol.as_ref().zip(apoyo.as_deref()).and_then(|(c, e)| con_tipos(&p, c, d, &ts, &libres, mios, &h.inf, (&hecho, e), op)) };
+        ctl.hechas.fetch_add(1, Relaxed);
         let aplicados = mios.is_empty() || r.as_ref().is_some_and(|r| r.2);
-        let (cambia, apoyo) = (r.is_some(), r.as_ref().map(|r| r.3.clone()));
+        let (cambia, apoyos) = (r.is_some(), [apoyo, r.as_ref().map(|r| r.3.clone())]);
         if let Some((c, i, ..)) = r { (h.proto, h.inf, h.arbol) = (c.prototipo(), i, Some(c)) }
         if !aplicados { h.inf.correcciones.push("los tipos de los parámetros que ha puesto el usuario no se aplican: con ellos el C no pasa las mismas comprobaciones".into()) }
-        (cambia, apoyo)
+        if contradichas.contains(&d) { h.inf.correcciones.push("la estructura que ha puesto el usuario no se aplica: los accesos a memoria la contradicen".into()) }
+        (cambia, apoyos)
     }).unzip();
     let usa_tipos = usan.contains(&true);
     ctl.comprobar()?;
+    // Lo que el verificador da por incorrecto no se compila: queda como comentario.
+    mats.iter_mut().zip(&hechas).for_each(|(x, h)| x.estado = if h.arbol.is_some() && !h.inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial });
     // Las marcas de lo corregido, y el tope de lo que no se ha podido comprobar.
     hechas.par_iter_mut().zip(entradas.par_iter().zip(&con)).for_each(|(h, (e, con))| {
         let d = h.fun.dir;
@@ -841,7 +883,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         } else if let Some((c, _)) = suyo.firmas.get(&d) {
             h.inf.correcciones.push(format!("firma puesta por el usuario: {}", c.escribir(&h.fun.id)));
         }
-        if let Some(s) = &seguro && e.lecturas.iter().chain(con.iter().flat_map(|e| &e.lecturas)).any(|(c, r)| memoria.numero(s.respuesta(*c)) != *r) {
+        if let Some(s) = &seguro && e.lecturas.iter().chain(con.iter().flatten().flat_map(|e| &e.lecturas)).any(|(c, r)| memoria.numero(s.respuesta(*c)) != *r) {
             correcciones::limitar(&mut h.inf, "depende de una firma que ha puesto el usuario y que no se ha podido comprobar");
         }
     });

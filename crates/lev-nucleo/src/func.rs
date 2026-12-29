@@ -266,11 +266,11 @@ pub struct Func {
 }
 
 pub fn sucesores(f: &FinB) -> Vec<usize> {
-    let mut v = match f {
-        FinB::Ir(a) => vec![*a],
-        FinB::Rama { si, no, .. } => vec![*si, *no],
+    let mut v: Vec<usize> = match f {
+        FinB::Ir(a) => return vec![*a],
+        FinB::Rama { si, no, .. } => return if si == no { vec![*si] } else { vec![*si, *no] },
         FinB::Salto { casos, otro, .. } => casos.iter().map(|c| c.1).chain(*otro).collect(),
-        _ => vec![],
+        _ => return vec![],
     };
     let mut vistos = FxHashSet::default();
     v.retain(|x| vistos.insert(*x));
@@ -1153,6 +1153,16 @@ pub fn hijos(n: Nodo) -> Vec<Id> {
     }
 }
 
+/// Los mismos que `hijos`, en el mismo orden, sin reservar memoria.
+fn cada_hijo(n: Nodo, mut f: impl FnMut(Id)) {
+    match n {
+        Nodo::Un(_, a) => f(a),
+        Nodo::Bin(_, a, b) => { f(a); f(b) }
+        Nodo::Si(c, a, b) => { f(c); f(a); f(b) }
+        n => hijos(n).into_iter().for_each(f),
+    }
+}
+
 impl Ef {
     fn raices(&mut self) -> Vec<&mut Id> {
         match self {
@@ -1171,8 +1181,23 @@ impl Ef {
             }
         }
     }
+    /// Los mismos que `raices`, en el mismo orden.
     pub fn usa(&self) -> Vec<Id> {
-        self.clone().raices().into_iter().map(|x| *x).collect()
+        match self {
+            Ef::Leer { dir, .. } => vec![*dir],
+            Ef::Escribir { dir, val, .. } => vec![*dir, *val],
+            Ef::Dividir { hi, lo, d, .. } => vec![*hi, *lo, *d],
+            Ef::Llamar { a, args, cand, .. } => {
+                let mut v = args.clone();
+                if let Objetivo::Indirecto(x) = a {
+                    v.push(*x);
+                }
+                if let Some(c) = cand {
+                    v.extend(c.ent.iter().chain(c.flot.iter()).chain([&c.al, &c.sp]));
+                }
+                v
+            }
+        }
     }
 }
 impl FinB {
@@ -1186,7 +1211,13 @@ impl FinB {
         }
     }
     pub fn usa(&self) -> Vec<Id> {
-        self.clone().raices().into_iter().map(|x| *x).collect()
+        match self {
+            FinB::Rama { c, .. } => vec![*c],
+            FinB::Salto { v, .. } => vec![*v],
+            FinB::Indirecto { a, sp } => vec![*a, *sp],
+            FinB::Retorna { ent, flot, seg, a, st: [x, y, z], mas } => [ent, flot, seg, a, x, y, z].into_iter().chain(mas).copied().collect(),
+            _ => vec![],
+        }
     }
 }
 
@@ -1205,20 +1236,20 @@ impl Func {
     pub fn rpo(&self) -> Vec<usize> {
         let mut visto = vec![false; self.b.len()];
         let mut post = vec![];
-        let mut pila = vec![(0usize, 0usize)];
+        // Cada bloque con los sucesores que le quedan. Se visita primero el último para que el primero quede antes.
+        let mut pila = vec![(0usize, sucesores(&self.b[0].fin))];
         visto[0] = true;
-        while let Some((b, k)) = pila.pop() {
-            let s = sucesores(&self.b[b].fin);
-            if k < s.len() {
-                pila.push((b, k + 1));
-                // Se visita primero el último sucesor para que el primero quede antes.
-                let x = s[s.len() - 1 - k];
-                if !visto[x] {
+        while let Some((b, s)) = pila.last_mut() {
+            match s.pop() {
+                Some(x) if !visto[x] => {
                     visto[x] = true;
-                    pila.push((x, 0));
+                    pila.push((x, sucesores(&self.b[x].fin)));
                 }
-            } else {
-                post.push(b);
+                Some(_) => {}
+                None => {
+                    post.push(*b);
+                    pila.pop();
+                }
             }
         }
         post.reverse();
@@ -1301,7 +1332,8 @@ impl Func {
     fn rehacer(&mut self, sub: &FxHashMap<Nodo, Id>) -> Vec<Nodo> {
         let viejo = std::mem::take(&mut self.g);
         let nuevo = viejo.vacio();
-        let mut c = Copia { viejo, nuevo, sub, memo: FxHashMap::default(), phis: vec![], abiertos: FxHashSet::default(), ciclos: vec![] };
+        let n = viejo.tam();
+        let mut c = Copia { viejo, nuevo, sub, memo: vec![None; n], phis: vec![], abiertos: vec![false; n], ciclos: vec![] };
         for b in &mut self.b {
             for (_, e) in &mut b.ef {
                 e.raices().into_iter().for_each(|r| *r = c.copia(*r));
@@ -1524,7 +1556,7 @@ impl Func {
                 Nodo::Bin(B::Shl, a, k) if self.g.constante(k).is_some() => pend.extend([(a, n), (k, self.g.w(k))]),
                 Nodo::Si(c, a, b) => pend.extend([(c, 1), (a, n), (b, n)]),
                 Nodo::Phi(p) => pend.extend(self.phis[&p].args.iter().map(|a| (*a, n))),
-                x => pend.extend(hijos(x).into_iter().map(|h| (h, self.g.w(h)))),
+                x => cada_hijo(x, |h| pend.push((h, self.g.w(h)))),
             }
         }
         pide
@@ -1599,14 +1631,14 @@ impl Func {
             }
             pend.extend(usa_fin(&b.fin));
         }
-        let mut visto: FxHashSet<Id> = FxHashSet::default();
+        let mut visto = vec![false; self.g.tam()];
         let mut hojas = FxHashSet::default();
         while let Some(i) = pend.pop() {
-            if !visto.insert(i) {
+            if std::mem::replace(&mut visto[i.0 as usize], true) {
                 continue;
             }
             let n = self.g.n(i);
-            pend.extend(hijos(n));
+            cada_hijo(n, |h| pend.push(h));
             match n {
                 Nodo::Tmp(t) => {
                     if hojas.insert(n) {
@@ -4021,59 +4053,67 @@ struct Copia<'a> {
     viejo: Grafo,
     nuevo: Grafo,
     sub: &'a FxHashMap<Nodo, Id>,
-    memo: FxHashMap<Id, Id>,
+    /// Por número de nodo del viejo, el del nuevo.
+    memo: Vec<Option<Id>>,
     phis: Vec<u32>,
     /// Nodos a medio copiar.
-    abiertos: FxHashSet<Id>,
+    abiertos: Vec<bool>,
     /// Hojas cuya sustitución depende de ellas mismas (la phi de un bucle al que no se llega): se dejan sin sustituir.
     ciclos: Vec<Nodo>,
 }
 impl Copia<'_> {
     fn copia(&mut self, raiz: Id) -> Id {
+        if let Some(v) = self.memo[raiz.0 as usize] {
+            return v;
+        }
         let mut pila = vec![raiz];
         while let Some(&i) = pila.last() {
-            if self.memo.contains_key(&i) {
+            if self.memo[i.0 as usize].is_some() {
                 pila.pop();
                 continue;
             }
             let nodo = self.viejo.n(i);
-            self.abiertos.insert(i);
+            self.abiertos[i.0 as usize] = true;
             let otro = self.sub.get(&nodo).copied().filter(|s| *s != i);
-            if let Some(v) = otro.and_then(|s| self.memo.get(&s).copied()) {
-                self.memo.insert(i, v);
+            if let Some(v) = otro.and_then(|s| self.memo[s.0 as usize]) {
+                self.memo[i.0 as usize] = Some(v);
                 continue;
             }
-            let falta: Vec<Id> = otro.map_or_else(|| hijos(nodo).into_iter().filter(|h| !self.memo.contains_key(h)).collect(), |s| vec![s]);
-            if falta.iter().any(|h| self.abiertos.contains(h)) {
+            let antes = pila.len();
+            match otro {
+                Some(s) => pila.push(s),
+                None => cada_hijo(nodo, |h| if self.memo[h.0 as usize].is_none() { pila.push(h) }),
+            }
+            if pila[antes..].iter().any(|h| self.abiertos[h.0 as usize]) {
+                pila.truncate(antes);
                 // Un ciclo pasa siempre por alguna sustitución: la última se deshace.
-                let Some(k) = pila.iter().rev().copied().find(|k| self.abiertos.contains(k) && !self.memo.contains_key(k) && self.sub.get(&self.viejo.n(*k)).is_some_and(|s| s != k)) else { unreachable!("ciclo sin sustituciones") };
+                let Some(k) = pila.iter().rev().copied().find(|k| self.abiertos[k.0 as usize] && self.memo[k.0 as usize].is_none() && self.sub.get(&self.viejo.n(*k)).is_some_and(|s| s != k)) else { unreachable!("ciclo sin sustituciones") };
                 let hoja = self.viejo.n(k);
                 let v = self.nuevo.crudo(hoja, self.viejo.w(k));
                 if let Nodo::Phi(p) = hoja { self.phis.push(p) }
                 self.ciclos.push(hoja);
-                self.memo.insert(k, v);
+                self.memo[k.0 as usize] = Some(v);
                 continue;
             }
-            if !falta.is_empty() {
-                pila.extend(falta);
+            if pila.len() > antes {
                 continue;
             }
-            let (m, w) = (&self.memo, self.viejo.w(i));
+            let (m, w) = (|x: Id| self.memo[x.0 as usize].expect("operando sin copiar"), self.viejo.w(i));
             let v = match nodo {
-                Nodo::Un(op, a) => crate::simple::un(&mut self.nuevo, op, m[&a], w),
-                Nodo::Bin(op, a, b) => crate::simple::bin(&mut self.nuevo, op, m[&a], m[&b]),
-                Nodo::Si(c, a, b) => crate::simple::si(&mut self.nuevo, m[&c], m[&a], m[&b]),
+                Nodo::Un(op, a) => crate::simple::un(&mut self.nuevo, op, m(a), w),
+                Nodo::Bin(op, a, b) => crate::simple::bin(&mut self.nuevo, op, m(a), m(b)),
+                Nodo::Si(c, a, b) => crate::simple::si(&mut self.nuevo, m(c), m(a), m(b)),
                 #[cfg(feature = "ampliado")]
-                Nodo::Fma(a, b, c) => self.nuevo.fma(m[&a], m[&b], m[&c]),
+                Nodo::Fma(a, b, c) => self.nuevo.fma(m(a), m(b), m(c)),
                 #[cfg(feature = "ampliado")]
-                Nodo::Real80(op, p, v) => self.nuevo.real80(op, p, v.map(|x| m[&x]), w),
+                Nodo::Real80(op, p, v) => self.nuevo.real80(op, p, v.map(|x| m(x)), w),
                 x => self.nuevo.crudo(x, w),
             };
             if let Nodo::Phi(p) = nodo {
                 self.phis.push(p);
             }
-            self.memo.insert(i, v);
+            self.memo[i.0 as usize] = Some(v);
         }
-        self.memo[&raiz]
+        self.memo[raiz.0 as usize].expect("raíz sin copiar")
     }
 }

@@ -1,4 +1,5 @@
 //! Tipos que comparten los motores de Leviathan.
+pub use lev_grafo as grafo;
 
 /// Archivo de código recuperado. `ruta` es relativa, con «/» y sin componentes «..».
 #[derive(Clone, Debug, PartialEq)]
@@ -13,6 +14,8 @@ pub struct Salida {
     pub archivos: Vec<Archivo>,
     /// Lo que no se pudo recuperar, dicho con claridad.
     pub notas: Vec<String>,
+    /// Lo que se sabe del programa. Los archivos se citan por su `ruta`.
+    pub grafo: lev_grafo::Obra,
 }
 
 /// Hilos propios de un motor, con la pila que necesita. Uno por motor, en un `static`.

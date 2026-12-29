@@ -3,7 +3,7 @@
 use super::datos::{clave, Objetivo, Vista};
 use super::{App, Dialogo};
 use crate::bruto::Bruto;
-use crate::correcciones::{prototipo, Correcciones};
+use crate::correcciones::{definicion, prototipo, Correcciones};
 use crate::modelo::Programa;
 use crate::persistencia;
 use eframe::egui;
@@ -61,8 +61,38 @@ impl App {
     pub(super) fn firmar(&mut self, d: u64, texto: &str, ctx: &egui::Context) -> Result<(), String> {
         self.corregir(d, |c, p| c.firmar(p, d, texto), ctx)
     }
+    /// Función desde la que se corrige: a ella se vuelve y en ella se dice lo que no se ha podido aplicar.
+    fn desde(&self) -> u64 {
+        self.funcion.and_then(|f| Some(self.vista()?.programa()?.funciones.get(f)?.dir)).unwrap_or(0)
+    }
+    pub(super) fn tipar(&mut self, d: u64, texto: &str, ctx: &egui::Context) -> Result<(), String> {
+        self.corregir(self.desde(), |c, p| c.tipar_dato(p, d, texto.trim()), ctx)
+    }
+    pub(super) fn definir(&mut self, texto: &str, ctx: &egui::Context) -> Result<(), String> {
+        self.corregir(self.desde(), |c, p| c.definir(p, texto).map(|_| ()), ctx)
+    }
+    pub(super) fn quitar(&mut self, nombre: &str, ctx: &egui::Context) -> Result<(), String> {
+        self.corregir(self.desde(), |c, p| c.quitar_estructura(p, nombre), ctx)
+    }
+    /// ¿La ha definido el usuario?
+    pub(super) fn es_propia(&self, nombre: &str) -> bool {
+        self.vista().and_then(|v| v.programa()).is_some_and(|p| p.tipos.iter().any(|t| t.nombre == nombre && matches!(t.clase, lev_proyecto::ClaseTipo::Propia { .. })))
+    }
+    /// Con una estructura elegida, se cambia esa.
+    pub(super) fn pedir_estructura(&mut self) {
+        let Some(p) = self.vista().and_then(|v| v.programa()) else { return };
+        let t = self.palabra.as_ref().and_then(|w| p.tipos.iter().find(|t| t.nombre == *w));
+        let texto = t.map_or_else(|| "struct nueva {\n    uint64_t campo;\n}".into(), |t| definicion(t, &p.tipos));
+        let antes = t.map(|t| t.nombre.clone());
+        self.preguntar(Dialogo::Estructura { antes, texto, error: None });
+    }
     pub(super) fn pedir_firma(&mut self) {
         let Some(p) = self.vista().and_then(|v| v.programa()) else { return };
+        // Con un dato elegido, lo que se cambia es su tipo.
+        if let Some(g) = self.palabra.as_ref().and_then(|w| p.globales.iter().find(|g| g.nombre == *w)) {
+            let (dir, texto) = (g.dir, String::new());
+            return self.preguntar(Dialogo::Dato { dir, texto, error: None });
+        }
         let Some(f) = self.funcion.and_then(|f| p.funciones.get(f)) else {
             self.error = Some("Elige primero una función.".into());
             return;
