@@ -2988,7 +2988,8 @@ impl Func {
                 Nodo::Bin(B::Or, a, b) if !alta => {
                     let Some((h, lo)) = alto(a).map(|h| (h, b)).or(alto(b).map(|h| (h, a))) else { return (false, false) };
                     // La mitad baja de un `double` no sale de una cuenta entre `float`: la otra es un resto, sea lo que sea.
-                    if self.g.opera_float(lo) { seguro = true } else { pend.push(h) }
+                    // Una constante sobre la mitad alta de otra cosa tampoco lo desmiente (`1.0f`), pero no basta.
+                    if self.g.opera_float(lo) { seguro = true } else if self.g.constante(lo).is_none_or(|k| k == 0) { pend.push(h) }
                 }
                 // Un 0.0 no se ve en la mitad baja.
                 _ => match alto(x).filter(|_| !alta) { Some(h) => pend.push(h), None => return (false, false) },

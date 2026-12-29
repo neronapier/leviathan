@@ -394,3 +394,11 @@ fn de_una_desconocida_se_devuelve_el_entero_o_el_real() {
     let (f, c) = texto(&p, 0);
     assert!(!matches!(f.ret, Ret::Flotante(_)), "{c}");
 }
+/// `return x ? (float)(d * d) : 1.0f;` en o32: la otra mitad de $f0 es la del producto, y la constante no la hace suya.
+#[test]
+fn un_float_constante_sobre_medio_double_sigue_siendo_float() {
+    // beqz $6, 1f; mul.d $f0, $f12, $f12; jr $31; cvt.s.d $f0, $f0; 1: lui $2, 0x3f80; jr $31; mtc1 $2, $f0
+    let p = palabras(&[&[0x10c00003, 0x462c6002, 0x03e00008, 0x46200020, 0x3c023f80, 0x03e00008, 0x44820000]], None, de_mips(O32, false));
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+}
