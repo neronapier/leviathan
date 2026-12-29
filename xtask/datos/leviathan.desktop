@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Leviathan
+GenericName=Decompiler
+GenericName[es]=Decompilador
+Comment=Decompile programs and check the result
+Comment[es]=Decompila programas y comprueba el resultado
+Exec=leviathan %f
+Icon=leviathan
+Terminal=false
+StartupNotify=true
+StartupWMClass=leviathan
+Categories=Development;
+Keywords=decompiler;reverse;binary;decompilador;binario;
+MimeType=application/x-executable;application/x-pie-executable;application/x-sharedlib;application/vnd.microsoft.portable-executable;application/x-msdownload;application/x-dosexec;application/x-leviathan-macho;application/wasm;application/java-archive;application/x-java;application/vnd.android.package-archive;application/x-leviathan-dex;application/x-python-bytecode;application/x-leviathan-lua;application/x-leviathan-hermes;

@@ -1,0 +1,21 @@
+Leviathan @VERSION@, commit @COMMIT@
+
+Leviathan no tiene todavía una licencia declarada por su autor. Lo que sigue es lo ajeno que lleva dentro.
+
+== Lo que no viene de crates.io ==
+
+Biblioteca estándar de Rust | MIT OR Apache-2.0 | https://github.com/rust-lang/rust
+Apoyo del compilador y libunwind, de LLVM, que enlaza zig | Apache-2.0 WITH LLVM-exception | https://github.com/llvm/llvm-project
+MinGW-w64, solo en Windows: código de arranque | ZPL-2.1 y dominio público | https://www.mingw-w64.org
+Red Hat Text 1.030 | OFL-1.1 | Copyright 2024 The Red Hat Project Authors (https://github.com/RedHatOfficial/RedHatFont)
+Adwaita Mono 34.8.0 | OFL-1.1 | Copyright 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net)
+Tablas de instrucciones de Hermes | MIT | Copyright (c) Meta Platforms, Inc. and affiliates
+Tablas de instrucciones de V8 | BSD-3-Clause | Copyright the V8 project authors
+
+Datos generados a partir de nombres y firmas de otras bibliotecas:
+Interfaz pública de .NET (api.bin), de los ensamblados de referencia de su SDK
+Interfaz pública de Java 25 (jdk25.idx) y de Kotlin (kotlin.idx)
+Funciones del entorno de Go (go_runtime.tsv)
+Funciones de la biblioteca de C y de Windows (prototipos.bin), de glibc, MinGW-w64 y win32metadata
+
+El texto de la OFL-1.1 está más abajo, con epaint_default_fonts.

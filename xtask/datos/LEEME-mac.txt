@@ -1,0 +1,10 @@
+Leviathan @VERSION@ para macOS
+Commit @COMMIT@
+
+Arrastra Leviathan.app a Aplicaciones. Para la consola: Leviathan.app/Contents/MacOS/leviathan --help
+
+El programa no está firmado con una cuenta de Apple ni notarizado: macOS no lo abrirá si se ha bajado de Internet hasta
+que lo permitas en Ajustes del Sistema, Privacidad y seguridad. Comprueba antes la suma SHA-256.
+
+Para abrir un programa, usa el menú de la ventana o arrástralo a ella; abrirlo desde el Finder aún no funciona.
+Los análisis y los plugins se guardan en ~/Library/Application Support/leviathan.

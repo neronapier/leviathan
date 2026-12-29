@@ -1,0 +1,15 @@
+Package: leviathan
+Version: @VERSION@
+Architecture: @ARQ@
+Maintainer: Leviathan <leviathan@localhost>
+Installed-Size: @KB@
+Depends: libc6 (>= 2.17), libegl1, libgl1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0
+Recommends: xdg-desktop-portal
+Section: devel
+Priority: optional
+Description: decompilador que comprueba lo que recupera
+ Leviathan decompila programas de Linux, Windows y macOS, y bytecode de Java,
+ Android, .NET, Python, Lua, WebAssembly y JavaScript. Compara cada función
+ nativa con la original y dice qué nivel de comprobación ha pasado.
+ .
+ Commit @COMMIT@.
