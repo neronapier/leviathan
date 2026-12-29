@@ -227,6 +227,8 @@ pub struct Blq {
     ultimo: u8,
     /// Si lo último que se escribió en el de los enteros, y en el segundo, lo puso ahí una instrucción que no hace nada más (`a_proposito`).
     puesto: [bool; 2],
+    /// Si lee el de los enteros, y el segundo, antes de escribirlo.
+    antes: [bool; 2],
 }
 #[derive(Clone, Debug)]
 pub struct Phi {
@@ -805,7 +807,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     let mut externos: Vec<Blq> = vec![];
     let base_ext = orden.len();
     for d in orden.iter() {
-        let mut c = Constructor { f: &mut f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 3], ultimo: 0, puesto: [false; 2], tras: Default::default() };
+        let mut c = Constructor { f: &mut f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 3], ultimo: 0, puesto: [false; 2], antes: [false; 2], tras: Default::default() };
         let mut aqui = *d;
         let (fin, fin_dir) = loop {
             let p = &pasos[&aqui];
@@ -894,8 +896,8 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         };
         let (ef, ent) = (std::mem::take(&mut c.ef), std::mem::take(&mut c.ent));
         let sal: Vec<_> = c.act.iter().map(|(k, v)| (*k, *v)).collect();
-        let (toca, ultimo, puesto, tras) = (c.toca, c.ultimo, c.puesto, std::mem::take(&mut c.tras));
-        f.b.push(Blq { dir: *d, ef, fin, fin_dir, pred: vec![], ent, sal, toca, ultimo, puesto, tras });
+        let (toca, ultimo, puesto, antes, tras) = (c.toca, c.ultimo, c.puesto, c.antes, std::mem::take(&mut c.tras));
+        f.b.push(Blq { dir: *d, ef, fin, fin_dir, pred: vec![], ent, sal, toca, ultimo, puesto, antes, tras });
     }
     f.b.extend(externos);
     if !sin_vuelta.is_empty() {
@@ -905,7 +907,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     if !f.b[0].pred.is_empty() {
         // La entrada no puede ser destino de un bucle.
         let n = f.b.len();
-        let mut viejo = Blq { dir: Destino(dir, 255), ef: vec![], fin: FinB::Ir(n), fin_dir: dir, pred: vec![], ent: vec![], sal: vec![], toca: [0; 3], ultimo: 0, puesto: [false; 2], tras: Default::default() };
+        let mut viejo = Blq { dir: Destino(dir, 255), ef: vec![], fin: FinB::Ir(n), fin_dir: dir, pred: vec![], ent: vec![], sal: vec![], toca: [0; 3], ultimo: 0, puesto: [false; 2], antes: [false; 2], tras: Default::default() };
         std::mem::swap(&mut f.b[0], &mut viejo);
         f.b.push(viejo);
         for b in f.b.iter_mut().skip(1) {
@@ -942,6 +944,8 @@ struct Constructor<'a> {
     ultimo: u8,
     /// Si lo último que se escribió en el de los enteros, y en el segundo, lo puso ahí una instrucción que no hace nada más (`a_proposito`).
     puesto: [bool; 2],
+    /// Si lee el de los enteros, y el segundo, antes de escribirlo.
+    antes: [bool; 2],
     tras: [Tras; 2],
 }
 const ESCRITO: u8 = 1;
@@ -950,6 +954,7 @@ impl Constructor<'_> {
     fn marca(&mut self, r: Reg, escribe: bool) {
         for (k, q) in [Some(self.f.conv.ent), self.f.conv.flot, Some(self.f.conv.seg)].into_iter().enumerate() {
             if q == Some(r) {
+                if k != 1 && !escribe && self.toca[k] == 0 { self.antes[k / 2] = true }
                 self.toca[k] = if escribe { ESCRITO } else { self.toca[k] | LEIDO };
                 if escribe {
                     if k < 2 {
@@ -1258,7 +1263,7 @@ impl Constructor<'_> {
         (no_vuelve, 0)
     }
     fn final_a(&mut self, e: &dyn Entorno, a: Objetivo, dir: u64) -> Blq {
-        let mut c = Constructor { f: self.f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 3], ultimo: 0, puesto: [false; 2], tras: Default::default() };
+        let mut c = Constructor { f: self.f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 3], ultimo: 0, puesto: [false; 2], antes: [false; 2], tras: Default::default() };
         // En una llamada final la pila ya apunta a la dirección de retorno.
         let sp = c.lee(c.f.conv.sp);
         let sp = c.sube(sp, c.f.conv.ret_pila);
@@ -1266,7 +1271,7 @@ impl Constructor<'_> {
         c.f.limpia = c.f.limpia.max(limpia);
         let fin = if nv { FinB::Trampa } else { c.retorna(None) };
         let sal = c.act.iter().map(|(k, v)| (*k, *v)).collect();
-        Blq { dir: Destino(dir, 254), ef: c.ef, fin, fin_dir: dir, pred: vec![], ent: c.ent, sal, toca: c.toca, ultimo: c.ultimo, puesto: c.puesto, tras: c.tras }
+        Blq { dir: Destino(dir, 254), ef: c.ef, fin, fin_dir: dir, pred: vec![], ent: c.ent, sal, toca: c.toca, ultimo: c.ultimo, puesto: c.puesto, antes: c.antes, tras: c.tras }
     }
 }
 
@@ -2261,6 +2266,16 @@ impl Func {
         }
         false
     }
+    /// ¿Lee alguien, después de ese bloque, el registro de retorno de los enteros, o el segundo, tal como lo deja?
+    fn se_lee(&self, b: usize, segundo: bool) -> bool {
+        let (mut pend, mut visto) = (sucesores(&self.b[b].fin), FxHashSet::default());
+        while let Some(b) = pend.pop() {
+            if !visto.insert(b) { continue }
+            if self.b[b].antes[segundo as usize] { return true }
+            if self.b[b].toca[2 * segundo as usize] == 0 { pend.extend(sucesores(&self.b[b].fin)) }
+        }
+        false
+    }
     /// ¿Se pone en el registro de retorno de los enteros, o en el segundo, por algún camino, un valor que ya no lee nadie? Un
     /// compilador no escribe lo que no hace falta: es para devolverlo.
     fn a_proposito(&self, segundo: bool) -> bool {
@@ -2276,7 +2291,8 @@ impl Func {
             if !visto.insert(b) { continue }
             match self.b[b].toca[2 * segundo as usize] {
                 0 => pend.extend(&self.b[b].pred),
-                ESCRITO if self.b[b].puesto[segundo as usize] => return true,
+                // Si por otro camino se lee, se puso para eso.
+                ESCRITO if self.b[b].puesto[segundo as usize] && !self.se_lee(b, segundo) => return true,
                 _ => {}
             }
         }
@@ -2739,6 +2755,19 @@ impl Func {
                 propios.extend(&regs[..k]);
             }
         }
+        // Lo que sirve aquí de dirección para leer o escribir, y la de lo que se recibe en la pila, puede estar en un registro de
+        // argumento solo por eso: tras uno que no se toca, no dice que se pase nada.
+        let bases: FxHashSet<Id> = self.b.iter().flat_map(|b| &b.ef).filter_map(|(_, e)| match e {
+            Ef::Leer { dir, .. } | Ef::Escribir { dir, .. } => Some(*dir),
+            _ => None,
+        }).map(|mut i| loop {
+            i = match self.g.n(i) {
+                Nodo::Un(U::Zext | U::Trunc, x) if self.g.w(x).min(self.g.w(i)) == conv.ptr => x,
+                Nodo::Bin(B::Add, x, k) if self.g.constante(k).is_some() => x,
+                _ => return i,
+            }
+        }).collect();
+        let base = |g: &Grafo, i: Id| pila(g, i).is_some_and(|d| d >= conv.pila0) || bases.contains(&i) || matches!(g.n(i), Nodo::Un(U::Zext, x) if bases.contains(&x));
         // Cuántos registros le ponen quienes la llaman; solo se pregunta si hace falta.
         let mut puestos: Option<usize> = None;
         for b in &self.b {
@@ -2806,25 +2835,21 @@ impl Func {
                         let destino = if let Objetivo::Indirecto(x) = a { Some(self.g.un(U::Zext, x, 64)) } else { None };
                         let suyo = |n: usize| !doble(self, c.ent[n]) && limpio(self, c.ent[n], regs[n]);
                         let hueco = |n: usize| !doble(self, c.ent[n]) && self.sin_tocar(c.ent[n], regs[n]);
-                        // La dirección de lo que esta función recibe en la pila sirve para leerlo: sola no dice que se pase nada.
-                        let zona = |n: usize| pila(&self.g, c.ent[n]).is_some_and(|d| d >= conv.pila0);
-                        let n = (0..regs.len()).take_while(|n| suyo(*n) || hueco(*n)).filter(|n| suyo(*n) && Some(c.ent[*n]) != destino && !zona(*n)).last();
+                        let n = (0..regs.len()).take_while(|n| suyo(*n) || hueco(*n)).filter(|n| suyo(*n) && Some(c.ent[*n]) != destino && (!base(&self.g, c.ent[*n]) || (0..*n).all(suyo))).last();
                         hasta = n.map_or(0, |n| n + 1);
                     }
-                    let mut salto = false;
                     while hasta < sabido.map_or(regs.len(), |s| s.0) {
                         let (v, r) = (c.ent[hasta], regs[hasta]);
-                        if firma.is_none() && salto && pila(&self.g, v).is_some_and(|d| d >= conv.pila0) { break }
                         // El formato lo pide: no hay que adivinar.
                         if sabido.is_none() && (doble(self, v) || !limpio(self, v, r)) {
                             // Puede que lo pasara quien llamó a esta función y aquí no se toque: eso solo se ve allí.
-                            // No si se lee el último argumento fijo y es un texto que no pide ninguno.
-                            if doble(self, v) || !self.sin_tocar(v, r) || self.texto_sin_huecos(e, &c, fijos) { break }
+                            // Sin la firma de la llamada no hay prueba de que ella lo espere: se queda en la duda de siempre. Tampoco
+                            // si se lee el último argumento fijo y es un texto que no pide ninguno.
+                            if firma.is_none() || doble(self, v) || !self.sin_tocar(v, r) || self.texto_sin_huecos(e, &c, fijos) { break }
                             if self.g.n(v) != Nodo::Reg(r) || !self.tras_llamada(b, k, r) {
                                 self.pasa_hasta = self.pasa_hasta.max(hasta as u8 + 1);
                                 if *puestos.get_or_insert_with(|| e.firma(self.dir | PUESTOS).map_or(0, |f| f.params.len())) <= hasta { break }
                             }
-                            salto = true;
                         }
                         hasta += 1;
                     }
@@ -3653,10 +3678,22 @@ impl Func {
         }
         (true, seguro)
     }
+    /// De una llamada sin firma de la que se usa el real, lo que queda en el registro de los enteros es un resto.
+    fn uno_solo(&mut self) {
+        if self.conv.go.is_some() { return }
+        let firmes = self.usados_con(&|e| e.usa(), &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() });
+        let usa = |t: &u32| firmes.contains(&Nodo::Tmp(*t));
+        let sobran: Vec<u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| match &e.1 {
+            Ef::Llamar { t, flot, st, firma, .. } if firma.as_ref().is_none_or(|f| f.ret == Ret::Desconocido) && !usa(t) && (usa(flot) || usa(&st[0])) => Some(*t),
+            _ => None,
+        }).collect();
+        self.restos.extend(sobran);
+    }
     fn retorno_en_registros(&mut self, exigido: Option<Ret>) {
         let m68k = self.conv.copia_ent().is_some();
         // Si tampoco de esta se sabe, lo que dejan las otras es lo que devuelve.
         if self.quiza { self.restos.retain(|t| !self.dudosos.contains(t)) }
+        self.uno_solo();
         let rs: Vec<(Id, Id)> = self.b.iter().filter_map(|b| if let FinB::Retorna { ent, flot, .. } = b.fin { Some((ent, flot)) } else { None }).collect();
         let vale = |s: &Self, f: fn(&(Id, Id)) -> Id, r| !rs.is_empty() && rs.iter().all(|x| !s.basura(f(x), Some(r), &mut FxHashSet::default()));
         // Un registro de argumentos que al volver vale lo que al entrar. Si se perdió y se ha repuesto, es para devolverlo.

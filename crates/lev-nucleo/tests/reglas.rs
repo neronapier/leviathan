@@ -46,8 +46,8 @@ fn azar(g: &mut Grafo, h: &mut Grafo, s: &mut u64, w: u8, prof: u32) -> (Id, Id)
         }
         _ => {
             let o = BIN[mez(s) as usize % BIN.len()];
-            let c = if matches!(o, B::Eq | B::Ult | B::Slt) { if w != 1 { return azar(g, h, s, w, p) } ANCHOS[1 + mez(s) as usize % 4] } else { w };
-            if w == 1 && matches!(o, B::Shl | B::Shr | B::Sar | B::Mul | B::Add | B::Sub) { return azar(g, h, s, w, p) }
+            let c = if matches!(o, B::Eq | B::Ult | B::Slt) { if w != 1 { return azar(g, h, s, w, p) } ANCHOS[mez(s) as usize % 5] } else { w };
+            if w == 1 && matches!(o, B::Shl | B::Shr | B::Sar) { return azar(g, h, s, w, p) }
             let (a, b) = azar(g, h, s, c, p);
             // Repetir operandos provoca las reglas que los comparan.
             let (x, y) = if mez(s) % 4 == 0 { (a, b) } else { azar(g, h, s, c, p) };

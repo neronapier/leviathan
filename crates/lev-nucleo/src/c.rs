@@ -352,11 +352,14 @@ pub fn esc(e: &E, p: u8) -> String {
         E::Bin(op, t, a, b) => {
             if *t == Ty::Bool {
                 let (s, q) = match op {
-                    B::And => ("&&", 4),
+                    B::And | B::Mul => ("&&", 4),
                     B::Or => ("||", 3),
                     // Sumar o restar un bit es lo mismo que cambiarlo.
                     B::Xor | B::Add | B::Sub => ("!=", 8),
-                    _ => ("==", 8),
+                    B::Ult => ("<", 9),
+                    B::Eq => ("==", 8),
+                    // Que no compile antes que decir otra cosa.
+                    _ => ("?", 0),
                 };
                 (format!("{} {s} {}", esc(a, if *op == B::Or { 5 } else { q }), esc(b, if *op == B::Or { 5 } else { q + 1 })), q)
             } else {
@@ -590,6 +593,8 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                     // La conversión de la propia llamada borra su prototipo, o da otro con enteros.
                     _ if con_tipo => esc(x, 0),
                     _ if f.starts_with('(') => suelto_o_dato(x),
+                    // Al llamarse a sí misma, su definición ya dice que son enteros, aunque sea variádica.
+                    Param::Libre if f == cx.f.nombre => esc(x, 0),
                     Param::Libre => suelto_o_dato(x),
                     Param::Entero => esc(x, 0),
                     Param::Puntero(t) => a_puntero(x, &t),
