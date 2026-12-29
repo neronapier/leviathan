@@ -73,12 +73,12 @@ impl Bloque {
 pub fn puro(e: &Ex) -> bool {
     match e {
         Ex::Var(_) | Ex::Func(..) | Ex::Regex(..) | Ex::Capturada | Ex::Resto(_) | Ex::Casilla(..) => true,
-        Ex::Un(Uni::No | Uni::Typeof | Uni::Void, a) => puro(a),
+        Ex::Un(Uni::No | Uni::Typeof, a) => puro(a),
         Ex::Bin(Bin::IgE | Bin::NoIgE, a, b) | Ex::Log(_, a, b) => puro(a) && puro(b),
         Ex::Cond(a, b, c) => puro(a) && puro(b) && puro(c),
         Ex::Matriz(v) => v.iter().all(|e| !matches!(e, Ex::Expande(_)) && puro(e)),
         Ex::Objeto(v) => v.iter().all(|m| matches!(m, Miembro::Valor(k, v) if k.constante() && puro(v))),
-        Ex::Ayuda(Ay::Vivo | Ay::CreaThis | Ay::Prototipo | Ay::Elige | Ay::Padre, v) => v.iter().all(puro),
+        Ex::Ayuda(Ay::Vivo | Ay::Prototipo | Ay::Padre, v) => v.iter().all(puro),
         e => e.constante() || primitiva(e),
     }
 }

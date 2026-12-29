@@ -2,7 +2,7 @@
 name = "lev-jsbc"
 version = "0.1.0"
 edition = "2024"
-description = "Recupera JavaScript legible del bytecode de Hermes y reconoce el de V8"
+description = "Recupera JavaScript legible del bytecode de Hermes y de la caché de código de V8"
 
 [dependencies]
 lev-comun = { path = "../lev-comun" }
@@ -17,3 +17,10 @@ traza = []
 opt-level = 1
 
 [workspace]
+
+[dev-dependencies]
+memchr = "2.8.4"
+
+[[example]]
+name = "lectura_v8"
+required-features = ["traza"]

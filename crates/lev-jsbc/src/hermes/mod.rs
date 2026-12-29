@@ -51,11 +51,11 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
 }
 
 fn funcion(ar: &formato::Archivo, t: &Tabla, i: u32, de: Option<u32>) -> Fun {
-    let mal = |e: String, d: String| Fun { nombre: cad(""), nparam: 0, estricta: false, tipo: Tipo::Normal, cuerpo: Err((e, d)), ambitos: vec![], cede: false, absorbe: false, asinc_gen: false, alias: FxHashMap::default(), defectos: FxHashMap::default() };
+    let mal = |e: String, d: String| Fun { nombre: cad(""), nparam: 0, estricta: false, tipo: Tipo::Normal, cuerpo: Err((e, d)), ambitos: vec![], cede: false, absorbe: false, asinc_gen: false, alias: FxHashMap::default(), defectos: FxHashMap::default(), nat: None };
     let f = match &ar.funciones[i as usize] { Ok(f) => f, Err(e) => return mal(e.clone(), String::new()) };
     let mut r = Fun {
         nombre: ar.cadena(f.nombre).unwrap_or_else(|_| cad("")), nparam: f.nparam.saturating_sub(1), estricta: f.estricta,
-        tipo: match f.prohibe { 0 => Tipo::Constructor, 1 => Tipo::Metodo, _ => Tipo::Normal }, cuerpo: Ok(vec![]), ambitos: vec![], cede: false, absorbe: false, asinc_gen: false, alias: FxHashMap::default(), defectos: FxHashMap::default(),
+        tipo: match f.prohibe { 0 => Tipo::Constructor, 1 => Tipo::Metodo, _ => Tipo::Normal }, cuerpo: Ok(vec![]), ambitos: vec![], cede: false, absorbe: false, asinc_gen: false, alias: FxHashMap::default(), defectos: FxHashMap::default(), nat: None,
     };
     if f.tam == 0 { r.cuerpo = Ok(vec![St::Nota("El compilador vio que esta función no se llama nunca y no guardó su código".into())]); return r }
     let ins = match instr::decodificar(t, &ar.b[f.ini..], f.ini, f.tam) { Ok(v) => v, Err(e) => { r.cuerpo = Err((e, String::new())); return r } };

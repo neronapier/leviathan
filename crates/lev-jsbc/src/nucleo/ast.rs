@@ -5,7 +5,7 @@ pub type Var = u32;
 pub type Eti = u32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Uni { Neg, Mas, No, NoBit, Typeof, Void, Delete }
+pub enum Uni { Neg, Mas, No, NoBit, Typeof, Delete }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bin { Suma, Resta, Mul, Div, Mod, Exp, Izq, Der, DerU, Y, O, Xor, Ig, NoIg, IgE, NoIgE, Men, MenIg, May, MayIg, En, InstanceOf }
@@ -90,10 +90,14 @@ pub enum Ex {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clase {
-    pub nombre: Option<Arc<[u16]>>,
+    pub nombre: Arc<[u16]>,
     pub base: Option<Ex>,
     pub constructor: Option<Ex>,
+    /// `true` si es estático.
     pub miembros: Vec<(bool, Miembro)>,
+    /// Funciones que dan valor a los campos de cada objeto y a los de la propia clase.
+    pub campos: Option<Ex>,
+    pub estaticos: Option<Ex>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +106,8 @@ pub enum Miembro {
     Get(Ex, Ex),
     Set(Ex, Ex),
     Expande(Ex),
+    /// Campo con la clave calculada: casilla en que la guarda la clase, y la clave.
+    Campo(u32, Ex),
 }
 
 /// Ayudantes: lo que el bytecode hace en una instrucción y JavaScript no tiene como sintaxis.
@@ -109,9 +115,12 @@ pub enum Miembro {
 pub enum Ay {
     Iterador, Siguiente, Vivo, Cierra, Claves, SiguienteClave, Define, DefineOculto, Accesor, AccesorOculto,
     CopiaProps, ExpandeEn, Resto, Construye, ObjetoEs, Metodo, ErrorTipo, ErrorRef, PlantillaDe, Padre, PonPadre,
-    CreaThis, Elige, Prototipo, CreaCon, LeeCon, PonCon, Generador, Asincrona, IterAsinc, EsperaGen,
-    Clase, Privado, PrivTiene, PrivPon, PrivLee, PrivCambia, NombraFn, EsteSuelto, AClave, NoVacio, NoIndef, SinIniciar,
+    Prototipo, CreaCon, LeeCon, PonCon, Generador, Asincrona, IterAsinc, EsperaGen,
+    Clase, Privado, PrivTiene, PrivPon, PrivLee, PrivCambia, NombraFn, AClave, NoVacio, NoIndef, SinIniciar,
     ExportaTodo, PonRanura, LeeRanura, ANumero, Mas1, Menos1,
+    // Solo V8.
+    /// Valor que un guion deja al acabar y que usa quien lo ejecuta (`(function (exports, require…) {…})`).
+    Valor, DefClase, PrivPar, PrivGet, PrivSet, IteradorA, SiguienteA, CierraA, RestoIter, DeSinc,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,7 +133,6 @@ pub enum St {
     /// `for (const x of e)` cuando `true`, `in` cuando `false`.
     Cada(Option<Eti>, bool, Ex, Ex, Vec<St>),
     /// `for await`.
-    FuncDecl(Ex),
     Si(Ex, Vec<St>, Vec<St>),
     Bucle(Option<Eti>, Clase_, Vec<St>),
     Bloque(Eti, Vec<St>),
@@ -168,7 +176,8 @@ impl Ex {
             Clase(c) => {
                 if let Some(b) = &c.base { f(b) }
                 if let Some(b) = &c.constructor { f(b) }
-                c.miembros.iter().for_each(|m| m.1.hijos(f))
+                c.miembros.iter().for_each(|m| m.1.hijos(f));
+                c.campos.iter().chain(&c.estaticos).for_each(f)
             }
         }
     }
@@ -186,7 +195,8 @@ impl Ex {
             Clase(c) => {
                 if let Some(b) = &mut c.base { f(b) }
                 if let Some(b) = &mut c.constructor { f(b) }
-                c.miembros.iter_mut().for_each(|m| m.1.hijos_mut(f))
+                c.miembros.iter_mut().for_each(|m| m.1.hijos_mut(f));
+                c.campos.iter_mut().chain(&mut c.estaticos).for_each(f)
             }
         }
     }
@@ -215,13 +225,13 @@ impl Miembro {
     pub fn hijos<'a>(&'a self, f: &mut dyn FnMut(&'a Ex)) {
         match self {
             Miembro::Valor(a, b) | Miembro::Get(a, b) | Miembro::Set(a, b) => { f(a); f(b) }
-            Miembro::Expande(a) => f(a),
+            Miembro::Expande(a) | Miembro::Campo(_, a) => f(a),
         }
     }
     pub fn hijos_mut(&mut self, f: &mut dyn FnMut(&mut Ex)) {
         match self {
             Miembro::Valor(a, b) | Miembro::Get(a, b) | Miembro::Set(a, b) => { f(a); f(b) }
-            Miembro::Expande(a) => f(a),
+            Miembro::Expande(a) | Miembro::Campo(_, a) => f(a),
         }
     }
 }
@@ -230,7 +240,7 @@ impl St {
     /// Expresiones que evalúa la propia sentencia (no las de sus bloques).
     pub fn exprs<'a>(&'a self, f: &mut dyn FnMut(&'a Ex)) {
         match self {
-            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) | St::FuncDecl(e) => f(e),
+            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) => f(e),
             St::Decl(_, a, b) => { f(a); if let Some(b) = b { f(b) } }
             St::Cada(_, _, a, b, _) => { f(a); f(b) }
             St::Elige(_, e, c) => { f(e); c.iter().flat_map(|c| c.0.iter().flatten()).for_each(f) }
@@ -244,7 +254,7 @@ impl St {
     }
     pub fn exprs_mut(&mut self, f: &mut dyn FnMut(&mut Ex)) {
         match self {
-            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) | St::FuncDecl(e) => f(e),
+            St::Ex(e) | St::Lanza(e) | St::Ret(Some(e)) | St::Si(e, ..) => f(e),
             St::Decl(_, a, b) => { f(a); if let Some(b) = b { f(b) } }
             St::Cada(_, _, a, b, _) => { f(a); f(b) }
             St::Elige(_, e, c) => { f(e); c.iter_mut().flat_map(|c| c.0.iter_mut().flatten()).for_each(f) }

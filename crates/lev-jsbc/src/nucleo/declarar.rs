@@ -13,6 +13,8 @@ pub struct Declarado {
     /// Declaradas en la cabecera de un `for`.
     pub cabecera: FxHashSet<Var>,
     pub constantes: FxHashSet<Cosa>,
+    /// `let` y `const` cuya zona muerta es la del propio JavaScript.
+    pub nativas: FxHashSet<Cosa>,
 }
 
 struct D<'a> {
@@ -131,6 +133,49 @@ impl D<'_> {
     }
 }
 
+fn cosa(e: &Ex) -> Option<Cosa> { match e { Ex::Var(v) => Some(Cosa::Var(*v)), Ex::Casilla(Ambito::Local(a), s) => Some(Cosa::Casilla(*a, *s)), _ => None } }
+
+/// `x = $vacio; …; x = valor` en la misma lista es `let x = valor`: lo que la lea antes falla igual que en el original.
+fn lexicas(d: &mut D, l: &mut Vec<St>) -> Usos {
+    let mut por: Vec<Usos> = Vec::with_capacity(l.len());
+    for s in l.iter_mut() {
+        let mut u: Usos = FxHashMap::default();
+        s.exprs(&mut |e| d.ex(e, &mut u, false));
+        if let St::Intenta(_, Some((Some(p), _)), _) = s { *u.entry(Cosa::Var(*p)).or_default() += 1 }
+        s.listas_mut(&mut |l| for (c, n) in lexicas(d, l) { *u.entry(c).or_default() += n });
+        por.push(u);
+    }
+    let da = |s: &St| match s { St::Ex(Ex::Asigna(a, b)) => cosa(a).map(|k| (k, **b == Ex::Vacio)), _ => None };
+    let mut quita = vec![];
+    // Primera asignación de cada cosa después de cada punto.
+    let vacias: Vec<(usize, Cosa)> = l.iter().enumerate().filter_map(|(i, s)| da(s).filter(|x| x.1).map(|x| (i, x.0))).collect();
+    if vacias.len().saturating_mul(l.len()) > 50_000_000 { return junta(por) }
+    for (i, k) in vacias {
+        if d.puesto.contains(&k) || por[i..].iter().filter_map(|u| u.get(&k)).sum::<u32>() != d.total.get(&k).copied().unwrap_or(0) { continue }
+        let Some(j) = (i + 1..l.len()).find(|j| da(&l[*j]).is_some_and(|x| x.0 == k)) else { continue };
+        if da(&l[j]) == Some((k, true)) { continue }
+        // Ninguna otra escritura directa entre medias, ni otro nacimiento.
+        let mut mal = false;
+        let mut n = 0;
+        for (m, s) in l.iter().enumerate().skip(i) {
+            if !por[m].contains_key(&k) { continue }
+            s.todas(&mut |e| if let Ex::Asigna(a, b) = e && cosa(a) == Some(k) { n += 1; mal |= m < j && m > i || **b == Ex::Vacio && m > i } else if let Ex::AsignaOp(_, a, _) | Ex::Paso(_, _, a) = e && cosa(a) == Some(k) { n += 1; mal |= m < j });
+            if let St::Cada(_, _, a, ..) = s && cosa(a) == Some(k) { mal = true }
+        }
+        if mal { continue }
+        let St::Ex(Ex::Asigna(a, x)) = std::mem::replace(&mut l[j], St::Depura) else { continue };
+        let unica = n == 2 && d.escribe.get(&k).copied().unwrap_or(0) == 2;
+        l[j] = St::Decl(unica, *a, Some(*x));
+        if unica { d.sal.constantes.insert(k); }
+        d.puesto.insert(k);
+        d.sal.nativas.insert(k);
+        quita.push(i);
+    }
+    for i in quita.into_iter().rev() { l.remove(i); }
+    junta(por)
+}
+fn junta(v: Vec<Usos>) -> Usos { let mut r: Usos = FxHashMap::default(); for u in v { for (c, n) in u { *r.entry(c).or_default() += n } } r }
+
 /// ¿La sentencia da valor a `x` en cualquier camino antes de leerla?
 fn asigna_siempre(s: &St, x: &Ex) -> bool {
     let lista = |l: &[St]| {
@@ -151,7 +196,7 @@ fn asigna_siempre(s: &St, x: &Ex) -> bool {
     }
 }
 
-pub fn declarar<'a>(l: &mut Vec<St>, alias: &FxHashMap<(u32, u32), u32>, ambitos: &'a [Ex], fuera: &'a dyn Fn(u32) -> Option<&'a Fuera>) -> Result<Declarado, String> {
+pub fn declarar<'a>(l: &mut Vec<St>, ya: &FxHashSet<(u32, u32)>, ambitos: &'a [Ex], fuera: &'a dyn Fn(u32) -> Option<&'a Fuera>) -> Result<Declarado, String> {
     let mut d = D { fuera, ambitos, total: FxHashMap::default(), escribe: FxHashMap::default(), capturada: FxHashSet::default(), puesto: FxHashSet::default(), nace: FxHashMap::default(), bucles: 0, sal: Declarado::default(), error: None };
     fn cuenta(d: &mut D, l: &[St], bucle: u32, n: &mut u32) {
         for s in l {
@@ -166,9 +211,10 @@ pub fn declarar<'a>(l: &mut Vec<St>, alias: &FxHashMap<(u32, u32), u32>, ambitos
         }
     }
     // Las que son un parámetro ya están declaradas.
-    d.puesto.extend(alias.keys().map(|(a, s)| Cosa::Casilla(*a, *s)));
+    d.puesto.extend(ya.iter().map(|(a, s)| Cosa::Casilla(*a, *s)));
     let mut n = 0;
     cuenta(&mut d, l, 0, &mut n);
+    lexicas(&mut d, l);
     d.lista(l, 0);
     if let Some(e) = d.error { return Err(e) }
     Ok(d.sal)
