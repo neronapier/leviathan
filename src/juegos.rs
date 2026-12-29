@@ -30,7 +30,7 @@ pub fn lenguaje(m: Motor) -> &'static str {
 
 /// ¿Merece la pena mirar si un archivo suelto es de un juego? Evita copiar en memoria cualquier otro.
 pub fn contenedor(b: &[u8]) -> bool {
-    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08"].iter().any(|m| b.starts_with(m))
+    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e"].iter().any(|m| b.starts_with(m))
         // Un PCK o un PAK llevan la firma al final, también detrás de un ejecutable.
         || b.len() > 300 && [&b"GDPC"[..], &0x5A6F12E1u32.to_le_bytes()].iter().any(|m| memchr::memmem::find(&b[b.len() - 300..], m).is_some())
 }
@@ -68,7 +68,7 @@ pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -
             Err(x) => return fallo = Some(x),
         }
         ctl.hechas.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if [".gd", ".rpy", ".py", ".cs", ".js", ".rb", ".gml"].iter().any(|x| e.ruta.ends_with(x)) && total < MAX_TEXTO {
+        if [".gd", ".rpy", ".py", ".cs", ".js", ".rb", ".gml", ".blueprint.txt"].iter().any(|x| e.ruta.ends_with(x)) && total < MAX_TEXTO {
             if let Ok(texto) = String::from_utf8(e.datos) {
                 total += texto.len();
                 textos.push(ArchivoFuente { ruta: e.ruta, texto });

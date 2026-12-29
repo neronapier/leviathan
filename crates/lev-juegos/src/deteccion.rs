@@ -125,13 +125,24 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
         // Unreal.
         if h.ends_with(".pak") && let Some(x) = unreal::pie(a, r) {
             firme(&mut p, Unreal, &format!("archivo pak de formato {}", x.version));
+            if x.version < 10 {
+                p.entry(Unreal).or_default().version("4");
+            }
             if x.cifrado {
                 p.entry(Unreal).or_default().cifrado.push(format!("{r}: índice cifrado"));
             }
         } else if c.starts_with(b"-==--==--==--==-") {
             firme(&mut p, Unreal, "contenedor IoStore");
+            let u = p.entry(Unreal).or_default();
+            // Unreal 4.25 a 4.27 llegaron a la versión 3 de este índice.
+            u.version(if c.get(16).is_some_and(|v| *v > 3) { "5" } else { "4" });
+            if c.get(80).is_some_and(|m| m & 2 != 0) {
+                u.cifrado.push(format!("{r}: contenedor cifrado"));
+            }
         } else if c.starts_with(&[0xc1, 0x83, 0x2a, 0x9e]) {
-            firme(&mut p, Unreal, "recurso de Unreal");
+            firme(&mut p, Unreal, "paquete de Unreal");
+            let v = u32::from_le_bytes([c[4], c[5], c[6], c[7]]) as i32;
+            p.entry(Unreal).or_default().version(if v <= -8 { "5" } else { "4" });
         }
         // GameMaker.
         if gamemaker::es(&c) && let Ok(x) = gamemaker::general(a, r) {

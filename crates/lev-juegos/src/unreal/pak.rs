@@ -1,8 +1,8 @@
 //! Archivos .pak de Unreal: índice y contenido sin cifrar.
 use crate::deteccion::parte;
+use super::iostore::{expande, texto};
+use crate::Arbol;
 use crate::util::*;
-use crate::{Arbol, Extraido, Informe};
-use rayon::prelude::*;
 
 const MARCA: u32 = 0x5a6f_12e1;
 pub struct Pie {
@@ -12,13 +12,13 @@ pub struct Pie {
     metodos: Vec<String>,
 }
 #[derive(Clone, Default)]
-struct Entrada {
-    ruta: String,
+pub struct Entrada {
+    pub ruta: String,
     pos: u64,
     comprimido: u64,
-    largo: u64,
-    metodo: u32,
-    cifrada: bool,
+    pub largo: u64,
+    pub metodo: u32,
+    pub cifrada: bool,
     /// Principio y fin de cada bloque, desde el principio del archivo.
     bloques: Vec<(u64, u64)>,
     bloque: u32,
@@ -48,17 +48,6 @@ pub fn pie(a: &dyn Arbol, r: &str) -> Option<Pie> {
         }
     }
     Some(Pie { version, cifrado, indice, metodos })
-}
-/// Texto con su largo delante; negativo si es UTF-16.
-fn texto(l: &mut Lector) -> Res<String> {
-    let n = l.i32()?;
-    let t = if n >= 0 {
-        String::from_utf8_lossy(l.bytes(n as usize)?).into_owned()
-    } else {
-        let b = l.bytes((n.unsigned_abs() as usize).checked_mul(2).ok_or("texto imposible")?)?;
-        String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
-    };
-    Ok(t.trim_end_matches('\0').to_string())
 }
 impl Pie {
     fn corta(&self) -> bool {
@@ -111,7 +100,16 @@ impl Pie {
         }
         Ok(e)
     }
-    fn indice(&self, a: &dyn Arbol, r: &str) -> Res<Vec<Entrada>> {
+    pub fn indice(&self, a: &dyn Arbol, r: &str) -> Res<Vec<Entrada>> {
+        let v = self.fichas(a, r)?;
+        // Una ficha repetida muchas veces haría que un archivo pequeño lo llenara todo.
+        let ocupa = |e: &Entrada| if e.metodo == 0 { e.largo } else { e.bloques.iter().fold(0u64, |n, b| n.saturating_add(b.1.saturating_sub(b.0))) };
+        if v.iter().fold(0u64, |n, e| n.saturating_add(ocupa(e))) > a.largo(r).saturating_mul(4) {
+            return Err("los archivos del índice se solapan: está dañado".into());
+        }
+        Ok(v)
+    }
+    fn fichas(&self, a: &dyn Arbol, r: &str) -> Res<Vec<Entrada>> {
         let b = parte(a, r, self.indice.0, self.indice.1)?;
         let mut l = Lector::nuevo(&b, false);
         let monte = texto(&mut l)?;
@@ -157,7 +155,7 @@ impl Pie {
         }
         Ok(v)
     }
-    fn metodo(&self, m: u32) -> &str {
+    pub fn metodo(&self, m: u32) -> &str {
         match (self.version >= 8, m) {
             (true, m) => self.metodos.get((m as usize).wrapping_sub(1)).map_or("?", |s| s),
             (_, 1) => "Zlib",
@@ -165,7 +163,7 @@ impl Pie {
             _ => "Oodle o propio",
         }
     }
-    fn contenido(&self, a: &dyn Arbol, r: &str, e: &Entrada) -> Res<Vec<u8>> {
+    pub fn contenido(&self, a: &dyn Arbol, r: &str, e: &Entrada) -> Res<Vec<u8>> {
         if e.metodo == 0 {
             let i = e.pos.checked_add(self.cabecera(0, 0)).ok_or("posición imposible")?;
             return parte(a, r, i, e.largo);
@@ -180,49 +178,8 @@ impl Pie {
             let i2 = if self.version >= 5 { e.pos.checked_add(*i) } else { Some(*i) }.ok_or("posición imposible")?;
             let d = parte(a, r, i2, f.checked_sub(*i).ok_or("bloque imposible")?)?;
             let n = (e.largo as usize).saturating_sub(v.len()).min(if e.bloque == 0 { usize::MAX } else { e.bloque as usize });
-            v.extend(match &*m {
-                "Zlib" => zlib(&d, n)?,
-                "Gzip" => leer_max(flate2::read::GzDecoder::new(&d[..]), n)?,
-                "Zstd" => zstd(&d, n)?,
-                "LZ4" => lz4(&d, n)?,
-                _ => return Err(format!("compresión {m} sin soporte")),
-            });
+            v.extend(expande(&m, &d, n)?);
         }
         if v.len() as u64 != e.largo { Err("el contenido no tiene el tamaño declarado".into()) } else { Ok(v) }
-    }
-}
-pub fn extraer(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
-    for r in a.rutas().iter().filter(|r| r.to_lowercase().ends_with(".pak")) {
-        let Some(p) = pie(a, r) else { continue };
-        if p.cifrado {
-            inf.nota(format!("{r}: el índice está cifrado: no se abre"));
-            continue;
-        }
-        let v = match p.indice(a, r) {
-            Ok(v) => v,
-            Err(e) => {
-                inf.nota(format!("{r}: {e}"));
-                continue;
-            }
-        };
-        let cifradas = v.iter().filter(|e| e.cifrada).count();
-        if cifradas > 0 {
-            inf.nota(format!("{r}: {cifradas} archivos cifrados, que no se abren"));
-        }
-        let base = format!("{}/", ruta_segura(r));
-        let mut t = String::from("ruta,bytes,compresion,cifrado\n");
-        for e in &v {
-            t += &format!("{},{},{},{}\n", csv(&e.ruta), e.largo, if e.metodo == 0 { "" } else { p.metodo(e.metodo) }, if e.cifrada { "sí" } else { "no" });
-        }
-        salida(Extraido { ruta: format!("{base}indice.csv"), datos: t.into_bytes() });
-        for t in v.chunks(64) {
-            let h: Vec<_> = t.par_iter().filter(|e| !e.cifrada).map(|e| (&e.ruta, protegido(|| p.contenido(a, r, e)))).collect();
-            for (n, d) in h {
-                match d {
-                    Ok(datos) => salida(Extraido { ruta: format!("{base}{}", ruta_segura(n)), datos }),
-                    Err(e) => inf.nota(format!("{base}{n}: {e}")),
-                }
-            }
-        }
     }
 }

@@ -8,6 +8,7 @@ mod deteccion;
 pub mod gamemaker;
 pub mod godot;
 mod guiones;
+pub mod kraken;
 pub mod renpy;
 pub mod rpgmaker;
 pub mod unity;

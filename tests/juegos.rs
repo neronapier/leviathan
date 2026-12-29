@@ -4,6 +4,8 @@ use leviathan::verificar::Opciones;
 use std::path::Path;
 #[path = "../crates/lev-juegos/tests/comun/gm.rs"]
 mod gm;
+#[path = "../crates/lev-juegos/tests/comun/ue.rs"]
+mod ue;
 
 fn crc(b: &[u8]) -> u32 {
     !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
@@ -93,4 +95,17 @@ fn gamemaker() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("data.win"), b).unwrap();
     comprueba(&abrir(&d.path().join("data.win"), &d.path().join("s")), &d.path().join("s/juego/fuentes"), "data.win");
+}
+
+#[test]
+fn unreal() {
+    let comprueba = |docs: &[Documento], f: &Path, r: &str| {
+        assert_eq!(docs[0].nombre, "Juego de Unreal Engine");
+        assert_eq!(notas(&docs[0]), Vec::<String>::new());
+        assert!(lee(f, &format!("{r}.blueprint.txt")).contains("while (veces < 10) {\n            veces = veces + 1;"));
+    };
+    carpeta_y_zip(&[("assets/Puerta.uasset", ue::blueprint())], &|docs, f| comprueba(docs, f, "assets/Puerta.uasset"));
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("Puerta.uasset"), ue::blueprint()).unwrap();
+    comprueba(&abrir(&d.path().join("Puerta.uasset"), &d.path().join("s")), &d.path().join("s/juego/fuentes"), "Puerta.uasset");
 }
