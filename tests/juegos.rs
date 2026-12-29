@@ -8,6 +8,8 @@ mod gm;
 mod ue;
 #[path = "../crates/lev-juegos/tests/comun/cc.rs"]
 mod cc;
+#[path = "../crates/lev-juegos/tests/comun/so.rs"]
+mod so;
 
 fn crc(b: &[u8]) -> u32 {
     !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
@@ -126,4 +128,25 @@ fn cocos() {
         // Los guiones no se decompilan además como programas aparte.
         assert_eq!(docs.iter().filter(|d| matches!(d.contenido, Contenido::Fuentes(_))).count(), 1);
     });
+}
+
+#[test]
+fn source() {
+    let nut = b"function Abre() {\n    printl(1);\n}\n";
+    let b = so::vpk(2, &[("nut", "scripts", "puerta", nut), ("lua", "lua", "menu", &cc::lua())], 0);
+    let v = [("faro/gameinfo.txt", so::FICHA.to_vec()), ("faro/pak01_dir.vpk", b.clone()), ("faro/suelto.luac", cc::lua())];
+    let comprueba = |docs: &[Documento], f: &Path, r: &str| {
+        assert_eq!(docs[0].nombre, "Juego de Source");
+        assert_eq!(notas(&docs[0]), Vec::<String>::new());
+        assert_eq!(lee(f, &format!("{r}/scripts/puerta.nut")).as_bytes(), nut);
+        assert_eq!(lee(f, &format!("{r}/lua/menu.lua")), "-- Lua 5.1\nprint(\"hola\")\n");
+        assert_eq!(docs.iter().filter(|d| matches!(d.contenido, Contenido::Fuentes(_))).count(), 1);
+    };
+    carpeta_y_zip(&v, &|docs, f| {
+        comprueba(docs, f, "faro/pak01_dir.vpk");
+        assert_eq!(lee(f, "faro/suelto.lua"), "-- Lua 5.1\nprint(\"hola\")\n");
+    });
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("x.vpk"), b).unwrap();
+    comprueba(&abrir(&d.path().join("x.vpk"), &d.path().join("s")), &d.path().join("s/juego/fuentes"), "x.vpk");
 }

@@ -110,20 +110,6 @@ fn convierte(p: &Paquete, ruta: &str, vecino: recursos::Vecino, c: &mut Cuenta) 
     }
     v
 }
-/// Grupos de hasta 64 archivos que caben en memoria a la vez.
-fn lotes<T>(v: &[T], tam: impl Fn(&T) -> u64) -> Vec<&[T]> {
-    const JUNTOS: u64 = 512 << 20;
-    let (mut o, mut i, mut n) = (vec![], 0, 0u64);
-    for (k, x) in v.iter().enumerate() {
-        if k > i && (k - i == 64 || n.saturating_add(tam(x)) > JUNTOS) {
-            o.push(&v[i..k]);
-            (i, n) = (k, 0);
-        }
-        n = n.saturating_add(tam(x));
-    }
-    o.push(&v[i..]);
-    o
-}
 fn es_paquete(r: &str) -> bool {
     r.ends_with(".uasset") || r.ends_with(".umap")
 }

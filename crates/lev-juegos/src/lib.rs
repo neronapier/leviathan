@@ -12,6 +12,7 @@ mod guiones;
 pub mod kraken;
 pub mod renpy;
 pub mod rpgmaker;
+mod source;
 pub mod unity;
 pub mod unreal;
 mod util;
@@ -49,5 +50,6 @@ pub fn extraer(a: &dyn Arbol, salida: &mut dyn FnMut(Extraido)) -> Informe {
     gamemaker::extraer(a, &mut inf, salida);
     rpgmaker::extraer(a, &mut inf, salida);
     cocos::extraer(a, &mut inf, salida);
+    source::extraer(a, &mut inf, salida);
     inf
 }
