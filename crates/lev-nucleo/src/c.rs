@@ -496,6 +496,11 @@ impl FuncionC {
         }
         for (n, r) in &self.registros {
             // En una función variádica, AL acota los registros vectoriales ocupados: guardarlos todos no cambia nada.
+            // El de la pila vale lo mismo en toda la función, sea cual sea: sin valor, el compilador podría dar uno distinto cada vez.
+            if *r == crate::ir::Reg::CANARIO {
+                let _ = writeln!(s, "    uint64_t {n} = 0; /* valor que vigila la pila */");
+                continue;
+            }
             let _ = writeln!(s, "    uint64_t {n}{}; /* registro {} al entrar */", if self.variadica && r.0 == 0 { " = 8".into() } else if let Some((_, b)) = self.base_hilo.as_ref().filter(|b| b.0 == *r) { format!(" = {b}") } else { String::new() }, r.0);
         }
         if let Some((_, n)) = self.marco {

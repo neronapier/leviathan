@@ -632,3 +632,20 @@ fn las_recursivas_no_heredan_los_registros_de_una_variadica() {
     assert!(v.1, "{}", v.2);
     assert!(g.0 == 1 && h.0 == 1, "{} {}", g.2, h.2);
 }
+/// Un camino por el que se pisa el valor que vigila la pila deja las comparaciones en el C. Ese valor tiene que ser uno solo:
+/// una variable sin iniciar puede dar otro en cada lectura, y la función terminaba en `__stack_chk_fail`.
+#[test]
+fn el_valor_que_vigila_la_pila_es_siempre_el_mismo() {
+    let p = dos(
+        |a| {
+            let mut l = a.create_label();
+            a.sub(rsp, 24).unwrap(); a.mov(rax, qword_ptr(0x28).fs()).unwrap(); a.mov(qword_ptr(rsp + 8), rax).unwrap();
+            a.test(edi, edi).unwrap(); a.jz(l).unwrap(); a.mov(qword_ptr(rsp + 8), 5).unwrap();
+            a.set_label(&mut l).unwrap(); a.mov(rax, qword_ptr(0x28).fs()).unwrap(); a.xor(eax, eax).unwrap(); a.mov(rcx, qword_ptr(0x28).fs()).unwrap();
+            a.cmp(rcx, qword_ptr(rsp + 8)).unwrap(); a.setne(al).unwrap(); a.mov(dword_ptr(rsi), eax).unwrap(); a.add(rsp, 24).unwrap(); a.ret().unwrap()
+        },
+        |a, _| { a.ret().unwrap() },
+    );
+    let c = texto(&p, 0).1;
+    assert!(c.contains(" = 0; /* valor que vigila la pila */"), "{c}");
+}
