@@ -223,6 +223,8 @@ pub struct Blq {
     tras: [Tras; 2],
     /// Lo que hace con los registros de retorno, entero y real: `ESCRITO`, `LEIDO` después de escribirlo o sin escribirlo.
     toca: [u8; 2],
+    /// Cuál de los dos se escribió el último: 1, el entero; 2, el real; 0, ninguno desde la última llamada.
+    ultimo: u8,
 }
 #[derive(Clone, Debug)]
 pub struct Phi {
@@ -791,7 +793,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     let mut externos: Vec<Blq> = vec![];
     let base_ext = orden.len();
     for d in orden.iter() {
-        let mut c = Constructor { f: &mut f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 2], tras: Default::default() };
+        let mut c = Constructor { f: &mut f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 2], ultimo: 0, tras: Default::default() };
         let mut aqui = *d;
         let (fin, fin_dir) = loop {
             let p = &pasos[&aqui];
@@ -880,8 +882,8 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         };
         let (ef, ent) = (std::mem::take(&mut c.ef), std::mem::take(&mut c.ent));
         let sal: Vec<_> = c.act.iter().map(|(k, v)| (*k, *v)).collect();
-        let (toca, tras) = (c.toca, std::mem::take(&mut c.tras));
-        f.b.push(Blq { dir: *d, ef, fin, fin_dir, pred: vec![], ent, sal, toca, tras });
+        let (toca, ultimo, tras) = (c.toca, c.ultimo, std::mem::take(&mut c.tras));
+        f.b.push(Blq { dir: *d, ef, fin, fin_dir, pred: vec![], ent, sal, toca, ultimo, tras });
     }
     f.b.extend(externos);
     if !sin_vuelta.is_empty() {
@@ -891,7 +893,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     if !f.b[0].pred.is_empty() {
         // La entrada no puede ser destino de un bucle.
         let n = f.b.len();
-        let mut viejo = Blq { dir: Destino(dir, 255), ef: vec![], fin: FinB::Ir(n), fin_dir: dir, pred: vec![], ent: vec![], sal: vec![], toca: [0; 2], tras: Default::default() };
+        let mut viejo = Blq { dir: Destino(dir, 255), ef: vec![], fin: FinB::Ir(n), fin_dir: dir, pred: vec![], ent: vec![], sal: vec![], toca: [0; 2], ultimo: 0, tras: Default::default() };
         std::mem::swap(&mut f.b[0], &mut viejo);
         f.b.push(viejo);
         for b in f.b.iter_mut().skip(1) {
@@ -924,6 +926,8 @@ struct Constructor<'a> {
     ef: Vec<(u64, Ef)>,
     tmp: FxHashMap<Id, Id>,
     toca: [u8; 2],
+    /// Cuál de los dos se escribió el último: 1, el entero; 2, el real; 0, ninguno desde la última llamada.
+    ultimo: u8,
     tras: [Tras; 2],
 }
 const ESCRITO: u8 = 1;
@@ -933,7 +937,10 @@ impl Constructor<'_> {
         for (k, q) in [Some(self.f.conv.ent), self.f.conv.flot].into_iter().enumerate() {
             if q == Some(r) {
                 self.toca[k] = if escribe { ESCRITO } else { self.toca[k] | LEIDO };
-                if escribe { self.tras[k].ultima = None }
+                if escribe {
+                    self.tras[k].ultima = None;
+                    self.ultimo = k as u8 + 1;
+                }
             }
         }
     }
@@ -1134,6 +1141,7 @@ impl Constructor<'_> {
             self.act.insert(r.0 as u32, i);
         }
         conv.volatiles.iter().filter(|r| cambia.tiene(**r)).for_each(|r| self.marca(*r, true));
+        self.ultimo = 0;
         if let (Ret::Nada, Some(d)) = (ret, directo) {
             for (k, r) in [Some(conv.ent), conv.flot].into_iter().enumerate() {
                 if r.is_some_and(|r| !cambia.tiene(r)) { self.tras[k].ultima = Some(d) }
@@ -1208,7 +1216,7 @@ impl Constructor<'_> {
         (no_vuelve, 0)
     }
     fn final_a(&mut self, e: &dyn Entorno, a: Objetivo, dir: u64) -> Blq {
-        let mut c = Constructor { f: self.f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 2], tras: Default::default() };
+        let mut c = Constructor { f: self.f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 2], ultimo: 0, tras: Default::default() };
         // En una llamada final la pila ya apunta a la dirección de retorno.
         let sp = c.lee(c.f.conv.sp);
         let sp = c.sube(sp, c.f.conv.ret_pila);
@@ -1216,7 +1224,7 @@ impl Constructor<'_> {
         c.f.limpia = c.f.limpia.max(limpia);
         let fin = if nv { FinB::Trampa } else { c.retorna(None) };
         let sal = c.act.iter().map(|(k, v)| (*k, *v)).collect();
-        Blq { dir: Destino(dir, 254), ef: c.ef, fin, fin_dir: dir, pred: vec![], ent: c.ent, sal, toca: c.toca, tras: c.tras }
+        Blq { dir: Destino(dir, 254), ef: c.ef, fin, fin_dir: dir, pred: vec![], ent: c.ent, sal, toca: c.toca, ultimo: c.ultimo, tras: c.tras }
     }
 }
 
@@ -3274,6 +3282,19 @@ impl Func {
         }
         true
     }
+    /// Qué registros de retorno son los últimos escritos en los caminos que llegan a volver: bit 0, el entero; bit 1, el real.
+    fn ultimos(&self) -> u8 {
+        let mut pend: Vec<usize> = (0..self.b.len()).filter(|b| matches!(self.b[*b].fin, FinB::Retorna { .. })).collect();
+        let (mut visto, mut r) = (FxHashSet::default(), 0);
+        while let Some(b) = pend.pop() {
+            if !visto.insert(b) { continue }
+            match self.b[b].ultimo {
+                0 => pend.extend(&self.b[b].pred),
+                x => r |= x,
+            }
+        }
+        r
+    }
     fn retorno_en_registros(&mut self, exigido: Option<Ret>) {
         let m68k = self.conv.copia_ent().is_some();
         // Si tampoco de esta se sabe, lo que dejan las otras es lo que devuelve.
@@ -3301,7 +3322,10 @@ impl Func {
         let (en, fl) = (vale(self, |x| x.0, self.conv.ent) || repone(&pe), self.conv.flot.is_some_and(|r| vale(self, |x| x.1, r)) || repone(&pf));
         // Una llamada deja cosas distintas en los dos registros. Si por todos los caminos llevan lo mismo, alguien lo copió de
         // uno a otro para devolverlo: así acaban, sin optimizar, las funciones que devuelven un real.
-        let copiado = self.conv.flot.is_some() && !rs.is_empty() && rs.iter().all(|x| x.0 == x.1) && rs.iter().any(|x| self.g.constante(x.0).is_none() && !matches!(self.g.n(x.0), Nodo::Indef(_)));
+        let copia = self.conv.flot.is_some() && !rs.is_empty() && rs.iter().all(|x| x.0 == x.1) && rs.iter().any(|x| self.g.constante(x.0).is_none() && !matches!(self.g.n(x.0), Nodo::Indef(_)));
+        // El destino de la copia es el último que se escribió: los bits de un real se devuelven justo al revés.
+        let ultimos = if copia { self.ultimos() } else { 0 };
+        let (copiado, a_bits) = (copia && ultimos & 1 == 0, ultimos == 1);
         let fl = fl || copiado;
         if !m68k { self.pisa_real = !copiado && self.pisa_real(false) }
         let segs: Vec<Id> = self.b.iter().filter_map(|b| if let FinB::Retorna { seg, .. } = b.fin { Some(seg) } else { None }).collect();
@@ -3324,6 +3348,7 @@ impl Func {
             // Copiar estructuras o poner ceros también pasa por XMM0: hace falta una señal de cálculo.
             // Si no hace nada más y no deja nada en RAX, ese es su resultado.
             None if copiado => true,
+            None if a_bits => false,
             None if fl && !rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) && !self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Escribir { .. } | Ef::Llamar { .. })) => true,
             None => fl && (repone(&pf) || rs.iter().any(|x| self.de_flotante(x.1))) && !(en && rs.iter().any(|x| self.elegido(x.0) || x.0 != x.1 && self.depende(x.0, x.1))),
         };

@@ -199,7 +199,7 @@ fn la_cuenta_de_ceros_se_devuelve() { con_todos("ceros", 4) }
 fn los_reales_que_solo_se_pasan_siguen_siendo_reales() { con_todos("reales", 7) }
 /// Un puntero a un texto se compara con ese objeto, no con otra copia; y un real que pasa por el registro de los enteros se devuelve.
 #[test]
-fn los_textos_que_se_comparan_son_el_mismo_objeto() { con_todos("nombres", 5) }
+fn los_textos_que_se_comparan_son_el_mismo_objeto() { con_todos("nombres", 8) }
 /// Lo que una función recibe en la pila y su firma no dice se le pierde a quien la llama, y también a quien llama a esta:
 /// si el C de alguna no hace lo mismo, lo tiene que decir.
 #[test]

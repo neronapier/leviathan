@@ -11,6 +11,10 @@ F int lee(const char *s, double *r) { char *f; *r = strtod(s, &f); return *f == 
 F __attribute__((optimize("stack-protector-all"))) double de_texto(struct celda *c) { double v = 0; lee(c->t, &v); return v; }
 F double valor(struct celda *c) { if (c->f & 8) return c->u.r; else if (c->f & 36) return (double)c->u.i; else if (c->f & 18) return de_texto(c); else return 0.0; }
 F void a_real(struct celda *c) { c->u.r = valor(c); c->f = 8; }
+// Al revés: los bits de un real, que sin optimizar quedan también en el registro de los reales.
+F long bits(double x) { union { double r; long i; } u; u.r = x; return u.i; }
+F long de_numero(double x) { return bits(x); }
+F long bits_del_doble(double x) { union { double r; long i; } u; u.r = x * 2; return u.i; }
 // Un hueco que se reconoce porque apunta a un sitio fijo de un texto.
 struct ventana { const char *sig, *base; unsigned n; };
 static const char lleno[] = "..final";
@@ -22,5 +26,6 @@ int main(void) {
     printf("%d\n", cuenta(ordenes, 4));
     struct celda c[4] = { { { .r = 2.5 }, 0, 8 }, { { .i = -7 }, 0, 4 }, { { .i = 0 }, "5.75", 2 }, { { .i = 3 }, 0, 1 } };
     for (int k = 0; k < 4; k++) { double v = valor(c + k); a_real(c + k); printf("%.3f %.3f\n", v, c[k].u.r); }
+    printf("%lx %lx %lx\n", bits(2.5), de_numero(-7.25), bits_del_doble(1.5));
     return 0;
 }
