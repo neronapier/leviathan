@@ -384,7 +384,7 @@ pub fn interna(n: &'static str, mut a: Vec<Ex>) -> Result<Ex, String> {
         ("exponentiationOperator", 2) => { let b = a.remove(1); Ok(Ex::Bin(Bin::Exp, a.remove(0).b(), b.b())) }
         ("setFunctionName", _) => ay(Ay::NombraFn, a),
         ("exportAll", 2) => ay(Ay::ExportaTodo, a),
-        ("requireFast", 1) => Ok(Ex::Llama(Ex::Global(cad("require")).b(), a)),
+        ("requireFast", 1) => Ok(Ex::Llama(Ex::Interna("$modulo").b(), a)),
         ("makeAsyncIterator", 1) => ay(Ay::IterAsinc, a),
         ("awaitAsyncGenerator", 1) => ay(Ay::EsperaGen, a),
         _ => Err(format!("función interna {p} con {} argumentos sin traducir", a.len())),

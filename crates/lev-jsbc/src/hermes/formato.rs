@@ -77,7 +77,7 @@ pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
     let (nreg, treg) = (sig(), sig());
     let (tarr, tcla) = (sig(), sig());
     let (tval, nformas) = if nuevo { let n = sig(); sig(); (0, n) } else { (sig(), 0) };
-    let _segmento = sig();
+    let segmento = sig();
     let nmod = sig();
     if version >= 84 { sig(); }
     sig();
@@ -102,7 +102,13 @@ pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
     let datos_big = c.sec("los enteros grandes", tbig, 1)?;
     c.sec("la tabla de expresiones regulares", nreg, 8)?;
     c.sec("las expresiones regulares", treg, 1)?;
-    let mods = c.sec("la tabla de módulos", nmod, 8)?;
+    // Hasta la versión 76, la tabla ya resuelta solo lleva la función: el número de módulo es su posición.
+    let resueltos = opciones & 2 != 0;
+    let modulos: Vec<(u32, u32)> = if resueltos && version < 83 {
+        c.sec("la tabla de módulos", nmod, 4)?.as_chunks::<4>().0.iter().enumerate().map(|(i, x)| (segmento.wrapping_add(i as u32), u32::from_le_bytes(*x))).collect()
+    } else {
+        c.sec("la tabla de módulos", nmod, 8)?.as_chunks::<8>().0.iter().map(|x| (u32e(x, 0).unwrap_or(0), u32e(x, 4).unwrap_or(0))).collect()
+    };
 
     // Las cadenas repetidas comparten zona: se limita lo que ocupan juntas.
     let mut total = 0usize;
@@ -126,8 +132,7 @@ pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
         let (o, n) = (u32e(tabla_big, i * 8).unwrap_or(0) as usize, u32e(tabla_big, i * 8 + 4).unwrap_or(0) as usize);
         decimal(o.checked_add(n).and_then(|f| datos_big.get(o..f)).unwrap_or(&[])).into()
     }).collect();
-    let modulos = mods.as_chunks::<8>().0.iter().map(|x| (u32e(x, 0).unwrap_or(0), u32e(x, 4).unwrap_or(0))).collect();
-    Ok(Archivo { b, version, global, cadenas, funciones, enteros, arrays, claves, valores, formas, modulos, modulos_resueltos: opciones & 2 != 0, notas })
+    Ok(Archivo { b, version, global, cadenas, funciones, enteros, arrays, claves, valores, formas, modulos, modulos_resueltos: resueltos, notas })
 }
 
 fn funcion(b: &[u8], c: &[u8], version: u32) -> Result<Funcion, String> {

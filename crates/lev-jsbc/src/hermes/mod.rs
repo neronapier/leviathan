@@ -35,9 +35,11 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
     for (f, _) in quitar { if let Ok(c) = &mut funs[f as usize].cuerpo { c.retain(|s| match s { St::Ex(Ex::Asigna(_, e)) => matches!(**e, Ex::Ayuda(Ay::Generador, _)), St::Ex(Ex::Llama(..) | Ex::LlamaCon(..)) => true, s => matches!(s, St::Ambito(_) | St::Ret(_)) }) } }
     asincronas(&mut funs);
     asinc_generadoras(&mut funs);
+    let limpio = |s: &str| s.split('/').filter(|x| !x.is_empty() && *x != ".").collect::<Vec<_>>().join("/");
+    let modulos: Vec<(String, u32)> = ar.modulos.iter().filter(|m| (m.1 as usize) < funs.len()).map(|&(n, f)| (if ar.modulos_resueltos { n.to_string() } else { ar.cadena(n).map(|c| limpio(&String::from_utf16_lossy(&c))).unwrap_or_else(|_| n.to_string()) }, f)).collect();
     let mut m = Modulo::nuevo(funs);
     m.enlazar();
-    let (texto, mas) = Escritor::nuevo(&m).programa(ar.global);
+    let (texto, mas) = Escritor::nuevo(&m, b.len().saturating_mul(64).clamp(16 << 20, 256 << 20)).programa(ar.global, &modulos);
     let malas = m.funs.iter().filter(|f| f.cuerpo.is_err()).count();
     if malas > 0 { notas.push(format!("{malas} funciones no recuperadas: se muestran como desensamblado")) }
     let mut vistas = rustc_hash::FxHashSet::default();
