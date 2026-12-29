@@ -93,6 +93,16 @@ pub fn de_juego(d: &lev_juegos::Deteccion) -> Ficha {
     }
 }
 
+/// Ficha de un contenedor suelto de Unreal.
+pub fn de_contenedor(c: lev_juegos::unreal::suelto::Contenedor) -> Ficha {
+    let decompilable = match (&c.cifrado, &c.entrada) {
+        (Some(_), _) => "No: está cifrado".into(),
+        (_, Err(e)) => format!("No: {e}"),
+        _ => "No es código compilado: se extraen sus Blueprints, mallas, texturas, sonidos y textos".into(),
+    };
+    Ficha { formato: c.formato, tipo: "Recursos de un juego".into(), compilador: "Unreal Engine".into(), pistas: c.pistas, proteccion: c.cifrado, decompilable, ..de_recursos() }
+}
+
 /// Ficha del proyecto que relaciona los programas analizados.
 pub fn de_proyecto() -> Ficha {
     Ficha { formato: "Archivos de código".into(), tipo: "Proyecto".into(), decompilable: "Ya está decompilado: ordena y relaciona lo recuperado".into(), ..de_recursos() }
@@ -174,6 +184,7 @@ pub fn analizar(b: &[u8]) -> Ficha {
             f.formato = if lev_juegos::unity::paquete::es(b) { "Paquete de recursos de Unity" } else { "Archivo de objetos de Unity" }.into();
             (f.tipo, f.decompilable) = ("Recursos de un juego".into(), "No es código: se extraen sus texturas, sprites, mallas, sonidos y textos".into());
         }
+        Clase::Desconocido if let Some(c) = crate::juegos::de_unreal(b) => return de_contenedor(c),
         Clase::Desconocido => match lev_recursos::reconocer(b).filter(|_| !crate::identificar::parece(b).is_some_and(|x| x.2)) {
             Some(r) => (f.formato, f.tipo, f.decompilable) = (r.into(), "Recurso".into(), "No es código: se describe y se convierte a formatos abiertos".into()),
             None => (f.formato, f.decompilable) = crate::identificar::parece(b).map_or((f.formato, "No".into()), |(n, porque, _)| (n.into(), format!("No: {porque}"))),

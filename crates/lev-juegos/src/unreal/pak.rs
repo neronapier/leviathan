@@ -4,7 +4,7 @@ use super::iostore::{expande, texto};
 use crate::Arbol;
 use crate::util::*;
 
-const MARCA: u32 = 0x5a6f_12e1;
+pub const MARCA: u32 = 0x5a6f_12e1;
 pub struct Pie {
     pub version: u32,
     pub cifrado: bool,
@@ -99,6 +99,13 @@ impl Pie {
             }
         }
         Ok(e)
+    }
+    /// Cuántos archivos dice que tiene, leyendo solo el principio del índice.
+    pub fn cuantos(&self, a: &dyn Arbol, r: &str) -> Option<u32> {
+        let b = a.trozo(r, self.indice.0, self.indice.1.min(4096) as usize);
+        let mut l = Lector::nuevo(&b, false);
+        texto(&mut l).ok()?;
+        l.u32().ok()
     }
     pub fn indice(&self, a: &dyn Arbol, r: &str) -> Res<Vec<Entrada>> {
         let v = self.fichas(a, r)?;

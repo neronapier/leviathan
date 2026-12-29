@@ -8,6 +8,7 @@ mod cocos;
 mod cry;
 mod deteccion;
 pub mod gamemaker;
+mod gltf;
 pub mod godot;
 mod guiones;
 mod junto;

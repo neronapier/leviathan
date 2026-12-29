@@ -116,6 +116,24 @@ fn unreal() {
     comprueba(&abrir(&d.path().join("Puerta.uasset"), &d.path().join("s")), &d.path().join("s/juego/fuentes"), "Puerta.uasset");
 }
 
+/// Un `.ucas` no dice qué es: se identifica y se abre por el índice que tiene al lado. Sin él, se dice qué falta.
+#[test]
+fn unreal_suelto() {
+    let d = tempfile::tempdir().unwrap();
+    let r = |n: &str| d.path().join(n);
+    let (t, c) = ue::iostore(&[(2, "Mapas/nota.txt", b"hola", None)], 0);
+    std::fs::write(r("faro.ucas"), &c).unwrap();
+    let falta = analizar(&r("faro.ucas"), &r("s0"), &Opciones::default(), &Control::default());
+    assert!(falta.err().unwrap().to_string().contains("falta a su lado faro.utoc"));
+    std::fs::write(r("faro.utoc"), &t).unwrap();
+    for n in ["faro.ucas", "faro.utoc"] {
+        let docs = abrir(&r(n), &r(&format!("s-{n}")));
+        assert_eq!(docs[0].nombre, "Juego de Unreal Engine");
+        assert_eq!(lee(&r(&format!("s-{n}/juego/fuentes")), "faro.utoc/Mapas/nota.txt"), "hola");
+    }
+    assert!(leviathan::ficha::analizar(&t).formato.contains("(.utoc)"));
+}
+
 #[test]
 fn cocos() {
     let v = [

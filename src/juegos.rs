@@ -3,10 +3,11 @@ use crate::analisis::Control;
 use crate::motores::{escribir, Salida};
 use lev_comun::grafo::Clase;
 use anyhow::Result;
+use lev_juegos::unreal::suelto::Contenedor;
 use lev_juegos::{Arbol, Deteccion, Motor};
 use lev_proyecto::material::{ArchivoFuente, Unidad};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn nombre(m: Motor) -> &'static str {
     match m {
@@ -43,6 +44,22 @@ pub fn contenedor(b: &[u8]) -> bool {
         || b.len() > 300 && [&b"GDPC"[..], &0x5A6F12E1u32.to_le_bytes()].iter().any(|m| memchr::memmem::find(&b[b.len() - 300..], m).is_some())
 }
 
+/// Contenido de un archivo, prestado.
+struct Prestado<'a>(&'a [u8]);
+impl Arbol for Prestado<'_> {
+    fn rutas(&self) -> &[String] { &[] }
+    fn largo(&self, r: &str) -> u64 { if r.is_empty() { self.0.len() as u64 } else { 0 } }
+    fn leer(&self, r: &str) -> Option<std::sync::Arc<Vec<u8>>> { r.is_empty().then(|| std::sync::Arc::new(self.0.to_vec())) }
+    fn trozo(&self, r: &str, pos: u64, n: usize) -> Vec<u8> {
+        usize::try_from(pos).ok().filter(|_| r.is_empty()).and_then(|i| self.0.get(i..)).map_or(vec![], |b| b[..n.min(b.len())].to_vec())
+    }
+}
+/// ¿Es un contenedor de Unreal? Solo por lo que lleva dentro, sin mirar qué tiene al lado.
+pub fn de_unreal(b: &[u8]) -> Option<Contenedor> {
+    let mut c = lev_juegos::unreal::suelto::describir(&Prestado(b), "")?;
+    c.entrada = Ok(PathBuf::new());
+    Some(c)
+}
 /// Bibliotecas del motor o de .NET: su código es público y no es del juego.
 fn del_motor(ruta: &str) -> bool {
     let n = ruta.rsplit('/').next().unwrap_or(ruta);
