@@ -393,7 +393,7 @@ pub fn padres(ar: &Archivo, f: &Funcion) -> Vec<Rc<Info>> {
 }
 
 pub fn bajar(ar: &Archivo, f: &Funcion, c: &Codigo, principal: bool, abrevia: bool) -> Result<Option<Bajada>, String> {
-    let mut b = B { ar, f, c, ambitos: vec![], nom: Nombres { locales: vec![], padres: padres(ar, f) }, alias: FxHashMap::default(), reanuda: FxHashMap::default() };
+    let b = B { ar, f, c, ambitos: vec![], nom: Nombres { locales: vec![], padres: padres(ar, f) }, alias: FxHashMap::default(), reanuda: FxHashMap::default() };
     let hechas = if abrevia { match b.plantillas() { Some(h) => h, None => return Ok(None) } } else { FxHashMap::default() };
     b.bloques(principal, hechas).map(Some)
 }

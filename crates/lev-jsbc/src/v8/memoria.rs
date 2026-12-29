@@ -1,7 +1,7 @@
 //! Objetos de una caché de código: lo que el deserializador de V8 crearía en su memoria, sin crearlo.
-use super::tabla::Tabla;
-use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use super::tabla::{Lectura, Tabla};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Val {
@@ -23,7 +23,9 @@ pub struct Memoria {
     ranuras: Vec<Val>,
     objetos: Vec<Objeto>,
     pub raiz: Val,
-    lectura: Option<&'static FxHashMap<(u32, u32), Arc<[u16]>>>,
+    lectura: Option<&'static Lectura>,
+    /// Cadenas de solo lectura de una compilación desconocida que ha hecho falta nombrar.
+    ignotas: Mutex<BTreeSet<(u32, u32)>>,
 }
 
 /// Objeto a medio leer.
@@ -54,7 +56,7 @@ impl Memoria {
         let raiz_corta = k("kFixedRepeatRoot") != u32::MAX;
 
         let max = b.len().saturating_mul(16).clamp(1 << 16, 1 << 27);
-        let mut m = Memoria { t, ranuras: vec![Val::Nada], objetos: vec![], raiz: Val::Nada, lectura: t.lectura(version, suma) };
+        let mut m = Memoria { t, ranuras: vec![Val::Nada], objetos: vec![], raiz: Val::Nada, lectura: t.lectura(version, suma), ignotas: Mutex::default() };
         let mut atras: Vec<u32> = vec![];
         let mut calientes = [Val::Nada; 8];
         let mut ncal = 0usize;
@@ -194,6 +196,7 @@ impl Memoria {
         let Val::Obj(o) = v else { return None };
         self.bytes(o, 16, usize::try_from(Self::smi(self.en(o, 8))?).ok()?)
     }
+    pub fn ignotas(&self) -> usize { self.ignotas.lock().map_or(0, |l| l.len()) }
     pub fn cadena(&self, v: Val) -> Option<Arc<[u16]>> {
         match v {
             Val::Raiz(r) => self.t.raices.get(r as usize)?.1.clone(),
@@ -204,7 +207,14 @@ impl Memoria {
                 if c.contains("one_byte") { return Some(self.bytes(o, 16, n)?.into_iter().map(u16::from).collect()) }
                 Some(self.bytes(o, 16, n.checked_mul(2)?)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
             }
-            Val::Lectura(p, d) => self.lectura?.get(&(p, d)).cloned(),
+            Val::Lectura(p, d) => match self.lectura {
+                Some(l) => l.get(&(p, d)).cloned(),
+                // El texto está en el motor y no en el archivo: se pone su sitio, que no puede confundirse con un nombre de verdad.
+                None => {
+                    if let Ok(mut l) = self.ignotas.lock() { l.insert((p, d)); }
+                    Some(format!("$lectura_{p}_{d:x}").encode_utf16().collect())
+                }
+            },
             _ => None,
         }
     }

@@ -23,6 +23,8 @@ pub struct Forma {
     pub ops: Vec<Operando>,
 }
 
+pub type Lectura = FxHashMap<(u32, u32), Arc<[u16]>>;
+
 pub struct Tabla {
     pub version: [u32; 2],
     /// Códigos del serializador.
@@ -45,11 +47,11 @@ pub struct Tabla {
     pub ambito: Vec<(&'static str, Option<usize>)>,
     bits: FxHashMap<(&'static str, &'static str), (u32, u32)>,
     enumeraciones: FxHashMap<&'static str, Vec<(&'static str, u32)>>,
-    /// Compilación de la que salen `lectura` y su suma de comprobación (desde la 12.4).
+    /// Versión completa de la compilación oficial de la que sale la tabla.
     completa: Vec<u32>,
-    suma: Option<u32>,
-    /// Cadenas del montón de solo lectura por página y desplazamiento.
-    lectura: FxHashMap<(u32, u32), Arc<[u16]>>,
+    /// Cadenas del montón de solo lectura por página y desplazamiento, para cada compilación conocida del motor. Desde la
+    /// 12.4 las distingue una suma de comprobación.
+    lectura: Vec<(Option<u32>, Lectura)>,
 }
 
 /// Texto de una cadena de C.
@@ -70,19 +72,19 @@ fn escapes(t: &str) -> Arc<[u16]> {
 
 impl Tabla {
     fn leer(version: [u32; 2], s: &'static str) -> Tabla {
-        let mut t = Tabla { version, serie: FxHashMap::default(), raices: vec![], registro0: 0, manejador: 0, formas: vec![], internas: vec![], intrinsecas: vec![], mensajes: vec![], contexto: vec![], typeof_: vec![], campos: FxHashMap::default(), ambito: vec![], bits: FxHashMap::default(), enumeraciones: FxHashMap::default(), completa: vec![], suma: None, lectura: FxHashMap::default() };
+        let mut t = Tabla { version, serie: FxHashMap::default(), raices: vec![], registro0: 0, manejador: 0, formas: vec![], internas: vec![], intrinsecas: vec![], mensajes: vec![], contexto: vec![], typeof_: vec![], campos: FxHashMap::default(), ambito: vec![], bits: FxHashMap::default(), enumeraciones: FxHashMap::default(), completa: vec![], lectura: vec![] };
         let mut clase = "";
         let mut seccion = "";
         let mut tipos: FxHashMap<&str, &str> = FxHashMap::default();
         for l in s.lines() {
-            if let Some(n) = l.strip_prefix('[').and_then(|l| l.strip_suffix(']')) { seccion = n; continue }
+            if let Some(n) = l.strip_prefix('[').and_then(|l| l.strip_suffix(']')) { seccion = n; if n == "lectura" { t.lectura.push((None, Lectura::default())) } continue }
             if l.is_empty() || l.starts_with('#') { continue }
             let c: Vec<&'static str> = l.split('\t').collect();
             let n = |i: usize| c.get(i).and_then(|x| x.parse::<u32>().ok());
             let a = c[0];
             match seccion {
                 "version" => t.completa = a.split('.').filter_map(|x| x.parse().ok()).collect(),
-                "lectura" => if a == "suma" { t.suma = n(1) } else if let (Some(p), Some(d), Some(x)) = (n(0), n(1), c.get(2).and_then(|x| x.strip_prefix('"'))) { t.lectura.insert((p, d), escapes(x)); },
+                "lectura" => { let Some(u) = t.lectura.last_mut() else { continue }; if a == "suma" { u.0 = n(1) } else if let (Some(p), Some(d), Some(x)) = (n(0), n(1), c.get(2).and_then(|x| x.strip_prefix('"'))) { u.1.insert((p, d), escapes(x)); } }
                 "constantes" => match a { "registro0" => t.registro0 = c.get(1).and_then(|x| x.parse().ok()).unwrap_or(0), _ => t.manejador = n(1).unwrap_or(0) },
                 "serie" => { t.serie.insert(a, n(1).unwrap_or(u32::MAX)); }
                 "raices" => t.raices.push((a, c.get(1).and_then(|x| x.strip_prefix('"')).or((a == "empty_string").then_some("")).map(escapes))),
@@ -122,9 +124,11 @@ impl Tabla {
     pub fn versiones() -> String { TEXTOS.map(|t| format!("{}.{}", t.0[0], t.0[1])).join(", ") }
 
     /// Las cadenas de solo lectura, si el archivo lo escribió un motor con el mismo montón.
-    pub fn lectura(&self, version: [u32; 4], suma: Option<u32>) -> Option<&FxHashMap<(u32, u32), Arc<[u16]>>> {
-        (if self.suma.is_some() { suma == self.suma } else { self.completa == version }).then_some(&self.lectura)
+    pub fn lectura(&self, version: [u32; 4], suma: Option<u32>) -> Option<&Lectura> {
+        self.lectura.iter().find(|l| if l.0.is_some() { suma == l.0 } else { self.completa == version }).map(|l| &l.1)
     }
+    /// ¿Distingue el archivo la compilación del motor, además de su versión?
+    pub fn con_suma(&self) -> bool { self.lectura.iter().any(|l| l.0.is_some()) }
     pub fn es(&self, a: u32, b: u32) -> bool { self.version >= [a, b] }
     pub fn campo(&self, clase: &'static str, campo: &'static str) -> Result<(usize, usize), String> { self.campos.get(&(clase, campo)).copied().ok_or_else(|| format!("campo {campo} de {clase} desconocido")) }
     pub fn bits(&self, e: &'static str, campo: &'static str, v: u32) -> u32 { self.bits.get(&(e, campo)).map_or(0, |&(d, a)| v >> d & ((1u64 << a) - 1) as u32) }

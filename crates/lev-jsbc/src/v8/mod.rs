@@ -12,6 +12,7 @@ mod tabla;
 use crate::nucleo::escribir::{Escritor, Fun, Modulo, Nat, Tipo};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::sync::Mutex;
 
 /// Cabecera de una caché de código.
 pub struct Cache {
@@ -57,6 +58,14 @@ fn combina(s: u64, h: u64) -> u64 {
 
 /// Versiones cuyo hash es ese, entre todas las numeraciones razonables. Suele haber una; alguna vez, otra por azar.
 pub fn versiones(hash: u32) -> Vec<[u32; 4]> {
+    // Son decenas de millones de combinaciones, y cada archivo pregunta varias veces por la misma.
+    static VISTAS: Mutex<Vec<(u32, Vec<[u32; 4]>)>> = Mutex::new(vec![]);
+    if let Ok(v) = VISTAS.lock() && let Some(x) = v.iter().find(|x| x.0 == hash) { return x.1.clone() }
+    let r = busca_versiones(hash);
+    if let Ok(mut v) = VISTAS.lock() && !v.iter().any(|x| x.0 == hash) { if v.len() >= 64 { v.remove(0); } v.push((hash, r.clone())) }
+    r
+}
+fn busca_versiones(hash: u32) -> Vec<[u32; 4]> {
     let mut r = vec![];
     let finales: Vec<u64> = (0..150).map(mezcla).collect();
     for a in 5..20 { for b in 0..10 {
@@ -141,7 +150,7 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
     let total = ar.funciones.len();
     let mut notas = vec![format!("{}, caché de código: {total} funciones", nombre(b))];
     let nombre_de = |f: &funciones::Funcion| { let n = String::from_utf16_lossy(&f.nombre); if n.is_empty() { "(sin nombre)".to_string() } else { n } };
-    let faltan: Vec<String> = ar.funciones.iter().filter(|f| matches!(f.codigo, Ok(None))).map(|f| format!("{} [{}, {})", nombre_de(f), f.ini, f.fin)).collect();
+    let faltan: Vec<String> = ar.funciones.iter().filter(|f| matches!(f.codigo, Ok(None)) && !f.clase.starts_with("kDefault")).map(|f| format!("{} [{}, {})", nombre_de(f), f.ini, f.fin)).collect();
     if !faltan.is_empty() {
         let mas = if faltan.len() > 40 { format!(" y {} más", faltan.len() - 40) } else { String::new() };
         notas.push(format!("{} funciones no están en el archivo: V8 las compila la primera vez que se llaman y al guardar la caché aún no lo había hecho. Con sus posiciones en el fuente original: {}{mas}", faltan.len(), faltan.iter().take(40).cloned().collect::<Vec<_>>().join(", ")));
@@ -150,6 +159,9 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
     let mut m = Modulo::nuevo(funs);
     m.enlazar();
     let (texto, mas) = Escritor::nuevo(&m, b.len().saturating_mul(64).clamp(16 << 20, 256 << 20)).programa(0, &[]);
+    let n = ar.m.ignotas();
+    if n > 0 { notas.push(format!("{n} cadenas corrientes («log», «length»…) no están en el archivo, sino en el motor que lo escribió, y esta compilación de V8 no es de las conocidas: en su lugar se pone su posición, `$lectura_<página>_<desplazamiento>`")) }
+    else if !ar.m.t.con_suma() { notas.push("las cadenas corrientes se toman del Node oficial de esa versión: el archivo no permite comprobar que lo escribiera él".into()) }
     let malas = m.funs.iter().filter(|f| f.cuerpo.is_err()).count() - faltan.len();
     if malas > 0 { notas.push(format!("{malas} funciones no recuperadas: se muestran como desensamblado")) }
     let mut vistas = rustc_hash::FxHashSet::default();
