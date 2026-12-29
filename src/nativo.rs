@@ -234,7 +234,10 @@ impl Entorno for Prog {
         }
     }
     fn importada(&self, r: u64) -> Option<Firma> {
-        self.ranuras.get(&r).and_then(|k| self.protos[*k].clone())
+        let k = *self.ranuras.get(&r)?;
+        // En MIPS toda llamada a una biblioteca lee aquí su destino: sin prototipo también hay que saber a quién se llama.
+        let mips = matches!(self.convenio().arq, Arq::Mips(_));
+        self.protos[k].clone().or_else(|| mips.then(|| Firma { nombre: self.importadas[k].clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0 }))
     }
     fn constante(&self, d: u64, w: u8) -> Option<u64> {
         let n = w as u64 / 8;
