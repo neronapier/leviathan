@@ -39,7 +39,7 @@ Ejemplos:
   leviathan corregir tienda.exe -o salida --funcion 0x401000 --nombre cobrar
   leviathan corregir tienda.jar -o salida --objeto a.b --nombre Cuenta
   leviathan proponer tienda.exe -o salida --todas --modelo modelo.gguf
-  leviathan proponer tienda.exe -o salida --aceptar-todas --desde 0.8";
+  leviathan proponer tienda.exe -o salida --aceptar-todas --incluir campos";
 
 #[derive(Subcommand)]
 pub enum Orden {
@@ -245,24 +245,21 @@ pub struct Ia {
     /// Idioma de los nombres. Los motivos y los resúmenes van en español.
     #[arg(long, value_enum, default_value = "ingles")]
     nombres_en: ia::Idioma,
-    /// Confianza desde la que se propone un nombre, entre 0 y 1.
-    #[arg(long, value_name = "C", default_value_t = ia::MINIMO)]
-    minimo: f32,
     /// Acepta esta propuesta, por la identidad con que se muestra. Se puede repetir.
     #[arg(long, group = "hace", value_name = "PROPUESTA")]
     aceptar: Vec<String>,
-    /// Acepta todas las que esperan, o las que lleguen a «--desde».
+    /// Acepta los resúmenes y los nombres de variables que esperan. Lo demás, de una en una o con «--incluir».
     #[arg(long, group = "hace")]
     aceptar_todas: bool,
+    /// Con «--aceptar-todas», acepta también estos nombres. Se leen desde otras funciones: uno malo engaña en todas.
+    #[arg(long, value_enum, value_delimiter = ',', requires = "aceptar_todas")]
+    incluir: Vec<ia::Clase>,
     /// Rechaza esta propuesta. No se vuelve a proponer. Se puede repetir.
     #[arg(long, group = "hace", value_name = "PROPUESTA")]
     rechazar: Vec<String>,
     /// Rechaza todas las que esperan.
     #[arg(long, group = "hace")]
     rechazar_todas: bool,
-    /// Solo las que tengan al menos esta confianza.
-    #[arg(long, value_name = "C", default_value_t = 0.0)]
-    desde: f32,
     /// Solo de este programa, si el archivo contiene varios.
     #[arg(long, value_name = "NOMBRE")]
     programa: Option<String>,
@@ -696,7 +693,13 @@ fn buscar(que: &Que, texto: &str, programa: Option<&str>, tope: usize) -> Result
 fn mostrar_correcciones(que: &Que, vs: &[Vista]) -> Result<Dicho, Fin> {
     let (c, aviso) = Correcciones::cargar(&que.salida);
     if let Some(a) = aviso { return Err(Fin { codigo: 1, mensaje: a }) }
-    let notas: Value = vs.iter().filter(|v| !v.notas.vacias()).map(|v| (v.doc.nombre.clone(), json!(v.notas))).collect::<serde_json::Map<_, _>>().into();
+    let notas: Value = vs.iter().filter(|v| !v.notas.vacias()).map(|v| {
+        let mut n = json!(v.notas);
+        if !v.notas.resumenes.is_empty() {
+            n["resumenes"] = v.notas.resumenes.iter().map(|(k, (t, m))| (k.clone(), json!({ "origen": "ia", "comprobado": false, "modelo": m, "texto": t }))).collect::<serde_json::Map<_, _>>().into();
+        }
+        (v.doc.nombre.clone(), n)
+    }).collect::<serde_json::Map<_, _>>().into();
     let j = json!({ "programas": c.programas, "gestionados": c.gestionados, "anotaciones": notas });
     dicho(format!("{}\n", serde_json::to_string_pretty(&j).unwrap_or_default()), j)
 }
@@ -843,13 +846,15 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         let mut encargos = vec![];
         for t in &o.funcion {
             let (v, i) = vs.iter().find_map(|v| Some((v, nativa(v, t)?))).ok_or_else(|| no_esta(format!("No hay ninguna función {t}.")))?;
-            encargos.push(ia::encargo(v, i, o.nombres_en, o.minimo).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
+            let h = ia::contraste::Hechos::de(v, &[i]);
+            encargos.push(ia::encargo(v, &h, i, o.nombres_en, ia::MINIMO).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
         }
         if o.todas {
             for v in &vs {
                 let Some(p) = v.programa() else { continue };
                 let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect();
-                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, i, o.nombres_en, o.minimo)));
+                let h = ia::contraste::Hechos::de(v, &cuales);
+                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, &h, i, o.nombres_en, ia::MINIMO)));
             }
             encargos.truncate(o.tope.unwrap_or(usize::MAX));
         }
@@ -884,7 +889,7 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         let (mut hechas, mut repetir, mut fallos, mut faltan) = (0, false, vec![], dichas.clone());
         for v in &mut vs {
             let Some(huella) = v.programa().map(|p| p.huella.clone()) else { continue };
-            let cuales: Vec<(u64, String)> = ps.pendientes(&huella).into_iter().filter(|(d, _, p)| if dichas.is_empty() { p.confianza >= o.desde } else { dichas.contains(&id_propuesta(*d, p)) }).map(|(d, _, p)| (d, p.de.clone())).collect();
+            let cuales: Vec<(u64, String)> = ps.pendientes(&huella).into_iter().filter(|(d, _, p)| if dichas.is_empty() { !acepta || p.en_grupo(&o.incluir) } else { dichas.contains(&id_propuesta(*d, p)) }).map(|(d, _, p)| (d, p.de.clone())).collect();
             faltan.retain(|x| !cuales.iter().any(|(d, de)| *x == format!("{}/{de}", clave(*d))));
             if cuales.is_empty() { continue }
             if acepta {
@@ -901,25 +906,28 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         if !faltan.is_empty() && hechas == 0 { return Err(no_esta(format!("No hay ninguna propuesta esperando que sea {}.", faltan.join(", ")))) }
         fallos.extend(faltan.into_iter().map(|x| (x, "no está entre las que esperan".into())));
         let mut t = format!("{hechas} propuestas {}\n", if acepta { "aceptadas" } else { "rechazadas" });
+        let quedan: usize = vs.iter().filter_map(|v| Some(ps.pendientes(&v.programa()?.huella).len())).sum();
+        if o.aceptar_todas && quedan > 0 { let _ = writeln!(t, "Quedan {quedan}: los nombres de función, parámetros y campos se aceptan de uno en uno, o con «--incluir»."); }
         for (q, e) in &fallos { let _ = writeln!(t, "  {q}: {e}"); }
-        return dicho(t, json!({ if acepta { "aceptadas" } else { "rechazadas" }: hechas, "sin_aplicar": fallos.iter().map(|(q, e)| json!({ "propuesta": q, "motivo": e })).collect::<Vec<_>>() }));
+        return dicho(t, json!({ if acepta { "aceptadas" } else { "rechazadas" }: hechas, "quedan": quedan, "sin_aplicar": fallos.iter().map(|(q, e)| json!({ "propuesta": q, "motivo": e })).collect::<Vec<_>>() }));
     }
     let ps = ia::Propuestas::cargar(&que.salida);
     let (mut t, mut filas) = (String::new(), vec![]);
     for v in &vs {
         let Some(p) = v.programa() else { continue };
         let mut antes = 0;
-        for (d, f, x) in ps.pendientes(&p.huella).into_iter().filter(|x| x.2.confianza >= o.desde) {
+        for (d, f, x) in ps.pendientes(&p.huella) {
             let nombre = v.por_dir.get(&d).map_or(String::new(), |i| v.nombre(&p.funciones[*i]));
             if d != antes { let _ = writeln!(t, "{nombre} · {} · propuesta de la IA ({})", clave(d), f.modelo); antes = d }
             let _ = match &x.de[..] {
-                "r" => writeln!(t, "  {:<9} {}", x.que(), x.texto),
-                _ => writeln!(t, "  {:<9} {} → {}  ({:.0} %) {}", x.que(), x.antes, x.texto, x.confianza * 100.0, x.motivo),
+                "r" => writeln!(t, "  {}: {}", ia::SIN_COMPROBAR, x.texto),
+                _ => writeln!(t, "  {:<9} {} → {}  {}", x.que(), x.antes, x.texto, x.motivo),
             };
             let _ = writeln!(t, "            {}", id_propuesta(d, x));
-            filas.push(json!({ "id": id_propuesta(d, x), "programa": v.doc.nombre, "funcion": nombre, "direccion": clave(d), "clase": x.que(), "antes": x.antes, "propuesta": x.texto, "motivo": x.motivo, "confianza": x.confianza, "modelo": f.modelo, "origen": "ia" }));
+            filas.push(json!({ "id": id_propuesta(d, x), "programa": v.doc.nombre, "funcion": nombre, "direccion": clave(d), "clase": x.que(), "antes": x.antes, "propuesta": x.texto, "motivo": x.motivo, "modelo": f.modelo, "origen": "ia", "comprobado": false }));
         }
     }
-    if filas.is_empty() { t = if pide { "La IA no propone nada con seguridad suficiente.\n" } else { "No hay propuestas esperando. Pídelas con «--funcion» o «--todas».\n" }.into() }
-    dicho(t, json!({ "propuestas": filas, "fallos": avisos }))
+    if filas.is_empty() { t = if pide { "La IA no propone nada que sirva.\n" } else { "No hay propuestas esperando. Pídelas con «--funcion» o «--todas».\n" }.into() }
+    else { let _ = writeln!(t, "\nNada de esto está comprobado: con programas de nombres conocidos, la IA {}.", ia::ACIERTO); }
+    dicho(t, json!({ "propuestas": filas, "medido": ia::ACIERTO, "fallos": avisos }))
 }

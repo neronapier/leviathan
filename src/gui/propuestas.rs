@@ -4,7 +4,7 @@
 //! aplica sin que se acepte.
 use super::paneles::{cuantos, lista, vacio};
 use super::{tema, App, Aviso, Detalle, Dialogo, Pedido};
-use crate::ia::{self, proceso::{self, Ajustes, Fallo}, DeFuncion, Encargo, Idioma, Propuestas, Suceso};
+use crate::ia::{self, contraste::Hechos, proceso::{self, Ajustes, Fallo}, Clase, DeFuncion, Encargo, Idioma, Propuestas, Suceso};
 use eframe::egui::{self, text::LayoutJob, Align, Button, Frame, Key, Layout, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as ic;
 use std::collections::HashMap;
@@ -30,8 +30,10 @@ struct Marcha { cancelar: Arc<AtomicBool>, hechas: usize, total: usize, propuest
 
 /// Una propuesta como se ve en la lista.
 #[derive(Clone)]
-struct Fila { dir: u64, de: String, que: &'static str, antes: String, texto: String, motivo: String, confianza: f32, modelo: String }
-type Vista_ = (usize, Option<usize>, bool, u8, u64);
+struct Fila { dir: u64, de: String, que: &'static str, antes: String, texto: String, motivo: String, modelo: String, grupo: bool }
+type Vista_ = (usize, Option<usize>, bool, [bool; 3], u64);
+/// Lo que solo se acepta en grupo si se marca.
+const APARTE: [(Clase, &str); 3] = [(Clase::Funciones, "funciones"), (Clase::Parametros, "parámetros"), (Clase::Campos, "campos")];
 
 #[derive(Default)]
 pub(super) struct Ia {
@@ -46,8 +48,8 @@ pub(super) struct Ia {
     vez: u64,
     /// Se ven las de todo el programa, no solo las de la función abierta.
     todas: bool,
-    /// Confianza desde la que se ven, en tanto por ciento.
-    desde: u8,
+    /// Cuáles de `APARTE` entran al aceptar en grupo. Vale para una vez.
+    incluye: [bool; 3],
     filas: (Option<Vista_>, Arc<Vec<Fila>>),
 }
 
@@ -127,7 +129,8 @@ impl App {
         let Some(modelo) = self.pref.ia_modelo.clone() else { return };
         let idioma = if self.pref.ia_espanol { Idioma::Espanol } else { Idioma::Ingles };
         let cuales = if todas { ia::orden(p, &(0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect::<Vec<_>>()) } else { self.funcion.into_iter().collect() };
-        let encargos: Vec<Encargo> = cuales.into_iter().filter_map(|i| ia::encargo(v, i, idioma, ia::MINIMO)).collect();
+        let h = Hechos::de(v, &cuales);
+        let encargos: Vec<Encargo> = cuales.into_iter().filter_map(|i| ia::encargo(v, &h, i, idioma, ia::MINIMO)).collect();
         if encargos.is_empty() {
             self.error = Some(if todas { "Todas las funciones con código tienen ya nombre." } else { "Esta función no se pudo decompilar: no hay código que leer." }.into());
             return;
@@ -239,12 +242,12 @@ impl App {
         }
     }
     fn filas_ia(&mut self) -> Arc<Vec<Fila>> {
-        let clave = (self.doc, self.funcion, self.ia.todas, self.ia.desde, self.ia.vez);
+        let clave = (self.doc, self.funcion, self.ia.todas, self.ia.incluye, self.ia.vez);
         if self.ia.filas.0 != Some(clave) {
             let suya = self.funcion.and_then(|f| Some(self.vista()?.programa()?.funciones.get(f)?.dir));
-            let desde = f32::from(self.ia.desde) / 100.0;
-            let v = self.sitio_ia().and_then(|(s, h)| Some(self.ia.guardadas.get(&s)?.pendientes(&h).into_iter().filter(|(d, _, p)| (self.ia.todas || Some(*d) == suya) && p.confianza >= desde).map(|(d, f, p)| Fila {
-                dir: d, de: p.de.clone(), que: p.que(), antes: p.antes.clone(), texto: p.texto.clone(), motivo: p.motivo.clone(), confianza: p.confianza, modelo: f.modelo.clone(),
+            let incluye: Vec<Clase> = APARTE.iter().zip(self.ia.incluye).filter(|x| x.1).map(|x| x.0.0).collect();
+            let v = self.sitio_ia().and_then(|(s, h)| Some(self.ia.guardadas.get(&s)?.pendientes(&h).into_iter().filter(|(d, _, _)| self.ia.todas || Some(*d) == suya).map(|(d, f, p)| Fila {
+                dir: d, de: p.de.clone(), que: p.que(), antes: p.antes.clone(), texto: p.texto.clone(), motivo: p.motivo.clone(), modelo: f.modelo.clone(), grupo: p.en_grupo(&incluye),
             }).collect())).unwrap_or_default();
             self.ia.filas = (Some(clave), Arc::new(v));
         }
@@ -284,9 +287,12 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
                 self.opciones_ia(ui, &ctx);
-                egui::ComboBox::from_id_salt("confianza").selected_text(if self.ia.desde == 0 { "Cualquier confianza".into() } else { format!("Desde el {} %", self.ia.desde) }).show_ui(ui, |ui| {
-                    for n in [0, 60, 70, 80, 90] { ui.selectable_value(&mut self.ia.desde, n, if n == 0 { "Cualquier confianza".into() } else { format!("Desde el {n} %") }); }
-                }).response.on_hover_text("Lo segura que está la IA de cada propuesta. No es una comprobación.");
+                if filas.is_empty() || self.ia.marcha.is_some() { return }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    let t = format!("Sin comprobar: {}", ia::ACIERTO);
+                    ui.add(egui::Label::new(RichText::new(&t).color(q.tenue)).truncate()).on_hover_text(format!("{t}. Medido con programas de nombres conocidos.\nModelo: {}", filas[0].modelo));
+                });
             });
         });
         ui.add_space(4.0);
@@ -310,21 +316,19 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
                 if filas.len() > 1 {
-                    let todas = || filas.iter().map(|f| (f.dir, f.de.clone())).collect::<Vec<_>>();
-                    if ui.button(format!("Rechazar las {}", filas.len())).clicked() { responde = Some((todas(), false)) }
-                    if ui.button(format!("Aceptar las {}", filas.len())).clicked() { responde = Some((todas(), true)) }
+                    let de = |f: &Fila| (f.dir, f.de.clone());
+                    if ui.button(format!("Rechazar las {}", filas.len())).clicked() { responde = Some((filas.iter().map(de).collect(), false)) }
+                    let grupo: Vec<_> = filas.iter().filter(|f| f.grupo).map(de).collect();
+                    self.grupo_ia(ui);
+                    let que = if self.ia.incluye == [false; 3] { "resúmenes y variables" } else { "marcadas" };
+                    if ui.add_enabled(!grupo.is_empty(), Button::new(format!("Aceptar {que} ({})", grupo.len()))).clicked() { responde = Some((grupo, true)) }
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add_space(8.0);
-                    let t = cuantos(filas.len(), "propuesta", "propuestas") + " de la IA, sin aplicar";
-                    ui.add(egui::Label::new(RichText::new(t).color(q.tenue)).truncate()).on_hover_text(format!("Modelo: {}", filas[0].modelo));
-                });
             });
         });
         ui.add_space(4.0);
         if filas.is_empty() {
             let t = if self.ia.marcha.is_some() { "Las propuestas aparecerán aquí a medida que lleguen." }
-                else if self.propuestas() > 0 { "Ninguna propuesta en espera con este filtro." }
+                else if self.propuestas() > 0 { "Esta función no tiene propuestas en espera; otras sí. Están en «Todo el programa»." }
                 else { "No hay propuestas en espera. Pídelas y decide cuáles se aplican: ninguna cambia el código hasta que la aceptas." };
             return vacio(ui, t);
         }
@@ -345,7 +349,22 @@ impl App {
             let w = if f.que == "Campo" { f.antes.rsplit('.').next().unwrap_or_default() } else { &f.antes[..] };
             if !w.is_empty() { self.elegir(w) }
         }
-        if let Some((v, si)) = responde { self.responder_ia(&v, si, &ctx) }
+        if let Some((v, si)) = responde {
+            if si && v.len() > 1 { self.ia.incluye = [false; 3] }
+            self.responder_ia(&v, si, &ctx)
+        }
+    }
+    /// Qué más entra al aceptar en grupo.
+    fn grupo_ia(&mut self, ui: &mut Ui) {
+        use egui::containers::menu::{MenuButton, MenuConfig};
+        let sigue = MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let r = MenuButton::new(RichText::new(ic::CARET_DOWN).size(14.0)).config(sigue).ui(ui, |ui| {
+            ui.set_max_width(290.0);
+            ui.label("Aceptar en grupo también:");
+            for ((_, t), si) in APARTE.iter().zip(&mut self.ia.incluye) { ui.checkbox(si, format!("Nombres de {t}")); }
+            ui.add(egui::Label::new(RichText::new("Se leen desde otras funciones: uno equivocado engaña en todas. Mejor de uno en uno.").color(tema::p(ui).tenue)).wrap());
+        }).0.on_hover_text("Qué se acepta en grupo");
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Qué se acepta en grupo"));
     }
     pub(super) fn pedir_modelo(&self, ctx: &egui::Context) { self.pedir_ruta(ctx, Pedido::Modelo, Aviso::Modelo) }
     fn opciones_ia(&mut self, ui: &mut Ui, ctx: &egui::Context) {
@@ -364,11 +383,11 @@ impl App {
     }
 }
 
-/// Qué es, cómo se llama y cómo se llamaría, por qué, y lo segura que está.
+/// Qué es, cómo se llama y cómo se llamaría, y por qué.
 fn fila(ui: &mut Ui, resp: egui::Response, f: &Fila, funcion: Option<&str>, responde: &mut dyn FnMut(bool)) -> egui::Response {
     let q = tema::p(ui);
     let r = resp.rect;
-    let que = if f.antes.is_empty() { format!("{}: {}", f.que, f.texto) } else { format!("{} {}: {}, {:.0} %. {}", f.que, f.antes, f.texto, f.confianza * 100.0, f.motivo) };
+    let que = if f.antes.is_empty() { format!("{}: {}", ia::SIN_COMPROBAR, f.texto) } else { format!("{} {}: {}. {}", f.que, f.antes, f.texto, f.motivo) };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Propuesta de la IA. {que}")));
     if resp.hovered() || resp.has_focus() { ui.painter().rect_filled(r, 0.0, q.sobre); }
     let texto = |ui: &Ui, t: &str, fuente: egui::FontId, c: egui::Color32, x: f32, ancho: f32| -> f32 {
@@ -388,8 +407,7 @@ fn fila(ui: &mut Ui, resp: egui::Response, f: &Fila, funcion: Option<&str>, resp
         if b.clicked() { responde(si) }
         fin -= 30.0;
     }
-    if !f.antes.is_empty() { texto(ui, &format!("{:.0} %", f.confianza * 100.0), tema::mono(), q.tenue, fin - 42.0, 42.0); }
-    fin -= 52.0;
+    fin -= 10.0;
     let mut x = r.left() + 10.0;
     if let Some(n) = funcion { texto(ui, n, tema::mono(), q.tenue, x, 150.0); x += 160.0 }
     texto(ui, f.que, cuerpo.clone(), q.tenue, x, 70.0);
@@ -402,7 +420,8 @@ fn fila(ui: &mut Ui, resp: egui::Response, f: &Fila, funcion: Option<&str>, resp
         texto(ui, &f.motivo, cuerpo, q.tenue, x, fin - x);
         resp.on_hover_text(if f.motivo.is_empty() { "La IA no ha dado un motivo.".into() } else { f.motivo.clone() })
     } else {
+        x = texto(ui, "Sin comprobar:", cuerpo.clone(), q.tenue, x, fin - x) + 6.0;
         texto(ui, &f.texto, cuerpo, q.texto, x, fin - x);
-        resp.on_hover_text(&f.texto)
+        resp.on_hover_text(format!("{}: {}", ia::SIN_COMPROBAR, f.texto))
     }
 }

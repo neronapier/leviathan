@@ -875,7 +875,23 @@ fn propuestas_de_la_ia() {
     capturar(&mut h, "ia_pequena");
     let m = h.state().propuestas();
     assert!(m > 10);
-    h.get_by_label(&format!("Aceptar las {m}")).click();
+    // En grupo entran resúmenes y variables; lo demás, solo si se marca, y para esa vez.
+    let boton = |h: &Harness<App>, que: &str| { let t = h.query_all_by_label_contains(que).find_map(|b| b.accesskit_node().label()).unwrap_or_else(|| panic!("falta {que}")); let n: usize = t.rsplit_once('(').unwrap().1.trim_end_matches(')').parse().unwrap(); (t, n) };
+    let (t, k) = boton(&h, "Aceptar resúmenes y variables (");
+    assert!(k > 0 && k < m, "{k} de {m}");
+    h.get_by_label(&t).click();
+    h.run_steps(2);
+    esperar(&mut h);
+    assert_eq!((h.state().propuestas(), h.state().error()), (m - k, None));
+    h.get_by_label("Qué se acepta en grupo").click();
+    h.run_steps(3);
+    for q in ["funciones", "parámetros", "campos"] { h.get_by_label(&format!("Nombres de {q}")).click(); h.run_steps(2); }
+    capturar(&mut h, "ia_grupo");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    let (t, k) = boton(&h, "Aceptar marcadas (");
+    assert_eq!(k, h.state().propuestas());
+    h.get_by_label(&t).click();
     h.run_steps(2);
     esperar(&mut h);
     assert_eq!((h.state().propuestas(), h.state().error()), (0, None));

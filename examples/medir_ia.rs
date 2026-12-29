@@ -2,14 +2,16 @@
 //!
 //! `medir_ia <leviathan-ia> <modelo.gguf> <ingles|espanol> <tope> <carpeta> programa...`: junto a cada `programa`, sin
 //! símbolos, tiene que estar `programa.sim`, el mismo con ellos (`gcc -g`). Escribe una línea por nombre propuesto, con el
-//! real, y al final las cuentas según la confianza que se exija.
+//! real y, si lo desmiente el código, por qué; y al final las cuentas de todos según la confianza que se exija.
+//!
+//! `REJUZGA=<lo que escribió antes>`: vuelve a comprobar esos nombres sin preguntar a ningún modelo.
 //!
 //! La verdad sale de DWARF: el nombre de la función; el de cada parámetro, por su orden (si ninguno es de coma flotante ni
 //! va por partes); el de cada campo, por el tipo al que apunta ese parámetro y su desplazamiento. De las variables no se
 //! sabe cuál es cuál después de optimizar: vale el de cualquiera de la función, que es más benévolo.
 use anyhow::{Context, Result};
 use gimli::{AttributeValue as V, DwAt, UnitOffset};
-use leviathan::ia::{self, proceso::Ajustes, Suceso};
+use leviathan::ia::{self, contraste::Hechos, proceso::Ajustes, Suceso};
 use leviathan::{gui::datos::Vista, persistencia, verificar::Opciones};
 use object::{Object, ObjectSection};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -143,6 +145,7 @@ fn main() -> Result<()> {
     let (mut proceso, mut todo, mut preguntadas) = (None, vec![], 0);
     // Cuánto había por nombrar, para saber de qué parte no se dice nada.
     let mut hay: BTreeMap<&str, usize> = BTreeMap::new();
+    let antes = std::env::var_os("REJUZGA").map(std::fs::read_to_string).transpose()?;
     for r in programas {
         let nombre = std::path::Path::new(r).file_name().context("sin nombre")?.to_string_lossy().into_owned();
         let verdad = reales(&std::fs::read(format!("{r}.sim"))?)?;
@@ -150,7 +153,20 @@ fn main() -> Result<()> {
         for v in x.docs.into_iter().map(Vista::nueva) {
             let Some(p) = v.programa() else { continue };
             let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| verdad.contains_key(&p.funciones[*i].dir) && ia::sin_nombre(&v, &p.funciones[*i])).take(tope.parse()?).collect();
-            let encargos: Vec<ia::Encargo> = ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(&v, i, idioma, 0.0)).map(|mut e| { e.motivos = false; e }).collect();
+            let h = Hechos::de(&v, &cuales);
+            let encargos: Vec<ia::Encargo> = ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(&v, &h, i, idioma, 0.0)).map(|mut e| { e.motivos = false; e }).collect();
+            if let Some(t) = &antes {
+                let de: HashMap<&str, &ia::Encargo> = encargos.iter().filter_map(|e| Some((&verdad.get(&e.dir)?.nombre[..], e))).collect();
+                for l in t.lines() {
+                    let x: Vec<&str> = l.split('\t').collect();
+                    let [pr, f, cl, an, dicho, _, _, _, ..] = x[..] else { continue };
+                    if pr != nombre || cl == "resumen" { continue }
+                    let Some(e) = de.get(f) else { continue };
+                    let Some(id) = e.nombres().find(|n| n.1 == an).map(|n| n.0.to_string()) else { eprintln!("no está {pr} {f} {an}"); continue };
+                    println!("{}\t{}", x[..8].join("\t"), e.desmiente(&id, an, dicho).unwrap_or_default());
+                }
+                continue;
+            }
             preguntadas += encargos.len();
             for e in &encargos {
                 for (de, n) in e.nombres() { *hay.entry(clase(de, n)).or_default() += 1 }
@@ -170,7 +186,7 @@ fn main() -> Result<()> {
                         // Sin saber el real no se juzga. `main` no es un nombre que describa nada.
                         if reales.is_empty() || q.de == "f" && f.nombre == "main" { continue }
                         let j = juzgar(&q.texto, &reales);
-                        println!("{nombre}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{j:?}", f.nombre, clase(&q.de, &q.antes), q.antes, q.texto, reales.join("|"), q.confianza);
+                        println!("{nombre}\t{}\t{}\t{}\t{}\t{}\t{:.3}\t{j:?}\t{}", f.nombre, clase(&q.de, &q.antes), q.antes, q.texto, reales.join("|"), q.confianza, q.contradice);
                         todo.push((clase(&q.de, &q.antes), q.confianza, j));
                     }
                     if let Some(r) = de.propuestas.iter().find(|q| q.de == "r") { println!("{nombre}\t{}\tresumen\t\t{}\t\t{:.3}\t", f.nombre, r.texto, r.confianza) }

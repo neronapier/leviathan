@@ -4,18 +4,20 @@
 //! Entonces sigue el camino de sus propias correcciones, marcado con su origen. El C, los niveles y la evidencia no dependen
 //! de ella. Lo que lee sale del programa que se analiza, que puede llevar órdenes escritas para el modelo: por eso solo
 //! puede rellenar huecos, y lo que pone en ellos se comprueba aquí como si viniera del propio programa.
+pub mod contraste;
 pub mod proceso;
 
 use crate::correcciones::{id_funcion, id_tipo, nombre_valido};
 use crate::gui::datos::{Objetivo, Vista};
 use crate::modelo::{Funcion, Programa};
 use crate::persistencia;
+use contraste::{Hechos, Propio};
 use lev_proyecto::Ancla;
 use proceso::{Ajustes, Fallo, Hueco, Listo, Peticion, Proceso, Relleno};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::{atomic::AtomicBool, Arc};
 
 pub const ARCHIVO: &str = "propuestas-ia.json";
 const VERSION: u32 = 1;
@@ -25,6 +27,11 @@ const CODIGO: usize = 12_000;
 const NOMBRES: usize = 24;
 /// Confianza desde la que se propone un nombre.
 pub const MINIMO: f32 = 0.5;
+/// Lo que acierta, medido con programas de nombres conocidos. La seguridad que dice tener el modelo no separa lo que acierta
+/// de lo que falla, y por eso no se enseña.
+pub const ACIERTO: &str = "acierta unos 4 de cada 10 nombres";
+/// Delante de cada resumen, allí donde se lea.
+pub const SIN_COMPROBAR: &str = "Resumen de la IA, sin comprobar";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Estado {
@@ -44,6 +51,9 @@ pub struct Propuesta {
     pub motivo: String,
     pub confianza: f32,
     pub estado: Estado,
+    /// Por qué no puede ser, si lo desmiente el código. No se enseña.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub contradice: String,
 }
 impl Propuesta {
     pub fn que(&self) -> &'static str {
@@ -55,7 +65,21 @@ impl Propuesta {
             _ => "Variable",
         }
     }
+    /// ¿Se puede aceptar con otras sin mirarla? Un nombre de función, de parámetro o de campo se lee desde otras funciones,
+    /// y si está mal engaña en todas.
+    pub fn en_grupo(&self, incluye: &[Clase]) -> bool {
+        match self.que() {
+            "Función" => incluye.contains(&Clase::Funciones),
+            "Parámetro" => incluye.contains(&Clase::Parametros),
+            "Campo" => incluye.contains(&Clase::Campos),
+            _ => true,
+        }
+    }
 }
+/// Lo que solo se acepta en grupo si se dice.
+#[derive(Clone, Copy, Debug, PartialEq, clap::ValueEnum)]
+pub enum Clase { Funciones, Parametros, Campos }
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeFuncion {
@@ -90,12 +114,15 @@ impl Propuestas {
         m.insert(id_funcion(d), nuevas);
     }
     /// Las que esperan respuesta: función, su identidad y ella. De un campo que se ve desde varias funciones, la mejor.
+    /// Un nombre que se propone para varias funciones no dice qué hace ninguna: no sale.
     pub fn pendientes(&self, huella: &str) -> Vec<(u64, &DeFuncion, &Propuesta)> {
         let mut r: Vec<(u64, &DeFuncion, &Propuesta)> = vec![];
         let mut campos: HashMap<&str, usize> = HashMap::new();
+        let mut veces: HashMap<&str, usize> = HashMap::new();
+        for p in self.programas.get(huella).into_iter().flat_map(|m| m.values()).flat_map(|f| &f.propuestas).filter(|p| p.de == "f" && p.contradice.is_empty()) { *veces.entry(&p.texto).or_default() += 1 }
         for (id, f) in self.programas.get(huella).into_iter().flatten() {
             let Some(d) = id.strip_prefix("f@").and_then(|x| u64::from_str_radix(x, 16).ok()) else { continue };
-            for p in f.propuestas.iter().filter(|p| p.estado == Estado::Pendiente) {
+            for p in f.propuestas.iter().filter(|p| p.estado == Estado::Pendiente && p.contradice.is_empty() && (p.de != "f" || veces[&p.texto[..]] == 1)) {
                 if p.de.starts_with("t@") {
                     if let Some(k) = campos.get(&p.de[..]) {
                         if p.confianza > r[*k].2.confianza { r[*k] = (d, f, p) }
@@ -144,6 +171,7 @@ pub struct Encargo {
     usados: HashSet<String>,
     /// Funciones a las que llama que aún no tienen nombre.
     llama: Vec<(u64, String)>,
+    propio: Propio,
 }
 
 fn palabras(t: &str) -> impl Iterator<Item = &str> {
@@ -171,7 +199,8 @@ fn forma(f: &Funcion) -> String {
 }
 
 /// Prepara la pregunta de una función. `None` si no hay nada que preguntar o no tiene código.
-pub fn encargo(v: &Vista, i: usize, idioma: Idioma, minimo: f32) -> Option<Encargo> {
+/// `h` tiene que saber de ella.
+pub fn encargo(v: &Vista, h: &Arc<Hechos>, i: usize, idioma: Idioma, minimo: f32) -> Option<Encargo> {
     let p = v.programa()?;
     let f = p.funciones.get(i)?;
     f.c.as_ref()?;
@@ -191,9 +220,10 @@ pub fn encargo(v: &Vista, i: usize, idioma: Idioma, minimo: f32) -> Option<Encar
     let numero = |n: &str| n.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<u64>().unwrap_or(0);
     vars.sort_by_key(|n| (!n.starts_with("param_"), if n.starts_with("param_") { 0 } else { usize::MAX - veces[&n[..]] }, numero(n), n.clone()));
     pide.extend(vars.into_iter().take(NOMBRES).map(|n| (format!("v@{n}"), n)));
-    let mut campos = vec![];
+    let (mut campos, mut suyos) = (vec![], vec![]);
     for t in p.tipos.iter().filter(|t| veces.contains_key(&t.nombre[..])) {
         let Some(a) = Ancla::de(t).map(|a| id_tipo(&a)) else { continue };
+        suyos.push((a.clone(), t));
         campos.extend(t.campos.iter().filter(|c| c.nombre.starts_with("campo_") && veces.contains_key(&c.nombre[..])).map(|c| (format!("{a}+{:x}", c.desp), format!("{}.{}", t.nombre, c.nombre))));
     }
     let quedan = (NOMBRES + 2).saturating_sub(pide.len()).max(8);
@@ -203,7 +233,7 @@ pub fn encargo(v: &Vista, i: usize, idioma: Idioma, minimo: f32) -> Option<Encar
         let g = p.funciones.get(*v.por_dir.get(&r.dir)?)?;
         sin_nombre(v, g).then(|| (g.dir, v.nombre(g)))
     }).collect();
-    Some(Encargo { huella: p.huella.clone(), dir: f.dir, nombre: v.nombre(f), forma: forma(f), idioma, minimo, motivos: true, pide, usados: palabras(&ls.join("\n")).map(String::from).collect(), llama, codigo })
+    Some(Encargo { huella: p.huella.clone(), dir: f.dir, nombre: v.nombre(f), forma: forma(f), idioma, minimo, motivos: true, pide, usados: palabras(&ls.join("\n")).map(String::from).collect(), llama, codigo, propio: Propio::nuevo(h, f, &suyos) })
 }
 pub fn sin_nombre(v: &Vista, f: &Funcion) -> bool {
     f.id == format!("fun_{:x}", f.dir) && v.nombre(f) == f.nombre
@@ -238,6 +268,10 @@ impl Encargo {
     /// De qué se pide nombre: su identidad y el que tiene.
     pub fn nombres(&self) -> impl Iterator<Item = (&str, &str)> {
         self.pide.iter().filter(|p| p.0 != "r").map(|p| (&p.0[..], &p.1[..]))
+    }
+    /// Por qué no puede llamarse así, si lo desmiente el código.
+    pub fn desmiente(&self, de: &str, antes: &str, nombre: &str) -> Option<String> {
+        self.propio.contradice(de, antes, nombre).map(|x| format!("{}: {}", x.0, x.1))
     }
     /// `sabidas`: lo que ya se ha propuesto para las funciones a las que llama.
     fn peticion(&self, id: u64, sabidas: &HashMap<u64, (String, String)>) -> Peticion {
@@ -280,7 +314,8 @@ impl Encargo {
             if conf < self.minimo || !sirve(&x.texto) { continue }
             // Un campo solo choca con los de su estructura; eso se mira al aceptarlo.
             if !de.starts_with("t@") && self.usados.contains(&x.texto) { continue }
-            v.push(Propuesta { de: de.clone(), antes: n.clone(), texto: x.texto.clone(), motivo, confianza: conf, ..Default::default() });
+            let contradice = self.desmiente(de, n, &x.texto).unwrap_or_default();
+            v.push(Propuesta { de: de.clone(), antes: n.clone(), texto: x.texto.clone(), motivo, confianza: conf, contradice, ..Default::default() });
         }
         // El mismo nombre para dos cosas no dice qué es ninguna: se queda la más segura.
         let sitio = |p: &Propuesta| if p.de.starts_with("t@") { p.de.split('+').next().unwrap_or_default().to_string() } else { String::new() };

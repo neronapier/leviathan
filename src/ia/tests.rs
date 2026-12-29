@@ -66,3 +66,14 @@ fn los_nombres_que_pone_leviathan() {
     for n in ["param_1", "v12", "r3"] { assert!(automatico(n), "{n}") }
     for n in ["i", "param_n", "cuenta1", "registro_0", "v", ""] { assert!(!automatico(n), "{n}") }
 }
+
+#[test]
+fn no_sale_lo_que_desmiente_el_codigo_ni_un_nombre_para_dos_funciones() {
+    let p = |de: &str, t: &str, contradice: &str| Propuesta { de: de.into(), texto: t.into(), contradice: contradice.into(), ..Default::default() };
+    let mut ps = Propuestas::default();
+    ps.poner("h", 1, DeFuncion { propuestas: vec![p("f", "abrir_cuenta", ""), p("v@v1", "total", "")], ..Default::default() });
+    ps.poner("h", 2, DeFuncion { propuestas: vec![p("f", "abrir_cuenta", ""), p("v@v1", "total", "es_puntero: ")], ..Default::default() });
+    ps.poner("h", 3, DeFuncion { propuestas: vec![p("f", "cerrar_cuenta", "")], ..Default::default() });
+    let v: Vec<_> = ps.pendientes("h").into_iter().map(|x| (x.0, x.2.texto.clone())).collect();
+    assert_eq!(v, [(1, "total".to_string()), (3, "cerrar_cuenta".to_string())]);
+}
