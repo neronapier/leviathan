@@ -2840,11 +2840,12 @@ impl Func {
             self.b.iter_mut().for_each(|b| if let FinB::Retorna { mas, .. } = &mut b.fin { mas.clear() });
         }
         // La pila de la x87 tiene que quedar equilibrada: si al volver hay algo en ella, es el resultado.
-        // Lo que dejó una función desconocida no cuenta mientras nadie lo pida.
+        // Lo que dejó una función desconocida no cuenta mientras nadie lo pida, salvo que aquí mismo se use: entonces es un real.
         let sts: Vec<[Id; 3]> = self.b.iter().filter_map(|b| if let FinB::Retorna { st, .. } = b.fin { Some(st) } else { None }).collect();
         let lleno = |s: &Self, x: &[Id; 3]| s.g.constante(x[2]) == Some(0);
+        let usados = if self.conv.arq.es_x86() { self.usados_con(&|e| e.usa(), &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() }) } else { FxHashSet::default() };
         let ajenos: FxHashSet<u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| match &e.1 {
-            Ef::Llamar { st, firma, .. } if firma.as_ref().is_none_or(|f| f.ret != Ret::Real80) => Some(st[0]),
+            Ef::Llamar { st, firma, .. } if firma.as_ref().is_none_or(|f| f.ret != Ret::Real80) && !usados.contains(&Nodo::Tmp(st[0])) => Some(st[0]),
             _ => None,
         }).collect();
         let resto = |s: &Self, i: Id| {

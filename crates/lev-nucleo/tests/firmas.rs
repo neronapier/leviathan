@@ -284,3 +284,14 @@ fn un_float_en_la_x87_no_es_un_double() {
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Flotante(32), "{c}");
 }
+/// `double f(double x) { double r = g(x); if (r > 0) errno = 1; return r; }`, sin conocer `g`: lo que se usa de ella es su
+/// resultado, y sigue en la x87 al volver.
+#[test]
+#[cfg(feature = "ampliado")]
+fn el_real_de_una_desconocida_que_se_usa_se_devuelve() {
+    let p = x86(&[&|a, _| {
+        a.sub(esp, 12).unwrap(); a.call(ecx).unwrap(); a.fld(st0).unwrap(); a.fstp(qword_ptr(0x50_0000)).unwrap(); a.add(esp, 12).unwrap(); a.ret().unwrap()
+    }]);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Real80, "{c}");
+}
