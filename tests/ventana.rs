@@ -480,7 +480,11 @@ fn sin_raton() {
     capturar(&mut h, "atajos");
     h.key_press(Key::Escape);
     h.run_steps(3);
-    for _ in 0..2 { h.key_press_modifiers(M::COMMAND, Key::W); h.run_steps(2); }
+    // El proyecto se cierra con el último programa.
+    h.key_press_modifiers(M::COMMAND, Key::PageUp);
+    h.run_steps(2);
+    h.key_press_modifiers(M::COMMAND, Key::W);
+    h.run_steps(2);
     h.get_by_label("Abrir programa");
 }
 
@@ -614,4 +618,62 @@ fn nombres_largos_y_cancelar() {
     h.key_press(eframe::egui::Key::Space);
     h.run_steps(4);
     capturar(&mut h, "largo_grafo");
+}
+
+/// Con muchos archivos y el elegido fuera de la vista, del filtro se pasa a la lista con el tabulador.
+#[test]
+fn lista_larga_con_teclado() {
+    use eframe::egui::{Key, Modifiers as M};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let r = d.path().join("muchos.asar");
+    // Un asar: cabecera con longitudes, JSON y los archivos detrás.
+    let archivos: Vec<(String, String)> = (0..120).map(|i| (format!("m{i:03}.js"), format!("exports.f{i} = function (a) {{ return a + {i} }};\n"))).collect();
+    let (mut pos, mut cuerpo, mut json) = (0, String::new(), vec![]);
+    for (n, t) in &archivos {
+        json.push(format!("\"{n}\":{{\"size\":{},\"offset\":\"{pos}\"}}", t.len()));
+        pos += t.len();
+        cuerpo += t;
+    }
+    let mut j = format!("{{\"files\":{{{}}}}}", json.join(",")).into_bytes();
+    let n = j.len() as u32;
+    while j.len() % 4 != 0 { j.push(0) }
+    let k = j.len() as u32;
+    let mut b: Vec<u8> = [4, k + 8, k + 4, n].iter().flat_map(|x| x.to_le_bytes()).collect();
+    b.extend(j);
+    b.extend(cuerpo.bytes());
+    std::fs::write(&r, b).unwrap();
+    let mut h = ventana(d.path().join("datos"), [960.0, 600.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(r, &ctx);
+    esperar(&mut h);
+    // El proyecto reúne los archivos.
+    for _ in 0..200 {
+        if h.state().archivos() > 50 { break }
+        h.key_press_modifiers(M::COMMAND, Key::PageDown);
+        h.run_steps(1);
+    }
+    assert!(h.state().archivos() > 50, "{}", h.state().archivos());
+    // Lejos del principio, y la lista otra vez arriba.
+    for _ in 0..60 { h.key_press_modifiers(M::COMMAND, Key::ArrowDown); h.run_steps(1); }
+    let antes = h.state().elegido().2;
+    h.hover_at(eframe::egui::pos2(100.0, 500.0));
+    h.event(eframe::egui::Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta: eframe::egui::vec2(0.0, 20000.0), phase: eframe::egui::TouchPhase::Move, modifiers: M::NONE, source: eframe::egui::MouseWheelSource::Wheel });
+    h.run_steps(30);
+    h.key_press_modifiers(M::COMMAND, Key::F);
+    h.run_steps(3);
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    capturar(&mut h, "lista_larga");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let uno = h.state().elegido().2;
+    assert!(uno.is_some() && uno != antes, "{uno:?}");
+    h.key_press(Key::End);
+    h.run_steps(3);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_ne!(h.state().elegido().2, uno, "Fin lleva a la última");
 }

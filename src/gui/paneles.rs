@@ -13,7 +13,7 @@ use lev_proyecto::proyecto::{Certeza, ClaseRelacion, Origen, Sujeto};
 use std::collections::HashSet;
 use std::sync::atomic::Ordering::Relaxed;
 
-fn lengua(p: &std::path::Path) -> Lengua {
+pub(super) fn lengua(p: &std::path::Path) -> Lengua {
     match p.extension().and_then(|e| e.to_str()) {
         Some("java" | "kt") => Lengua::Java,
         Some("cs") => Lengua::CSharp,
@@ -61,10 +61,12 @@ pub(super) fn lista(ui: &mut Ui, id: &str, n: usize, ir: Option<usize>, sel: Opt
         }
     }
     let o = area.show_rows(ui, ALTO, n, |ui, rango| {
+        // Si la suya no está a la vista, el tabulador entra por la primera que sí.
+        let parada = if rango.contains(&k) { k } else { rango.start };
         for i in rango {
             let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ALTO), Sense::hover());
-            let resp = ui.interact(r, base.with(i), if i == k { Sense::click() } else { Sense::CLICK });
-            if resp.clicked() { k = i }
+            let resp = ui.interact(r, base.with(i), if i == parada { Sense::click() } else { Sense::CLICK });
+            if resp.clicked() || resp.has_focus() { k = i }
             pinta(ui, i, resp);
         }
     });
@@ -79,6 +81,12 @@ fn suelta(ui: &mut Ui) -> egui::Response {
 /// Fila de lista: marca opcional, texto recortado y dato a la derecha.
 fn fila(ui: &mut Ui, resp: egui::Response, sel: bool, cat: Option<Cat>, texto: &str, dato: &str) -> egui::Response {
     fila_(ui, resp, sel, cat, texto, dato, false)
+}
+/// Lo que cabe de un nombre, contando desde el final, si no cabe entero.
+pub(super) fn el_final(ui: &Ui, texto: &str, hueco: f32) -> Option<String> {
+    let caben = (hueco / ui.painter().layout_no_wrap("0".into(), mono(), egui::Color32::WHITE).size().x) as usize;
+    let largo = texto.chars().count();
+    (largo > caben).then(|| format!("…{}", texto.chars().skip(largo + 1 - caben.max(1)).collect::<String>()))
 }
 /// `ruta`: si no cabe pierde el principio, porque lo que la distingue va al final.
 fn fila_(ui: &mut Ui, resp: egui::Response, sel: bool, cat: Option<Cat>, texto: &str, dato: &str, ruta: bool) -> egui::Response {
@@ -98,13 +106,13 @@ fn fila_(ui: &mut Ui, resp: egui::Response, sel: bool, cat: Option<Cat>, texto: 
     let fin = r.right() - 10.0 - d.size().x;
     ui.painter().galley(egui::pos2(fin, r.center().y - d.size().y / 2.0), d, q.tenue);
     let hueco = (fin - x - 10.0).max(20.0);
-    let caben = (hueco / ui.painter().layout_no_wrap("0".into(), mono(), q.texto).size().x) as usize;
-    let largo = texto.chars().count();
-    let visible = if ruta && largo > caben { format!("…{}", texto.chars().skip(largo + 1 - caben.max(1)).collect::<String>()) } else { texto.replace('\n', "↵") };
+    let final_ = if ruta { el_final(ui, texto, hueco) } else { None };
+    let sin_principio = final_.is_some();
+    let visible = final_.unwrap_or_else(|| texto.replace('\n', "↵"));
     let mut job = LayoutJob::single_section(visible, formato(q.texto));
     job.wrap = egui::text::TextWrapping::truncate_at_width(hueco);
     let g = ui.painter().layout_job(job);
-    let cortado = g.elided || ruta && largo > caben;
+    let cortado = g.elided || sin_principio;
     ui.painter().galley(egui::pos2(x, r.center().y - g.size().y / 2.0), g, q.texto);
     if cortado { resp.on_hover_text(texto.chars().take(600).collect::<String>()) } else { resp }
 }

@@ -35,6 +35,20 @@ const CLAVES_PY: &[&str] = &[
     "break", "continue", "lambda", "yield", "not", "and", "or", "is", "None", "True", "False", "self", "global", "async", "await", "del",
 ];
 const CLAVES_LUA: &[&str] = &["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "self", "then", "true", "until", "while"];
+fn claves(leng: Lengua) -> &'static [&'static str] {
+    match leng {
+        Lengua::C => CLAVES_C,
+        Lengua::Python => CLAVES_PY,
+        Lengua::JavaScript => CLAVES_JS,
+        Lengua::GDScript => CLAVES_GD,
+        Lengua::Lua => CLAVES_LUA,
+        _ => CLAVES_OO,
+    }
+}
+/// Palabra del lenguaje o tipo básico: no es nombre de nada del programa.
+pub fn del_lenguaje(leng: Lengua, p: &str) -> bool {
+    claves(leng).contains(&p) || leng != Lengua::Lua && TIPOS.contains(&p)
+}
 const TIPOS: &[&str] = &[
     "void", "int", "char", "short", "long", "float", "double", "bool", "boolean", "byte", "uint", "ulong", "ushort", "uchar", "longlong", "ulonglong",
     "unsigned", "signed", "size_t", "code", "word", "dword", "qword", "string", "String", "object", "decimal", "sbyte", "wchar_t",
@@ -81,14 +95,7 @@ pub fn colorear(l: &str, leng: Lengua, en_comentario: bool, q: &Paleta) -> Layou
         pon(&l[..fin], q.comentario);
         r = &l[fin..];
     }
-    let claves = match leng {
-        Lengua::C => CLAVES_C,
-        Lengua::Python => CLAVES_PY,
-        Lengua::JavaScript => CLAVES_JS,
-        Lengua::GDScript => CLAVES_GD,
-        Lengua::Lua => CLAVES_LUA,
-        _ => CLAVES_OO,
-    };
+    let claves = claves(leng);
     while let Some(c) = r.chars().next() {
         let hasta = |f: &dyn Fn(char) -> bool| r.find(|c| !f(c)).unwrap_or(r.len());
         let linea = if almohadilla { "#" } else if leng == Lengua::Lua { "--" } else { "//" };

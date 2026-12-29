@@ -360,7 +360,10 @@ impl App {
         let d = ui.painter().layout_job(j);
         let fin = r.right() - 10.0 - d.size().x;
         ui.painter().galley(en(fin, &d), d, q.tenue);
-        let n = recortado(ui, nombre, mono(), q.texto, fin - r.left() - 42.0);
+        // «com.empresa.cosa.Clase.metodo»: lo que distingue a uno de otro va al final.
+        let hueco = fin - r.left() - 42.0;
+        let nombre = super::paneles::el_final(ui, &nombre, hueco).unwrap_or(nombre);
+        let n = recortado(ui, nombre, mono(), q.texto, hueco);
         ui.painter().galley(en(r.left() + 32.0, &n), n, q.texto);
         resp.on_hover_ui(|ui| { ui.label(sitio(g, u.quien)); ui.label(RichText::new(format!("Relación {}: sale de {}", u.certeza.texto(), u.fuente.texto())).color(q.tenue)); })
     }

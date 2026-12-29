@@ -218,6 +218,10 @@ impl App {
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
+    /// Cuántos archivos tiene el programa que se ve.
+    pub fn archivos(&self) -> usize {
+        self.vista().map_or(0, |v| v.archivos.len())
+    }
     pub fn ocupada(&self) -> bool {
         self.tarea.is_some()
     }
@@ -628,7 +632,8 @@ impl App {
             (self.detalle, self.enfocar) = (Detalle::Buscar, Some("buscar"));
         }
         if k(M::COMMAND, Key::F) {
-            self.enfocar = Some("filtro");
+            // Con un solo archivo no hay lista que filtrar: se busca en él.
+            if self.vista().is_some_and(|v| v.programa().is_none() && v.archivos.len() < 2) { (self.detalle, self.enfocar) = (Detalle::Buscar, Some("buscar")) } else { self.enfocar = Some("filtro") }
         }
         if k(M::COMMAND, Key::O) {
             self.pedir_archivo(ctx);
@@ -765,6 +770,9 @@ impl App {
     fn cerrar(&mut self) {
         if self.doc >= self.vistas.len() { return }
         self.vistas.remove(self.doc);
+        // El proyecto reconstruido se va con el último de sus programas.
+        let quedan: Vec<PathBuf> = self.vistas.iter().map(|v| v.doc.dir.clone()).collect();
+        self.vistas.retain(|v| !matches!(&v.doc.contenido, Contenido::Proyecto { programas, .. } if !programas.iter().any(|d| quedan.contains(d))));
         self.historial.clear();
         (self.pos, self.error) = (0, None);
         self.elegir_doc(self.doc.min(self.vistas.len().saturating_sub(1)));
@@ -789,8 +797,9 @@ impl App {
     /// Los nombres de la línea elegida, de izquierda a derecha y sin repetir.
     fn mover_palabra(&mut self, paso: isize) {
         let Some(l) = self.linea.and_then(|i| self.abierta.as_ref()?.lineas.get(i)) else { return };
+        let leng = self.archivo.and_then(|k| self.vista()?.archivos.get(k)).map_or(codigo::Lengua::C, |p| paneles::lengua(p));
         let mut v: Vec<&str> = vec![];
-        for w in l.split(|c: char| !codigo::es_ident(c)).filter(|w| w.starts_with(|c: char| c.is_alphabetic() || c == '_')) { if !v.contains(&w) { v.push(w) } }
+        for w in l.split(|c: char| !codigo::es_ident(c)).filter(|w| w.starts_with(|c: char| c.is_alphabetic() || c == '_')) { if !v.contains(&w) && !codigo::del_lenguaje(leng, w) { v.push(w) } }
         if v.is_empty() { return }
         let k = self.palabra.as_deref().and_then(|p| v.iter().position(|w| *w == p));
         let k = k.map_or(if paso > 0 { 0 } else { v.len() - 1 }, |k| k.saturating_add_signed(paso).min(v.len() - 1));
