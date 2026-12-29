@@ -16,6 +16,8 @@ rayon = "1.12.0"
 rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+postcard = { version = "1.2.0", default-features = false, features = ["use-std"] }
+ruzstd = "0.9.1"
 sha2 = "0.11.3"
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 rustc-hash = "2"
@@ -36,6 +38,9 @@ lev-logica = { path = "crates/lev-logica" }
 lev-saturacion = { path = "crates/lev-saturacion" }
 lev-wasm = { path = "crates/lev-wasm" }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+
+[build-dependencies]
+sha2 = "0.11.3"
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -1,5 +1,7 @@
 //! Une el cargador (`lev-binario`) con el decompilador y el verificador (`lev-nucleo`).
-use crate::analisis::Control;
+use crate::analisis::{sha256, Control};
+use crate::correcciones::{self, Aplicables, Tipo as TipoC};
+use crate::memoria::{Consulta, DePrograma, Entrada, Paso, Responde};
 use crate::material;
 use crate::modelo::*;
 use lev_proyecto::material as m;
@@ -10,20 +12,24 @@ use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
 use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato};
 use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS64, APPLE64, ARM64_WIN, SYSV, WIN64, X86};
 use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
-use lev_nucleo::func::{Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
+use lev_nucleo::func::{Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Pedida, Ret};
 use lev_nucleo::generar::{generar, Nombres};
 use lev_nucleo::ir::{masc, Nodo};
-use lev_nucleo::programa::{construir_seguro, estabilizar};
+use lev_nucleo::programa::{construir_seguro, estabilizar_con, resumir, Resumen};
 use lev_nucleo::tipar::{self, tipar};
 use lev_nucleo::verificar::{comparar, Imagen};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::RwLock;
+use std::sync::{Arc, Mutex, RwLock};
 
-pub(crate) struct Prog {
+/// Lo que solo depende del archivo.
+pub(crate) struct Comun {
     pub(crate) bin: Binario,
     /// Ranura o trampolín -> importación.
     pub(crate) ranuras: FxHashMap<u64, usize>,
@@ -33,10 +39,92 @@ pub(crate) struct Prog {
     pub(crate) nombres: FxHashMap<u64, String>,
     pub(crate) importadas: Vec<String>,
     pub(crate) cadenas: FxHashMap<u64, usize>,
-    firmas: RwLock<FxHashMap<u64, Firma>>,
-    exigidos: RwLock<FxHashMap<u64, Ret>>,
     /// Lo que se sabe de un programa de Go; `None` en los demás.
     pub(crate) go: Option<crate::go::Programa>,
+}
+/// Lo que se deduce del programa entero o pide el usuario: cambia de un análisis a otro del mismo archivo.
+#[derive(Default)]
+struct Estado {
+    firmas: RwLock<FxHashMap<u64, Firma>>,
+    exigidos: RwLock<FxHashMap<u64, Ret>>,
+    pedidas: FxHashMap<u64, Pedida>,
+}
+/// Lo que ha preguntado un cálculo sobre el estado.
+#[derive(Default)]
+struct Preguntas {
+    hechas: FxHashSet<Consulta>,
+    v: Vec<(Consulta, u32)>,
+}
+/// Un programa y su estado. Todo lo que no está en `Comun` se responde por aquí y, si alguien vigila, queda anotado:
+/// quien añada algo que pueda cambiar entre análisis tiene que hacerlo pasar por una `Consulta`.
+pub(crate) struct Prog {
+    comun: Arc<Comun>,
+    estado: Arc<Estado>,
+    memoria: Arc<DePrograma>,
+    preguntas: Option<Mutex<Preguntas>>,
+    /// Función de la que no se cuenta lo que pide el usuario.
+    sin: Option<u64>,
+}
+impl Deref for Prog {
+    type Target = Comun;
+    fn deref(&self) -> &Comun {
+        &self.comun
+    }
+}
+fn codifica<T: Serialize>(clase: u8, x: &T) -> Vec<u8> {
+    postcard::to_extend(x, vec![clase]).expect("en memoria siempre se puede")
+}
+impl Prog {
+    fn con(comun: Arc<Comun>, memoria: Arc<DePrograma>, pedidas: FxHashMap<u64, Pedida>) -> Self {
+        // Los votos de quienes la llaman no cambian lo que ha dicho el usuario.
+        let exigidos = RwLock::new(pedidas.iter().filter_map(|(d, p)| Some((*d, p.ret?))).collect());
+        Prog { comun, estado: Arc::new(Estado { exigidos, pedidas, ..Default::default() }), memoria, preguntas: None, sin: None }
+    }
+    fn otra(&self, vigilar: bool, sin: Option<u64>) -> Self {
+        Prog { comun: self.comun.clone(), estado: self.estado.clone(), memoria: self.memoria.clone(), preguntas: vigilar.then(Default::default), sin }
+    }
+    fn anota(&self, c: Consulta, r: impl FnOnce() -> Vec<u8>) {
+        let Some(p) = &self.preguntas else { return };
+        let mut p = p.lock().unwrap_or_else(|e| e.into_inner());
+        if p.hechas.insert(c) {
+            let r = self.memoria.numero(r());
+            p.v.push((c, r));
+        }
+    }
+    /// Lo que se sabe de la firma de una función del programa, deducido o, si no se pudo, dicho por el usuario.
+    fn firma_propia(&self, d: u64) -> Option<Firma> {
+        self.estado.firmas.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned().map(|f| Firma { no_vuelve: f.no_vuelve || self.go.as_ref().is_some_and(|g| g.no_vuelve(d)), ..f })
+            .or_else(|| Some(Firma { nombre: self.funcion(d), ..self.go.as_ref()?.respaldo(d)? }))
+            .or_else(|| {
+                let p = self.estado.pedidas.get(&d)?;
+                Some(Firma { nombre: self.funcion(d), params: p.params.clone()?, ret: p.ret?, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: p.ret == Some(Ret::Entero(32)) })
+            })
+    }
+    fn exigido(&self, d: u64) -> Option<Ret> {
+        self.estado.exigidos.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned()
+    }
+    /// Deduce las firmas de todas las funciones, con lo que ya se sepa de otras veces.
+    fn estabilizar(&self, dirs: &[u64]) {
+        estabilizar_con(self, dirs, &|d| self.funcion(d), &self.estado.firmas, &self.estado.exigidos, &|d| self.resumen(d));
+    }
+    fn resumen(&self, d: u64) -> Option<Resumen> {
+        self.memoria.recordar(Paso::Resumen, d, [self.sin.is_some() as u8; 32], self, |p| resumir(p, d, p.funcion(d))).0
+    }
+}
+impl Responde for Prog {
+    fn respuesta(&self, c: Consulta) -> Vec<u8> {
+        match c {
+            Consulta::Firma(d) => codifica(0, &self.firma_propia(d)),
+            Consulta::Exigido(d) => codifica(1, &self.exigido(d)),
+            Consulta::Pedida(d) => codifica(2, &self.estado.pedidas.get(&d)),
+        }
+    }
+    fn vigilado(&self) -> Self {
+        self.otra(true, self.sin)
+    }
+    fn anotadas(self) -> Vec<(Consulta, u32)> {
+        self.preguntas.map(|p| p.into_inner().unwrap_or_else(|e| e.into_inner()).v).unwrap_or_default()
+    }
 }
 
 pub(crate) fn convenio(a: Abi) -> &'static Convenio {
@@ -116,7 +204,7 @@ fn es_stdcall(bin: &Binario, i: &lev_binario::Importacion) -> bool {
     bin.abi == Abi::Win32 && !["msvc", "ucrt", "vcruntime", "api-ms-win-crt", "crtdll", "cyg", "lib"].iter().any(|n| b.starts_with(n))
 }
 
-impl Prog {
+impl Comun {
     fn nuevo(bin: Binario) -> Self {
         let go = crate::go::Programa::nuevo(&bin);
         let conv = convenio(bin.abi);
@@ -144,7 +232,7 @@ impl Prog {
         importadas.iter().for_each(|n| { unico(n, 0); });
         let nombres = bin.funciones.iter().filter(|f| !trampolines.contains_key(&f.dir))
             .map(|f| (f.dir, unico(&f.nombre.clone().unwrap_or_else(|| format!("fun_{:x}", f.dir)), f.dir))).collect();
-        Prog {
+        Comun {
             ranuras: indice(|i| i.ranura),
             trampolines,
             protos,
@@ -152,11 +240,11 @@ impl Prog {
             importadas,
             cadenas: bin.cadenas.iter().enumerate().filter(|c| c.1.clase == ClaseCadena::C).map(|(k, c)| (c.dir, k)).collect(),
             bin,
-            firmas: RwLock::default(),
-            exigidos: RwLock::default(),
             go,
         }
     }
+}
+impl Prog {
     /// Memoria que nadie cambia después de cargar el programa. En la GOT solo escribe el cargador;
     /// las ranuras de importación no cuentan, porque su valor no se conoce.
     pub(crate) fn fija(&self, d: u64) -> bool {
@@ -175,8 +263,11 @@ impl Entorno for Prog {
         match self.trampolines.get(&d) {
             Some(k) => self.protos[*k].clone(),
             None if let Some(f) = self.go.as_ref().and_then(|g| g.firma(d)) => Some(Firma { nombre: self.funcion(d), ..f }),
-            None => self.firmas.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned().map(|f| Firma { no_vuelve: f.no_vuelve || self.go.as_ref().is_some_and(|g| g.no_vuelve(d)), ..f })
-                .or_else(|| Some(Firma { nombre: self.funcion(d), ..self.go.as_ref()?.respaldo(d)? })),
+            None => {
+                let f = self.firma_propia(d);
+                self.anota(Consulta::Firma(d), || codifica(0, &f));
+                f
+            }
         }
     }
     fn importada(&self, r: u64) -> Option<Firma> {
@@ -214,7 +305,15 @@ impl Entorno for Prog {
         self.go.as_ref()?.duda(d)
     }
     fn retorno_exigido(&self, d: u64) -> Option<Ret> {
-        self.exigidos.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned()
+        let r = self.exigido(d);
+        self.anota(Consulta::Exigido(d), || codifica(1, &r));
+        r
+    }
+    fn pedida(&self, d: u64) -> Option<Pedida> {
+        if self.sin == Some(d) { return None }
+        let r = self.estado.pedidas.get(&d);
+        self.anota(Consulta::Pedida(d), || codifica(2, &r));
+        r.cloned()
     }
 }
 impl Imagen for Prog {
@@ -369,114 +468,255 @@ fn lineas(origen: Vec<(usize, u64)>) -> Vec<Linea> {
     origen.into_iter().for_each(|(n, d)| l.entry(n).or_default().push(hexa(d)));
     l.into_iter().map(|(n, dirs)| Linea { n, dirs }).collect()
 }
+/// Lo que el usuario dice de cómo se declara el parámetro `k`.
+type Fijos = Vec<(usize, TipoC)>;
+
 /// La función escrita con los tipos recuperados. `None` si no hay nada que cambiar, o si lo escrito no pasa las
-/// mismas comprobaciones que `antes` con al menos el mismo nivel: entonces se queda como estaba.
-fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, antes: &Informe, op: &Opciones) -> Option<(FuncionC, Informe)> {
+/// mismas comprobaciones que `antes` con al menos el mismo nivel: entonces se queda como estaba. El último dato dice si
+/// se declara como quiere el usuario.
+fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::Tipos, fijos: &Fijos, antes: &Informe, op: &Opciones) -> Option<(FuncionC, Informe, bool)> {
     catch_unwind(AssertUnwindSafe(|| {
-        let n = tipar(c, d, ts, true)?;
-        let mut f = construir_seguro(p, d).ok()?;
-        if op.saturar { saturada(&mut f).ok()? }
-        let vale = |n: FuncionC| {
-            let mut i = Informe::nuevo(antes.nombre.clone(), d, Ok(comparar(p, d, &f, &n, op.entradas as u64)), op);
-            if antes.nivel == Nivel::N3 { i.demostrada(demostrar(p, &f, &n)) }
-            (!i.diverge && i.nivel >= antes.nivel).then_some((n, i))
+        let vale = |n: FuncionC, suyo: bool| {
+            let i = comprobar(p, &n, d, antes, op)?;
+            (!i.diverge && i.nivel >= antes.nivel).then_some((n, i, suyo))
         };
+        if !fijos.is_empty() {
+            for para in [true, false] {
+                let mut n = tipar(c, d, ts, para).unwrap_or_else(|| c.clone());
+                if fijos.iter().all(|(k, t)| fijar(&mut n, *k, t)) && let Some(x) = vale(n, true) { return Some(x) }
+            }
+        }
         // Si los bucles reescritos no se dejan comprobar igual de bien, al menos los campos.
-        vale(n).or_else(|| vale(tipar(c, d, ts, false)?))
+        vale(tipar(c, d, libres, true)?, false).or_else(|| vale(tipar(c, d, libres, false)?, false))
     })).ok()?
+}
+/// Declara un parámetro como dice el usuario; falso si no se puede.
+fn fijar(c: &mut FuncionC, k: usize, t: &TipoC) -> bool {
+    let Some((n, _)) = c.params.get(k).cloned() else { return false };
+    let hay = c.punteros.iter().find(|p| p.0 == n).map(|p| p.1.clone());
+    match t {
+        TipoC::Valor(Ty::F(w)) => c.params[k].1 == Ty::F(*w),
+        TipoC::Valor(t) => lev_nucleo::fijar::declarar(c, &n, *t),
+        TipoC::Puntero => hay.is_some() || lev_nucleo::fijar::apuntar(c, &n, "void *"),
+        TipoC::Elementos(t) => { let t = format!("{} *", t.nombre()); hay.as_deref().map_or_else(|| lev_nucleo::fijar::apuntar(c, &n, &t), |h| h == t) }
+        // La estructura la ponen los tipos recuperados, que ya saben que es suya.
+        TipoC::Estructura(_) => hay.is_some_and(|h| h.starts_with("struct ")),
+        TipoC::Vacio => false,
+    }
+}
+/// Comprueba un C ya con tipos. Los nombres de las estructuras y de sus campos no dicen nada al verificador, así que se
+/// comprueba con otros fijos: que cambien, o que se numeren de otra forma, no obliga a repetirlo.
+fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, op: &Opciones) -> Option<Informe> {
+    let mut n = n.clone();
+    let mut vistas: FxHashMap<String, Arc<str>> = FxHashMap::default();
+    lev_nucleo::fijar::renombrar_tipos(&mut n, &mut |t| {
+        let k = vistas.len();
+        t.starts_with("struct ").then(|| vistas.entry(t.into()).or_insert_with(|| format!("struct t{k}").into()).clone())
+    }, &|_, d| Some(format!("campo_{d:x}").into()));
+    let demuestra = antes.nivel == Nivel::N3;
+    let clave = Sha256::digest(codifica(demuestra as u8, &n)).into();
+    p.memoria.recordar(Paso::Comprobar, d, clave, p, |p| {
+        catch_unwind(AssertUnwindSafe(|| {
+            let mut f = construir_seguro(p, d).ok()?;
+            if op.saturar { saturada(&mut f).ok()? }
+            let mut i = Informe::nuevo(antes.nombre.clone(), d, Ok(comparar(p, d, &f, &n, op.entradas as u64)), op);
+            if demuestra { i.demostrada(demostrar(p, &f, &n)) }
+            Some(i)
+        })).ok()?
+    }).0
+}
+
+/// Lo que se obtiene de una función sin contar con los tipos de las demás.
+#[derive(Serialize, Deserialize)]
+struct Hecha {
+    fun: Funcion,
+    inf: Informe,
+    /// Cadenas que cita.
+    usa: Vec<u64>,
+    proto: String,
+    mat: m::Funcion,
+    /// Datos que cita por su nombre.
+    citados: BTreeSet<u64>,
+    arbol: Option<FuncionC>,
+}
+fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
+    let mut fun = Funcion { id: p.funcion(d), nombre: p.bin.funcion(d).and_then(|f| f.nombre.clone()).unwrap_or_else(|| p.funcion(d)), dir: d, ..Default::default() };
+    let mut usa: Vec<u64> = vec![];
+    let mut proto = format!("uint64_t {}();", p.funcion(d));
+    let mut mat = m::Funcion { dir: d, nombre: p.funcion(d), estado: m::EstadoTexto::Parcial, ..Default::default() };
+    let mut citados = BTreeSet::new();
+    let mut prueba = None;
+    let mut arbol = None;
+    let r = construir_seguro(p, d).and_then(|mut f| {
+        if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
+        // Va antes que todo lo demás: el C, las referencias y el verificador ven la misma función.
+        if op.saturar {
+            saturada(&mut f)?;
+        }
+        (fun.instrucciones, fun.bloques_basicos) = instrucciones(p, &f);
+        fun.tam = f.instrucciones.values().map(|i| i.len() as u64).sum();
+        fun.refs = referencias(p, &f);
+        usa = (0..f.g.tam() as u32).filter_map(|i| if let Nodo::Const(c) = f.g.n(lev_nucleo::ir::Id(i)) { Some(c) } else { None }).filter(|c| p.cadenas.contains_key(c)).collect();
+        catch_unwind(AssertUnwindSafe(|| {
+            let v = material::Vista::nueva(p, datos, &f);
+            mat = material::funcion(p, &v, &f);
+            mat.saltos_sin_resolver = f.b.iter().filter(|b| matches!(b.fin, FinB::Indirecto { .. })).map(|b| b.dir.0).collect();
+            let c = generar(&f, &v)?;
+            citados = v.citados.take();
+            proto = c.prototipo();
+            let r = comparar(p, d, &f, &c, op.entradas as u64);
+            if op.demostrar {
+                prueba = Some(demostrar(p, &f, &c));
+            }
+            arbol = Some(c);
+            Ok(r)
+        })).unwrap_or_else(|_| Err("fallo interno al generar o comparar".into()))
+    });
+    let r = match r {
+        Ok(r) => Ok(r),
+        Err(e) => { fun.error = Some(e.clone()); Err(e) }
+    };
+    let mut inf = Informe::nuevo(fun.nombre.clone(), d, r, op);
+    if let Some(x) = prueba {
+        inf.demostrada(x);
+    }
+    // Lo que el verificador da por incorrecto no se compila: queda como comentario.
+    mat.estado = if arbol.is_some() && !inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial };
+    mat.origen_nombre = if p.bin.funcion(d).is_some_and(|f| f.nombre.is_some()) { m::OrigenNombre::Real } else { m::OrigenNombre::Inventado };
+    mat.fuente = p.bin.depuracion.as_ref().and_then(|x| x.archivos.get(x.funcion(d)?.archivo? as usize).cloned());
+    Hecha { fun, inf, usa, proto, mat, citados, arbol }
+}
+
+/// Las firmas del usuario que el código admite.
+struct Firmas {
+    /// Programa con todas ellas puestas.
+    p: Prog,
+    /// Programa solo con las que se han podido comprobar, si hay alguna que no.
+    seguro: Option<Prog>,
+    /// Las que no se aplican, y por qué.
+    fallidas: BTreeMap<u64, String>,
+}
+/// Pone las firmas del usuario y separa las que el código contradice (no se aplican) y las que no se pueden comprobar.
+fn firmar(comun: Comun, memoria: Arc<DePrograma>, dirs: &[u64], a: &Aplicables) -> Firmas {
+    let comun = Arc::new(comun);
+    let mut fallidas = a.fallidas.clone();
+    let mut pedidas: FxHashMap<u64, Pedida> = a.firmas.iter().map(|(d, x)| (*d, x.1.clone())).collect();
+    let p = loop {
+        let p = Prog::con(comun.clone(), memoria.clone(), pedidas.clone());
+        p.estabilizar(dirs);
+        let mal: Vec<(u64, &str)> = a.firmas.iter().filter(|x| pedidas.contains_key(x.0)).filter_map(|(d, (c, q))| {
+            let f = p.resumen(*d)?.firma;
+            if f.variadica { Some((*d, "la función recibe argumentos variables")) }
+            else if Some(&f.params) != q.params.as_ref() { Some((*d, "el código usa parámetros que no están en ella, o de otro tamaño")) }
+            else if !c.devuelve(f.ret) { Some((*d, "el código no devuelve eso")) }
+            else { None }
+        }).collect();
+        if mal.is_empty() { break p }
+        for (d, m) in mal { pedidas.remove(&d); fallidas.insert(d, m.into()); }
+    };
+    // Añadir un parámetro que no se usa, o devolver más de lo que se creía, lo comprueba la propia función. Devolver
+    // menos, o de otra forma, es algo que solo dice el usuario.
+    let dudosas: Vec<u64> = pedidas.keys().copied().filter(|d| match (p.resumen(*d), p.otra(false, Some(*d)).resumen(*d)) {
+        (Some(a), Some(b)) => a.firma.ret != b.firma.ret && !matches!((b.firma.ret, a.firma.ret), (Ret::Nada, Ret::Entero(_)) | (Ret::Entero(_), Ret::Entero(64))),
+        _ => true,
+    }).collect();
+    let seguro = (!dudosas.is_empty()).then(|| {
+        dudosas.iter().for_each(|d| { pedidas.remove(d); });
+        let q = Prog::con(comun.clone(), memoria.clone(), pedidas);
+        q.estabilizar(dirs);
+        q
+    });
+    Firmas { p, seguro, fallidas }
 }
 
 /// Decompila y verifica todas las funciones, repartidas entre todos los núcleos.
 pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Result<(Programa, Vec<Informe>, Vec<String>)> {
     ctl.fijar(format!("Cargando {nombre}"), 0)?;
     let bin = lev_binario::cargar(b).map_err(|e| anyhow!(e))?;
-    let p = Prog::nuevo(bin);
-    let dirs: Vec<u64> = p.bin.funciones.iter().map(|f| f.dir).filter(|d| p.nombres.contains_key(d) && p.codigo(*d).is_some()).collect();
+    let comun = Comun::nuevo(bin);
+    let dirs: Vec<u64> = comun.bin.funciones.iter().map(|f| f.dir).filter(|d| comun.nombres.contains_key(d) && comun.bin.region(*d).is_some_and(|r| r.x && *d - r.dir < r.datos.len() as u64)).collect();
     if dirs.is_empty() {
         bail!("no se encontró ninguna función");
     }
+    let huella = sha256(b);
+    let sesion = ctl.sesion();
+    let memoria = sesion.memoria.de(&huella);
+    memoria.empezar();
+    let conv = convenio(comun.bin.abi);
+    let largo = if conv.ptr == 32 || matches!(comun.bin.formato, Formato::Pe | Formato::Coff) { 32 } else { 64 };
+    let suyo = Aplicables::nuevo(&sesion.correcciones.de(&huella), comun.go.as_ref().map_or(conv, |g| g.interna), largo, |d| comun.nombres.contains_key(&d));
     ctl.fijar(format!("Deduciendo las firmas de {nombre}"), 0)?;
-    estabilizar(&p, &dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    let Firmas { p, seguro, fallidas } = firmar(comun, memoria.clone(), &dirs, &suyo);
+    ctl.comprobar()?;
     let datos = material::Datos::nuevo(&p, b);
     ctl.fijar(format!("Decompilando y verificando {nombre}"), dirs.len())?;
     let hechas: Vec<_> = dirs.par_iter().map(|&d| {
         if ctl.cancelar.load(Relaxed) {
             return None;
         }
-        let mut fun = Funcion { id: p.funcion(d), nombre: p.bin.funcion(d).and_then(|f| f.nombre.clone()).unwrap_or_else(|| p.funcion(d)), dir: d, ..Default::default() };
-        let mut usa: Vec<u64> = vec![];
-        let mut proto = format!("uint64_t {}();", p.funcion(d));
-        let mut mat = m::Funcion { dir: d, nombre: p.funcion(d), estado: m::EstadoTexto::Parcial, ..Default::default() };
-        let mut citados = BTreeSet::new();
-        let mut prueba = None;
-        let mut arbol = None;
-        let r = construir_seguro(&p, d).and_then(|mut f| {
-            if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
-            // Va antes que todo lo demás: el C, las referencias y el verificador ven la misma función.
-            if op.saturar {
-                saturada(&mut f)?;
-            }
-            (fun.instrucciones, fun.bloques_basicos) = instrucciones(&p, &f);
-            fun.tam = f.instrucciones.values().map(|i| i.len() as u64).sum();
-            fun.refs = referencias(&p, &f);
-            usa = (0..f.g.tam() as u32).filter_map(|i| if let Nodo::Const(c) = f.g.n(lev_nucleo::ir::Id(i)) { Some(c) } else { None }).filter(|c| p.cadenas.contains_key(c)).collect();
-            catch_unwind(AssertUnwindSafe(|| {
-                let v = material::Vista::nueva(&p, &datos, &f);
-                mat = material::funcion(&p, &v, &f);
-                mat.saltos_sin_resolver = f.b.iter().filter(|b| matches!(b.fin, FinB::Indirecto { .. })).map(|b| b.dir.0).collect();
-                let c = generar(&f, &v)?;
-                citados = v.citados.take();
-                proto = c.prototipo();
-                let r = comparar(&p, d, &f, &c, op.entradas as u64);
-                if op.demostrar {
-                    prueba = Some(demostrar(&p, &f, &c));
-                }
-                arbol = Some(c);
-                Ok(r)
-            })).unwrap_or_else(|_| Err("fallo interno al generar o comparar".into()))
-        });
-        let r = match r {
-            Ok(r) => Ok(r),
-            Err(e) => { fun.error = Some(e.clone()); Err(e) }
-        };
-        let mut inf = Informe::nuevo(fun.nombre.clone(), d, r, op);
-        if let Some(x) = prueba {
-            inf.demostrada(x);
-        }
+        let r = memoria.recordar(Paso::Base, d, [0; 32], &p, |p| hacer(p, &datos, d, op));
         ctl.hechas.fetch_add(1, Relaxed);
-        // Lo que el verificador da por incorrecto no se compila: queda como comentario.
-        mat.estado = if arbol.is_some() && !inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial };
-        mat.origen_nombre = if p.bin.funcion(d).is_some_and(|f| f.nombre.is_some()) { m::OrigenNombre::Real } else { m::OrigenNombre::Inventado };
-        mat.fuente = p.bin.depuracion.as_ref().and_then(|x| x.archivos.get(x.funcion(d)?.archivo? as usize).cloned());
-        Some((fun, inf, usa, proto, mat, citados, arbol))
+        Some(r)
     }).collect();
     ctl.comprobar()?;
     let mut usos: FxHashMap<u64, Vec<String>> = FxHashMap::default();
     let (mut funciones, mut informes) = (vec![], vec![]);
-    let mut hechas: Vec<_> = hechas.into_iter().flatten().collect();
-    let mats: Vec<m::Funcion> = hechas.iter_mut().map(|h| std::mem::take(&mut h.4)).collect();
-    let citados: BTreeSet<u64> = hechas.iter_mut().flat_map(|h| std::mem::take(&mut h.5)).collect();
+    let (mut hechas, entradas): (Vec<Hecha>, Vec<Arc<Entrada>>) = hechas.into_iter().flatten().unzip();
+    let mats: Vec<m::Funcion> = hechas.iter_mut().map(|h| std::mem::take(&mut h.mat)).collect();
+    let citados: BTreeSet<u64> = hechas.iter_mut().flat_map(|h| std::mem::take(&mut h.citados)).collect();
     // Segunda pasada: con lo que hace cada función se sabe qué hay detrás de los punteros.
     let vacia = material::Globales::default();
     let mut previa = material::unidad(&p, &datos, nombre, mats, &vacia, String::new());
+    // Un campo o un tipo no se pueden llamar como una función: el texto no los distinguiría.
+    let propios: FxHashSet<&str> = p.nombres.values().chain(&p.importadas).map(|n| n.as_str()).collect();
+    let mut de_tipos = suyo.tipos.clone();
+    de_tipos.nombres.retain(|n| !propios.contains(n.1.as_str()));
+    de_tipos.campos.retain(|n| !propios.contains(n.2.as_str()));
+    de_tipos.apuntan.retain(|x| !fallidas.contains_key(&x.0));
+    previa.correccion = de_tipos.clone();
     let tipos = lev_proyecto::tipos_de(&previa);
     let mats = std::mem::take(&mut previa.funciones);
     drop(previa);
-    let ts = para_tipar(&tipos);
+    let libres = para_tipar(&tipos);
+    let mut ts = para_tipar(&tipos);
+    let mut fijos: FxHashMap<u64, Fijos> = FxHashMap::default();
+    for (d, (c, _)) in suyo.firmas.iter().filter(|x| !fallidas.contains_key(x.0)) {
+        for (k, (t, _)) in c.params.iter().enumerate() {
+            if let TipoC::Elementos(t) = t { ts.elementos.insert((*d, k), *t); }
+            fijos.entry(*d).or_default().push((k, t.clone()));
+        }
+    }
     ctl.fijar(format!("Aplicando los tipos recuperados en {nombre}"), hechas.len())?;
+    let ninguno = vec![];
     let usa_tipos = hechas.par_iter_mut().map(|h| {
         if ctl.cancelar.load(Relaxed) { return false }
         ctl.hechas.fetch_add(1, Relaxed);
-        if h.1.diverge { return false }
-        let Some((c, i)) = h.6.as_ref().and_then(|c| con_tipos(&p, c, h.0.dir, &ts, &h.1, op)) else { return false };
-        (h.3, h.1, h.6) = (c.prototipo(), i, Some(c));
-        true
+        let d = h.fun.dir;
+        let mios = fijos.get(&d).unwrap_or(&ninguno);
+        let r = if h.inf.diverge { None } else { h.arbol.as_ref().and_then(|c| con_tipos(&p, c, d, &ts, &libres, mios, &h.inf, op)) };
+        let aplicados = mios.is_empty() || r.as_ref().is_some_and(|r| r.2);
+        let cambia = r.is_some();
+        if let Some((c, i, _)) = r { (h.proto, h.inf, h.arbol) = (c.prototipo(), i, Some(c)) }
+        if !aplicados { h.inf.correcciones.push("los tipos de los parámetros que ha puesto el usuario no se aplican: con ellos el C no pasa las mismas comprobaciones".into()) }
+        cambia
     }).reduce(|| false, |a, b| a | b);
     ctl.comprobar()?;
+    // Las marcas de lo corregido, y el tope de lo que no se ha podido comprobar.
+    hechas.par_iter_mut().zip(&entradas).for_each(|(h, e)| {
+        let d = h.fun.dir;
+        if let Some(m) = fallidas.get(&d) {
+            h.inf.correcciones.push(format!("la firma que ha puesto el usuario no se aplica: {m}"));
+        } else if let Some((c, _)) = suyo.firmas.get(&d) {
+            h.inf.correcciones.push(format!("firma puesta por el usuario: {}", c.escribir(&h.fun.id)));
+        }
+        if let Some(s) = &seguro && e.lecturas.iter().any(|(c, r)| memoria.numero(s.respuesta(*c)) != *r) {
+            correcciones::limitar(&mut h.inf, "depende de una firma que ha puesto el usuario y que no se ha podido comprobar");
+        }
+    });
     // Se escribe al final: hay que saber cómo ha quedado declarado lo que se llama.
     let declaradas: FxHashMap<u64, Vec<Option<std::sync::Arc<str>>>> = hechas.iter().filter_map(|h| {
-        let c = h.6.as_ref().filter(|c| !c.variadica)?;
-        Some((h.0.dir, c.params.iter().map(|(n, _)| c.punteros.iter().find(|x| x.0 == *n).map(|x| x.1.clone())).collect()))
+        let c = h.arbol.as_ref().filter(|c| !c.variadica)?;
+        Some((h.fun.dir, c.params.iter().map(|(n, _)| c.punteros.iter().find(|x| x.0 == *n).map(|x| x.1.clone())).collect()))
     }).collect();
     let hilo = datos_de_hilo(b);
     // Sin datos propios, FS sigue señalando a los de la biblioteca de C.
@@ -487,22 +727,22 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         match a { Dest::Func(d, _) => declaradas.get(d), _ => None }.map_or(Param::Libre, |v| v.get(k).cloned().flatten().map_or(Param::Entero, Param::Puntero))
     };
     // La firma con que la llaman las demás vale también para la que no se da por buena.
-    let definiciones: Vec<String> = hechas.iter().map(|h| h.6.as_ref().map_or(String::new(), |c| c.definicion())).collect();
+    let definiciones: Vec<String> = hechas.iter().map(|h| h.arbol.as_ref().map_or(String::new(), |c| c.definicion())).collect();
     let del_runtime = p.go.as_ref().map(|g| g.llamadas(|d| p.funcion(d))).unwrap_or_default();
-    hechas.par_iter_mut().for_each(|h| if let Some(mut c) = h.6.take() {
+    hechas.par_iter_mut().for_each(|h| if let Some(mut c) = h.arbol.take() {
         c.base_hilo = base_hilo.clone();
         let (texto, origen) = c.escribir_con_origen(&firmas);
         // Lo que Go conserva de la función va delante, en un comentario.
-        let nota = p.go.as_ref().and_then(|g| g.comentario(h.0.dir)).unwrap_or_default();
+        let nota = p.go.as_ref().and_then(|g| g.comentario(h.fun.dir)).unwrap_or_default();
         let texto = p.go.as_ref().map_or_else(|| texto.clone(), |g| g.anota(&p.bin, &del_runtime, &texto));
         let salto = nota.matches('\n').count();
-        (h.0.c, h.0.lineas) = (Some(nota + &texto), lineas(origen.into_iter().map(|(n, d)| (n + salto, d)).collect()));
+        (h.fun.c, h.fun.lineas) = (Some(nota + &texto), lineas(origen.into_iter().map(|(n, d)| (n + salto, d)).collect()));
     });
     ctl.comprobar()?;
-    let textos: Vec<&str> = hechas.iter().filter_map(|h| h.0.c.as_deref()).collect();
+    let textos: Vec<&str> = hechas.iter().filter_map(|h| h.fun.c.as_deref()).collect();
     let mut glob = material::globales(&p, &datos, &citados, &textos, &mats, &dirs.iter().copied().collect());
     drop(textos);
-    if let Some(d) = hilo.filter(|_| hechas.iter().any(|h| h.0.c.as_ref().is_some_and(|c| c.contains("datos_hilo")))) {
+    if let Some(d) = hilo.filter(|_| hechas.iter().any(|h| h.fun.c.as_ref().is_some_and(|c| c.contains("datos_hilo")))) {
         glob.declaraciones += &format!("\n/* Datos propios de cada hilo; al final está la base que usa el código. */\nextern {};\n", d.declaracion);
         glob.definiciones += &format!("\n{}\n", d.definicion);
         glob.datos.push(d);
@@ -511,13 +751,13 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let mut cabecera = cabecera;
     // Destinos de llamada que no figuran como función: el arranque de la tabla de enlace, sobre todo.
     let propias: FxHashSet<u64> = dirs.iter().copied().collect();
-    let ajenas: BTreeSet<&str> = hechas.iter().flat_map(|h| &h.0.refs).filter(|r| !r.externa && !propias.contains(&r.dir)).map(|r| &r.nombre[..]).collect();
+    let ajenas: BTreeSet<&str> = hechas.iter().flat_map(|h| &h.fun.refs).filter(|r| !r.externa && !propias.contains(&r.dir)).map(|r| &r.nombre[..]).collect();
     ajenas.into_iter().for_each(|n| cabecera += &format!("uint64_t {n}();\n"));
     let preludio = cabecera.clone();
     if usa_tipos { cabecera += &format!("\n{}", lev_proyecto::declarar_tipos(&tipos, true)) }
     cabecera += "\n/* Funciones del programa */\n";
     let mut fs = vec![];
-    for (((mut f, i, usa, proto, ..), mut mat), definicion) in hechas.into_iter().zip(mats).zip(definiciones) {
+    for ((Hecha { fun: mut f, inf: i, usa, proto, .. }, mut mat), definicion) in hechas.into_iter().zip(mats).zip(definiciones) {
         f.c = f.c.map(|c| material::aclarar(&c, &glob));
         mat.texto = f.c.clone().unwrap_or_default();
         if !definicion.is_empty() { mat.firma = definicion }
@@ -530,7 +770,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         informes.push(i);
     }
     let b = &p.bin;
-    let programa = Programa {
+    let mut programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
         lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", _ => "ARM64" }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
@@ -539,8 +779,16 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         funciones,
         cabecera,
         datos: glob.definiciones.clone(),
-        unidad: Some(Box::new(m::Unidad { usa_tipos, ..material::unidad(&p, &datos, nombre, fs, &glob, preludio) })),
+        huella,
+        largo,
+        sin_firmas: p.go.as_ref().map(|_| "Las firmas de Go salen del propio programa y no se corrigen.".into()),
+        tipos,
+        // El primero de cada dirección que no es el bloque entero.
+        globales: glob.datos.iter().filter(|d| d.definicion.is_empty()).map(|d| Simbolo { nombre: d.nombre.clone(), dir: d.dir }).collect(),
+        unidad: Some(Box::new(m::Unidad { usa_tipos, correccion: de_tipos, ..material::unidad(&p, &datos, nombre, fs, &glob, preludio) })),
     };
+    let params = suyo.firmas.iter().filter(|x| !fallidas.contains_key(x.0)).map(|(d, (c, _))| (*d, c.params.iter().map(|x| x.1.clone()).collect())).collect();
+    correcciones::nombrar(&mut programa, &mut informes, &suyo, &params);
     let mut notas = p.bin.notas.clone();
     if let Some(g) = &p.go { notas.extend(g.datos.notas.iter().cloned()) }
     notas.extend(glob.notas);
