@@ -167,13 +167,14 @@ fn reenviar_una_llamada_no_descarta_un_real() {
 }
 
 /// Un programa de ARM64: cada función, con sus instrucciones ya codificadas.
-fn arm64(funs: &[&[u32]], exportada: Option<usize>) -> Prog {
+fn arm64(funs: &[&[u32]], exportada: Option<usize>) -> Prog { palabras(funs, exportada, &AAPCS64) }
+fn palabras(funs: &[&[u32]], exportada: Option<usize>, conv: &'static Convenio) -> Prog {
     let (mut cod, mut dirs) = (vec![], vec![]);
     for f in funs {
         dirs.push(BASE + cod.len() as u64);
         f.iter().for_each(|i| cod.extend(i.to_le_bytes()));
     }
-    let p = Prog { cod, exportada: exportada.map(|k| dirs[k]), dirs, firmas: Default::default(), exigidos: Default::default(), conv: &AAPCS64 };
+    let p = Prog { cod, exportada: exportada.map(|k| dirs[k]), dirs, firmas: Default::default(), exigidos: Default::default(), conv };
     assert!(estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos) < 50);
     p
 }
@@ -319,4 +320,14 @@ fn llamada_final_por_una_tabla_de_funciones() {
     let p = arm64(&[&[0xd2a00809, 0x91006129, 0xf860792a, 0xaa0103e0, 0xd61f0140, 0xd503201f], &[0x400028, 0, 0x400030, 0], &[0x8b000000, RET], &[0xcb0003e0, RET]], None);
     let (f, c) = texto(&p, 0);
     assert!(!f.dudas.contains(SALTO_ABIERTO) && !c.contains("trap"), "{:?}\n{c}", f.dudas);
+}
+const O32: lev_nucleo::mips::Modo = lev_nucleo::mips::Modo { x64: false, mayor: false, fr: false, nan2008: false };
+/// Quien llama solo usa media palabra de un `double`: recogerlo en un `float` convertiría su valor.
+#[test]
+fn media_palabra_de_un_double_no_lo_convierte() {
+    // add.d $f0, $f12, $f12; jr $31; nop. Y: bal f0; nop; sw de $f0 en 0x500000.
+    let p = palabras(&[&[0x462c6000, 0x03e00008, 0], &[0x27bdffe0, 0xafbf001c, 0x0411fffa, 0, 0x3c020050, 0xe4400000, 0x8fbf001c, 0x03e00008, 0x27bd0020]], None, de_mips(O32, false));
+    assert_eq!(texto(&p, 0).0.ret, Ret::Flotante(64));
+    let (_, c) = texto(&p, 1);
+    assert!(c.contains("double r"), "{c}");
 }
