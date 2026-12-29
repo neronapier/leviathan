@@ -331,3 +331,18 @@ fn media_palabra_de_un_double_no_lo_convierte() {
     let (_, c) = texto(&p, 1);
     assert!(c.contains("double r"), "{c}");
 }
+/// En o32 un `float` deja como estaba la otra mitad de $f0: nadie la ha puesto, así que no es un `double`.
+#[test]
+fn media_palabra_de_f0_es_un_float() {
+    let conv = de_mips(O32, false);
+    // mul.s $f0, $f12, $f12; jr $31; nop
+    let cuadrado: &[u32] = &[0x460c6002, 0x03e00008, 0];
+    let (f, c) = texto(&palabras(&[cuadrado], None, conv), 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    // Tras una llamada, la otra mitad es la que ella dejara: bal f0; nop; add.s $f0, $f0, $f0.
+    let (f, c) = texto(&palabras(&[cuadrado, &[0x27bdffe0, 0xafbf001c, 0x0411fffa, 0, 0x46000000, 0x8fbf001c, 0x03e00008, 0x27bd0020]], None, conv), 1);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    // Pero cambiar la mitad baja de un `double` propio no lo convierte: mov.d $f0, $f12; mtc1 $0, $f0; jr $31; nop.
+    let (f, c) = texto(&palabras(&[&[0x46206006, 0x44800000, 0x03e00008, 0]], None, conv), 0);
+    assert_eq!(f.ret, Ret::Flotante(64), "{c}");
+}

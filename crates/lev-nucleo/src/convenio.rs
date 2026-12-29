@@ -405,6 +405,10 @@ impl Convenio {
     pub fn real_alto(&self) -> bool {
         matches!(self.arq, Arq::Sparc(_))
     }
+    /// ¿Un `float` ocupa la mitad baja de un registro de los reales y deja la otra como estaba? En o32, donde van por parejas.
+    pub fn real_bajo(&self) -> bool {
+        matches!(self.arq, Arq::Mips(Modo { x64: false, .. })) && self.flot.is_some()
+    }
     /// ¿Es volver ir a `a`, con lo que había al entrar en el registro de enlace? En SPARC contiene la dirección de la llamada:
     /// se vuelve detrás de su ranura, o de la palabra que dice cuánto ocupa la estructura devuelta.
     pub fn es_vuelta(&self, enlace: u64, a: u64) -> bool {

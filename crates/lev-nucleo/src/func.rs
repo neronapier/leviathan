@@ -1054,6 +1054,11 @@ impl Constructor<'_> {
                     let vf = corto(g, vf);
                     let (alta, resto) = (g.bin(B::Shl, vf, k), g.un(U::Zext, resto, 64));
                     g.bin(B::Or, alta, resto)
+                } else if conv.real_bajo() {
+                    let (k, resto) = (g.k(32, 64), g.indef(32));
+                    let (baja, resto) = (corto(g, vf), g.un(U::Zext, resto, 64));
+                    let alta = g.bin(B::Shl, resto, k);
+                    g.bin(B::Or, alta, baja)
                 } else if conv.encajado { encaja(g, vf) } else { corto(g, vf) }
             } else if r == segundo && r != conv.seg && (ret == Ret::ParFlot || vx.is_some()) {
                 vx.unwrap_or(vs)
@@ -1957,6 +1962,13 @@ impl Func {
         if let (true, Some(x)) = (self.conv.encajado, encajado(&self.g, i)) {
             if let Nodo::Un(U::Trunc, y) = self.g.n(x) {
                 return self.basura(y, propio, visto);
+            }
+        }
+        // Un `float` en medio registro: que la otra mitad sea un resto no lo hace serlo.
+        if let (true, Nodo::Bin(B::Or, a, b)) = (propio.is_some() && propio == self.conv.flot && (self.conv.real_bajo() || self.conv.real_alto()), self.g.n(i)) {
+            let alta = |i: Id| matches!(self.g.n(i), Nodo::Bin(B::Shl, _, k) if self.g.constante(k) == Some(32));
+            if let Some((alta, baja)) = if alta(a) { Some((a, b)) } else if alta(b) { Some((b, a)) } else { None } {
+                return self.basura(if self.conv.real_alto() { alta } else { baja }, None, visto);
             }
         }
         match self.g.n(i) {
@@ -2951,6 +2963,39 @@ impl Func {
         }
         true
     }
+    /// Con registros reales de 32 bits por parejas (o32), un `float` escribe la mitad baja y deja la otra como estaba. ¿Es eso lo
+    /// que hay en `i`? Lo primero, si puede ser un `float`; lo segundo, si además no puede ser otra cosa.
+    fn mitad_baja(&self, i: Id) -> (bool, bool) {
+        let (mut pend, mut visto, mut seguro) = (vec![(i, false)], FxHashSet::default(), false);
+        while let Some((x, alta)) = pend.pop() {
+            if !visto.insert((x, alta)) { continue }
+            // La mitad alta de una pareja, en su sitio.
+            let alto = |i: Id| match self.g.n(i) {
+                Nodo::Bin(B::Shl, y, k) if self.g.constante(k) == Some(32) => Some((y, true)),
+                Nodo::Bin(B::And, y, k) if self.g.constante(k) == Some(!masc(32)) => Some((y, false)),
+                _ => None,
+            };
+            // `alta`: `x` ya es solo la mitad alta. Si no, es la pareja, de la que importa la mitad alta.
+            match self.g.n(x) {
+                Nodo::Phi(p) => pend.extend(self.phis[&p].args.iter().map(|a| (*a, alta))),
+                Nodo::Reg(r) if Some(r) == self.conv.flot => seguro = true,
+                Nodo::Indef(_) => seguro = true,
+                Nodo::Un(U::Zext | U::Trunc, y) if alta => pend.push((y, true)),
+                Nodo::Bin(B::Shr, y, k) if alta && self.g.constante(k) == Some(32) => pend.push((y, false)),
+                Nodo::Tmp(t) if !alta => {
+                    if !self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { flot, .. } if flot == t)) { return (false, false) }
+                }
+                Nodo::Bin(B::Or, a, b) if !alta => {
+                    let Some((h, lo)) = alto(a).map(|h| (h, b)).or(alto(b).map(|h| (h, a))) else { return (false, false) };
+                    // La mitad baja de un `double` no sale de una cuenta entre `float`: la otra es un resto, sea lo que sea.
+                    if self.g.opera_float(lo) { seguro = true } else { pend.push(h) }
+                }
+                // Un 0.0 no se ve en la mitad baja.
+                _ => match alto(x).filter(|_| !alta) { Some(h) => pend.push(h), None => return (false, false) },
+            }
+        }
+        (true, seguro)
+    }
     fn retorno_en_registros(&mut self, exigido: Option<Ret>) {
         let m68k = self.conv.copia_ent().is_some();
         // Si tampoco de esta se sabe, lo que dejan las otras es lo que devuelve.
@@ -3015,7 +3060,9 @@ impl Func {
             Ret::ParFlot
         } else if flotante {
             // Un `float` ocupa la mitad baja y deja ceros encima.
-            Ret::Flotante(if rs.iter().all(|x| real(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
+            let bajas: Vec<_> = if self.conv.real_bajo() { rs.iter().map(|x| self.mitad_baja(x.1)).collect() } else { vec![] };
+            let baja = bajas.iter().all(|x| x.0) && bajas.iter().any(|x| x.1);
+            Ret::Flotante(if baja || rs.iter().all(|x| real(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
         } else if exigido == Some(Ret::Par) && !estructura && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
             if mitad { Ret::Entero(64) } else { Ret::Par }
         } else if en || matches!(exigido, Some(Ret::Entero(_))) && (rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) || cabe(&pe, Some(self.conv.ent))) {
