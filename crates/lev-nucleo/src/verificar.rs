@@ -2774,6 +2774,14 @@ impl Busca {
             }
             // Punteros distintos que apuntan a lo mismo, o casi.
             let ac = std::mem::take(&mut o.or.accesos);
+            // La lectura y la escritura seguidas, a un elemento de distancia: antes que las demás, que en un bucle largo llenan
+            // la cola y dejan fuera las de los caminos siguientes. No en x86 ni ARM64, por no cambiar las entradas ya medidas.
+            if !matches!(o.cx.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) && let Some(a) = ac.first() && let Some(b) = ac.iter().find(|b| b.2 != a.2 && b.0 != a.0) {
+                for d in [1, u64::MAX] {
+                    let x = o.or.alcanzar(b.0, a.1.wrapping_add(d), &[], &mut self.azar, 2);
+                    self.proponer(1, OTRA, e, &x);
+                }
+            }
             for (i, a) in ac.iter().enumerate() {
                 for b in ac.iter().skip(i + 1).filter(|b| (a.2 || b.2) && a.0 != b.0) {
                     for d in [0u64, 1, u64::MAX, 4] {
