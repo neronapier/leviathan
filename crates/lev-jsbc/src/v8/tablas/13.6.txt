@@ -2977,6 +2977,8 @@ FunctionKind	kClassMembersInitializerFunction	24
 FunctionKind	kClassStaticInitializerFunction	25
 FunctionKind	kInvalid	26
 FunctionKind	kLastFunctionKind	25
+ModuleImportPhase	kSource	0
+ModuleImportPhase	kEvaluation	1
 TypeOf	Number
 TypeOf	String
 TypeOf	Symbol

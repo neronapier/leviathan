@@ -294,7 +294,7 @@ fn main() {
         let Some(c) = t.cuerpo(&format!("enum {e}")) else { continue };
         for (i, x) in c.split(',').map(str::trim).filter(|x| !x.is_empty() && *x != "...").enumerate() { let _ = writeln!(s, "{e}\t{x}\t{i}"); }
     }
-    for (f, e) in [("objects/function-kind.h", "FunctionKind"), ("common/globals.h", "FunctionSyntaxKind"), ("common/globals.h", "VariableMode"), ("runtime/runtime.h", "ExtendedTypeofFlag")] { if !s.contains(&format!("\n{e}\t")) { for (n, v) in enumera(&de(&[f]), e) { let _ = writeln!(s, "{e}\t{n}\t{v}"); } } }
+    for (f, e) in [("objects/function-kind.h", "FunctionKind"), ("common/globals.h", "FunctionSyntaxKind"), ("common/globals.h", "VariableMode"), ("runtime/runtime.h", "ExtendedTypeofFlag"), ("../include/v8-callbacks.h", "ModuleImportPhase")] { if !s.contains(&format!("\n{e}\t")) { for (n, v) in enumera(&de(&[f]), e) { let _ = writeln!(s, "{e}\t{n}\t{v}"); } } }
     let m = de(&["interpreter/bytecode-flags-and-tokens.h", "interpreter/bytecode-flags.h"]);
     for (_, a) in m.lista("TYPEOF_LITERAL_LIST(ENTRADA)") { let _ = writeln!(s, "TypeOf\t{}", a[0]); }
     print!("{s}");

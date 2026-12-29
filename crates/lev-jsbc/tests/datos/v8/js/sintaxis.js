@@ -25,3 +25,4 @@ switch (s) { case 0: case 1: print("uno"); break; case 5: print("cinco"); case 6
 print(/a(?<n>b+)/giu.exec("xABB").groups.n, `a${s}b${"c"}`, String.raw`\n${1}`, [1, , 3].length, [..."ab", ...[1]].join());
 label: { if (s) break label; print("no"); }
 print(typeof noexiste, (function () { return new.target === undefined; })());
+import("node:path").then((m) => print(typeof m.join, m.join("a", "b")), (e) => print(e.name));

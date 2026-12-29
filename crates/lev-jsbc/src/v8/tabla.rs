@@ -132,6 +132,7 @@ impl Tabla {
     /// Lo que ocupa un objeto de esa clase, en palabras. El relleno del final puede no existir y no cambia el resultado.
     pub fn palabras(&self, clase: &str) -> usize { self.campos.iter().filter(|c| c.0.0 == clase && !c.0.1.contains("padding")).map(|c| c.1.0 + c.1.1).max().unwrap_or(0).div_ceil(8) }
     pub fn bits(&self, e: &'static str, campo: &'static str, v: u32) -> u32 { self.bits.get(&(e, campo)).map_or(0, |&(d, a)| v >> d & ((1u64 << a) - 1) as u32) }
+    pub fn valor(&self, e: &'static str, n: &str) -> Option<u32> { self.enumeraciones.get(e)?.iter().find(|x| x.0 == n).map(|x| x.1) }
     pub fn enumerado(&self, e: &'static str, v: u32) -> &'static str { self.enumeraciones.get(e).and_then(|l| l.iter().find(|x| x.1 == v)).map_or("", |x| x.0) }
 }
 

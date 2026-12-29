@@ -422,6 +422,10 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     }
     // Nada propio del motor puede llegar al texto.
     let mut malo: Option<String> = None;
+    for s in &mut l { s.cambia(&mut |e| if let Ex::Llama(f, v) = e && **f == Ex::Interna("import") && v.len() == 3 {
+        // `kEvaluation` es la de siempre; las demás, `import.source(…)` e `import.defer(…)`.
+        if ar.m.t.valor("ModuleImportPhase", "kEvaluation").is_some_and(|n| v[1] == Ex::num(n as f64)) { v.remove(1); if v[1] == Ex::Indef { v.pop(); } } else { malo = Some("`import` de una fase que no se admite".into()) }
+    }) }
     let mut propia = false;
     for s in &l { s.todas(&mut |e| match e {
         e if *e == FN => propia = true,

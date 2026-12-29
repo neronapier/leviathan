@@ -67,7 +67,9 @@ pub fn identificador(s: &[u16]) -> Option<String> {
     let s = String::from_utf16(s).ok()?;
     let mut c = s.chars();
     let p = c.next()?;
-    let ok = (p.is_ascii_alphabetic() || p == '_' || p == '$') && c.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
+    // Fuera de ASCII, solo letras latinas, griegas y cirílicas corrientes: lo demás va entre comillas.
+    let letra = |c: char| c.is_ascii_alphabetic() || c == '_' || c == '$' || c.is_alphabetic() && matches!(c, '\u{c0}'..='\u{24f}' | '\u{391}'..='\u{3c9}' | '\u{410}'..='\u{44f}');
+    let ok = letra(p) && c.all(|c| letra(c) || c.is_ascii_digit());
     ok.then_some(s)
 }
 /// Identificador que puede nombrar una variable.
@@ -559,7 +561,7 @@ impl<'a> Escritor<'a> {
         let cierre = if cuerpo.is_empty() && dir.is_empty() && pre.is_empty() { "{}".to_string() } else { format!("{{{dir}{pre}{cuerpo}\n{}}}", "  ".repeat(self.sangria)) };
         let t = match forma {
             Forma::Miembro(k, pre) => if pre.is_empty() { format!("{asy}{est}{k}({ps}) {cierre}") } else { format!("{pre} {k}({ps}) {cierre}") },
-            Forma::Declaracion => format!("{asy}function{est} {}({ps}) {cierre}", nombre.clone().unwrap_or_default()),
+            Forma::Declaracion => format!("{asy}function{est} {}({ps}) {cierre}", nombre.clone().or_else(|| identificador(&fun.nombre)).unwrap_or_default()),
             Forma::Expresion if flecha => {
                 // `(x) => { return e }` se abrevia.
                 let c = cuerpo.trim();

@@ -3044,6 +3044,9 @@ FunctionKind	kClassStaticInitializerFunction	26
 FunctionKind	kClassStaticInitializerFunctionPrecededByMember	27
 FunctionKind	kInvalid	28
 FunctionKind	kLastFunctionKind	27
+ModuleImportPhase	kSource	0
+ModuleImportPhase	kDefer	1
+ModuleImportPhase	kEvaluation	2
 TypeOf	Number
 TypeOf	String
 TypeOf	Symbol

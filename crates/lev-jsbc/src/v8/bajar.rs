@@ -877,7 +877,9 @@ impl B<'_> {
             ("LoadFromSuper" | "LoadKeyedFromSuper", 3) => Some(Ex::SuperProp(a.remove(2).b())),
             ("StoreToSuper" | "StoreKeyedToSuper", 4) => { let v = a.remove(3); Some(Ex::Asigna(Ex::SuperProp(a.remove(2).b()).b(), v.b())) }
             ("DynamicImportCall", 2) => Some(Ex::Llama(Ex::Interna("import").b(), vec![a.remove(1)])),
-            ("DynamicImportCall", 3..) => { let u = a.pop().unwrap_or(Ex::Indef); let s = a.remove(1); Some(Ex::Llama(Ex::Interna("import").b(), if matches!(u, Ex::Indef | Ex::Num(_)) { vec![s] } else { vec![s, u] })) }
+// Desde la 13 el segundo es la fase; su valor se mira al final, cuando ya no está en un registro.
+            ("DynamicImportCall", 3 | 4) if self.ar.m.t.version[0] >= 13 => { a.remove(0); if a.len() == 2 { a.push(Ex::Indef) } Some(Ex::Llama(Ex::Interna("import").b(), a)) }
+            ("DynamicImportCall", 3) => { a.remove(0); Some(Ex::Llama(Ex::Interna("import").b(), a)) }
             ("NewTypeError" | "NewError" | "NewReferenceError", 1..) => {
                 // El número de mensaje se cargó como constante en el registro.
                 let k = ops.iter().rev().filter_map(|o| if let Op::Pon(_, Ex::Num(Real(k))) = o { Some(*k as usize) } else { None }).next().ok_or("mensaje de error desconocido")?;
