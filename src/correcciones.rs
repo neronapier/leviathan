@@ -232,6 +232,7 @@ impl Prototipo {
         let t = t.trim().trim_end_matches(';').trim();
         if t.len() > 4000 { return Err("El prototipo es demasiado largo.".into()) }
         let (cab, resto) = t.split_once('(').ok_or("Escribe un prototipo de C, como «int suma(int a, int b)».")?;
+        if t.matches('(').count() != t.matches(')').count() { return Err("Falta cerrar un paréntesis.".into()) }
         let ps = resto.strip_suffix(')').filter(|p| !p.contains(['(', ')'])).ok_or("No se admiten punteros a función: usa «void *».")?;
         let (ret, nombre) = declaracion(cab, largo, true)?;
         let mut params = vec![];

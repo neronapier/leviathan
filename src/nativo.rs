@@ -593,13 +593,14 @@ fn lineas(origen: Vec<(usize, u64)>) -> Vec<Linea> {
 type Fijos = Vec<(usize, TipoC)>;
 
 /// La función escrita con los tipos recuperados. `None` si no hay nada que cambiar, o si lo escrito no pasa las
-/// mismas comprobaciones que `antes` con al menos el mismo nivel: entonces se queda como estaba. El último dato dice si
-/// se declara como quiere el usuario.
-fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::Tipos, fijos: &Fijos, antes: &Informe, op: &Opciones) -> Option<(FuncionC, Informe, bool)> {
+/// mismas comprobaciones que `antes` con al menos el mismo nivel: entonces se queda como estaba. Dice además si se declara
+/// como quiere el usuario y en qué se apoya la comprobación.
+fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::Tipos, fijos: &Fijos, antes: &Informe, op: &Opciones) -> Option<(FuncionC, Informe, bool, Arc<Entrada>)> {
     catch_unwind(AssertUnwindSafe(|| {
         let vale = |n: FuncionC, suyo: bool| {
-            let i = comprobar(p, &n, d, antes, op)?;
-            (!i.diverge && i.nivel >= antes.nivel).then_some((n, i, suyo))
+            let (i, e) = comprobar(p, &n, d, antes, op);
+            let i = i?;
+            (!i.diverge && i.nivel >= antes.nivel).then_some((n, i, suyo, e))
         };
         if !fijos.is_empty() {
             for para in [true, false] {
@@ -627,7 +628,7 @@ fn fijar(c: &mut FuncionC, k: usize, t: &TipoC) -> bool {
 }
 /// Comprueba un C ya con tipos. Los nombres de las estructuras y de sus campos no dicen nada al verificador, así que se
 /// comprueba con otros fijos: que cambien, o que se numeren de otra forma, no obliga a repetirlo.
-fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, op: &Opciones) -> Option<Informe> {
+fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, op: &Opciones) -> (Option<Informe>, Arc<Entrada>) {
     let mut n = n.clone();
     let mut vistas: FxHashMap<String, Arc<str>> = FxHashMap::default();
     lev_nucleo::fijar::renombrar_tipos(&mut n, &mut |t| {
@@ -644,7 +645,7 @@ fn comprobar(p: &Prog, n: &FuncionC, d: u64, antes: &Informe, op: &Opciones) -> 
             if demuestra { i.demostrada(demostrar(p, &f, &n)) }
             Some(i)
         })).ok()?
-    }).0
+    })
 }
 
 /// Lo que se obtiene de una función sin contar con los tipos de las demás.
@@ -809,28 +810,29 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     }
     ctl.fijar(format!("Aplicando los tipos recuperados en {nombre}"), hechas.len())?;
     let ninguno = vec![];
-    let usa_tipos = hechas.par_iter_mut().map(|h| {
-        if ctl.cancelar.load(Relaxed) { return false }
+    let (usan, con): (Vec<bool>, Vec<Option<Arc<Entrada>>>) = hechas.par_iter_mut().map(|h| {
+        if ctl.cancelar.load(Relaxed) { return (false, None) }
         ctl.hechas.fetch_add(1, Relaxed);
         let d = h.fun.dir;
         let mios = fijos.get(&d).unwrap_or(&ninguno);
         let r = if h.inf.diverge { None } else { h.arbol.as_ref().and_then(|c| con_tipos(&p, c, d, &ts, &libres, mios, &h.inf, op)) };
         let aplicados = mios.is_empty() || r.as_ref().is_some_and(|r| r.2);
-        let cambia = r.is_some();
-        if let Some((c, i, _)) = r { (h.proto, h.inf, h.arbol) = (c.prototipo(), i, Some(c)) }
+        let (cambia, apoyo) = (r.is_some(), r.as_ref().map(|r| r.3.clone()));
+        if let Some((c, i, ..)) = r { (h.proto, h.inf, h.arbol) = (c.prototipo(), i, Some(c)) }
         if !aplicados { h.inf.correcciones.push("los tipos de los parámetros que ha puesto el usuario no se aplican: con ellos el C no pasa las mismas comprobaciones".into()) }
-        cambia
-    }).reduce(|| false, |a, b| a | b);
+        (cambia, apoyo)
+    }).unzip();
+    let usa_tipos = usan.contains(&true);
     ctl.comprobar()?;
     // Las marcas de lo corregido, y el tope de lo que no se ha podido comprobar.
-    hechas.par_iter_mut().zip(&entradas).for_each(|(h, e)| {
+    hechas.par_iter_mut().zip(entradas.par_iter().zip(&con)).for_each(|(h, (e, con))| {
         let d = h.fun.dir;
         if let Some(m) = fallidas.get(&d) {
             h.inf.correcciones.push(format!("la firma que ha puesto el usuario no se aplica: {m}"));
         } else if let Some((c, _)) = suyo.firmas.get(&d) {
             h.inf.correcciones.push(format!("firma puesta por el usuario: {}", c.escribir(&h.fun.id)));
         }
-        if let Some(s) = &seguro && e.lecturas.iter().any(|(c, r)| memoria.numero(s.respuesta(*c)) != *r) {
+        if let Some(s) = &seguro && e.lecturas.iter().chain(con.iter().flat_map(|e| &e.lecturas)).any(|(c, r)| memoria.numero(s.respuesta(*c)) != *r) {
             correcciones::limitar(&mut h.inf, "depende de una firma que ha puesto el usuario y que no se ha podido comprobar");
         }
     });
