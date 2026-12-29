@@ -357,3 +357,15 @@ fn el_dato_tras_una_llamada_que_no_vuelve_en_powerpc() {
     let f = construir(&p, BASE).unwrap();
     assert_eq!(f.instrucciones.len(), 4);
 }
+/// `int f(int n, ...)` en PowerPC de 32 bits: guarda r4-r10 seguidos y apunta también a los argumentos de la pila.
+#[test]
+fn variadica_de_powerpc_de_32_bits() {
+    let cod: Vec<u8> = [
+        0x9421ffc0u32, 0x90810014, 0x90a10018, 0x90c1001c, 0x90e10020, 0x91010024, 0x91210028, 0x9141002c, // stwu; stw r4..r10
+        0x38a10048, 0x90a10030, 0x38a10010, 0x90a10034, 0x80610014, 0x38210040, 0x4e800020,
+    ].into_iter().flat_map(u32::to_be_bytes).collect();
+    let p = Prog { cod, dirs: vec![BASE], firmas: Default::default(), exigidos: Default::default(), conv: &PPC32, exportada: None };
+    estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    let f = p.firma(BASE).unwrap();
+    assert!(f.variadica && f.params.len() == 1, "{:?}", f.params);
+}

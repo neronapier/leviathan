@@ -3415,17 +3415,16 @@ impl Func {
     }
 
     /// Primer registro entero que una variádica de System V deja en la zona que recorre `va_arg`: ahí se guardan
-    /// seguidos, uno cada 8 bytes, desde el primero sin nombre hasta el último.
+    /// seguidos, uno cada 8 bytes en x86-64, desde el primero sin nombre hasta el último.
     fn primero_variable(&self) -> Option<usize> {
-        if !self.conv.al {
-            return None;
-        }
+        // En PowerPC de 32 bits es igual, de 4 en 4 bytes.
+        let paso = if self.conv.al { 8 } else if matches!(self.conv.arq, Arq::Ppc(m) if !m.x64) { 4 } else { return None };
         let en = |r: Reg| self.b.iter().flat_map(|b| &b.ef).filter_map(move |e| match &e.1 {
-            Ef::Escribir { dir, val, .. } if self.g.n(*val) == Nodo::Reg(r) => pila(&self.g, *dir),
+            Ef::Escribir { dir, val, .. } if self.entrada(*val) == Some(r) => pila(&self.g, *dir),
             _ => None,
         });
         let regs = &self.conv.enteros[..self.conv.fijos];
-        en(regs[regs.len() - 1]).map(|z| regs.iter().enumerate().rev().take_while(|(k, r)| en(**r).any(|d| d == z - 8 * (regs.len() - 1 - k) as i64)).last().map_or(regs.len(), |x| x.0)).min()
+        en(regs[regs.len() - 1]).map(|z| regs.iter().enumerate().rev().take_while(|(k, r)| en(**r).any(|d| d == z - paso * (regs.len() - 1 - k) as i64)).last().map_or(regs.len(), |x| x.0)).min()
     }
     /// Lleva a alguna parte la dirección del primer argumento de la pila, sin limitarse a leerlo: `va_list` la guarda.
     fn recorre_pila(&self) -> bool {
