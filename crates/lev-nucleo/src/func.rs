@@ -322,6 +322,8 @@ pub struct Func {
     pub dudas: BTreeSet<String>,
     /// Dónde se dejan en la pila los argumentos que la función llamada recibe y su firma no dice: siguen en memoria.
     salientes: BTreeSet<i64>,
+    /// Lo mismo donde no se ve escribir nada: puede que se copien de golpe, y entonces se toma esa dirección.
+    copiados: BTreeSet<i64>,
 }
 
 pub fn sucesores(f: &FinB) -> Vec<usize> {
@@ -373,7 +375,7 @@ pub const PUESTOS: u64 = 1 << 63;
 /// firma no los dice todos, y a quien la llama se le pierden.
 pub const ZONA: u64 = 1 << 62;
 /// Duda de quien llama a una de ellas.
-pub const PIERDE_ARGUMENTOS: &str = "llama a una función que recibe en la pila más argumentos de los que se han recuperado";
+const PIERDE_ARGUMENTOS: &str = "llama a una función que recibe en la pila más argumentos de los que se han recuperado";
 const TOMA_ZONA: &str = "la función toma la dirección de su zona de argumentos";
 /// Estados de un registro que al volver vale lo que al entrar: nadie lo ha tocado; se ha repuesto y no se ha vuelto a leer, así
 /// que se devuelve; se ha repuesto y se ha leído, que puede ser la razón de reponerlo.
@@ -781,7 +783,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, pisa_real: false, real: (Real::Quiza, vec![]), pasa_hasta: 0, puestos: vec![], sin_escribir: FxHashSet::default(), salientes: BTreeSet::new(), ambigua: false, quiza: false, dudosos: FxHashSet::default(), pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: de_entrada(e, dir, conv), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, rellenos, supuestas: BTreeMap::new(), dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, pisa_real: false, real: (Real::Quiza, vec![]), pasa_hasta: 0, puestos: vec![], sin_escribir: FxHashSet::default(), salientes: BTreeSet::new(), copiados: BTreeSet::new(), ambigua: false, quiza: false, dudosos: FxHashSet::default(), pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: de_entrada(e, dir, conv), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, rellenos, supuestas: BTreeMap::new(), dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -2418,8 +2420,6 @@ impl Func {
         }
         // Cuántos registros le ponen quienes la llaman; solo se pregunta si hace falta.
         let mut puestos: Option<usize> = None;
-        // Dónde se escribe en la pila; igual, solo si hace falta.
-        let mut escritos: Option<FxHashSet<i64>> = None;
         for b in &self.b {
             if let (Destino(_, 254), Some((_, Ef::Llamar { a: Objetivo::Directo(d), cand: Some(c), .. }))) = (b.dir, b.ef.first()) {
                 if let Some(s) = pila(&self.g, c.sp) {
@@ -2547,8 +2547,26 @@ impl Func {
                     if let Some(s) = pila(&self.g, c.sp).filter(|_| d != self.dir) {
                         let ya = firma.iter().flat_map(|f| &f.params).filter_map(|p| if let Lugar::Pila(d) = p.0 { Some(d + (p.1.max(conv.ptr) / 8) as i64) } else { None }).max().unwrap_or(conv.pila0);
                         let q = s + ya - conv.ret_pila;
-                        if escritos.get_or_insert_with(|| self.b.iter().flat_map(|b| &b.ef).filter_map(|x| if let Ef::Escribir { dir, .. } = x.1 { pila(&self.g, dir) } else { None }).collect::<FxHashSet<i64>>()).contains(&q) && e.firma(d | ZONA).is_some() {
-                            self.salientes.insert(q);
+                        if e.firma(d | ZONA).is_some() {
+                            // Lo que se guarda al empezar para reponerlo al salir no es un argumento.
+                            let guarda = |v: Id| self.entrada(v).is_some_and(|r| r == Reg::CANARIO || Some(r) == conv.enlace || conv.guardados.contains(&r));
+                            // Hacia atrás por cada camino, hasta la llamada anterior: lo escrito antes de ella era para ella.
+                            let deja = |b: usize, k: usize| self.b[b].ef[..k].iter().rev().find_map(|x| match x.1 {
+                                Ef::Escribir { dir, val, .. } if pila(&self.g, dir) == Some(q) && !guarda(val) => Some(true),
+                                Ef::Llamar { .. } => Some(false),
+                                _ => None,
+                            });
+                            let (mut pend, mut visto, mut hay) = (vec![(b, k)], FxHashSet::default(), false);
+                            while let (false, Some((b, k))) = (hay, pend.pop()) {
+                                match deja(b, k) {
+                                    Some(x) => hay = x,
+                                    None => pend.extend(self.b[b].pred.iter().filter(|p| visto.insert(**p)).map(|p| (*p, self.b[*p].ef.len()))),
+                                }
+                            }
+                            if hay {
+                                self.salientes.insert(q);
+                                self.dudas.insert(PIERDE_ARGUMENTOS.into());
+                            } else { self.copiados.insert(q); }
                         }
                     }
                     // Lo que se deja puesto en los registros siguientes, por si ella lo pasa a otra sin tocarlo.
@@ -2930,6 +2948,7 @@ impl Func {
         self.direcciones_guardadas();
         self.partir_cruces();
         let (escapes, acc) = self.uso_de_la_pila();
+        if self.copiados.iter().any(|q| escapes.contains(q)) { self.dudas.insert(PIERDE_ARGUMENTOS.into()); }
         if acc.iter().any(|a| a.0 < self.conv.ret_pila && a.1 > 0) {
             self.dudas.insert("accede a la dirección de retorno".into());
         }
@@ -3732,11 +3751,8 @@ impl Func {
     }
     /// ¿Recibe en la pila argumentos que su firma no dice?
     pub fn toma_zona(&self) -> bool {
-        self.dudas.contains(TOMA_ZONA) && !self.variadica()
-    }
-    /// ¿Llama a alguna que los recibe?
-    pub fn pierde_argumentos(&self, e: &dyn Entorno) -> bool {
-        self.b.iter().flat_map(|b| &b.ef).any(|x| matches!(x.1, Ef::Llamar { a: Objetivo::Directo(d), go: None, .. } if e.firma(d | ZONA).is_some()))
+        // En los demás convenios las estructuras grandes van por referencia: si la toma, es una variádica.
+        self.conv.arq.es_x86() && !self.conv.comunes && self.dudas.contains(TOMA_ZONA) && !self.variadica()
     }
     /// Firma que ven las demás funciones.
     pub fn firma(&self, nombre: String) -> Firma {
