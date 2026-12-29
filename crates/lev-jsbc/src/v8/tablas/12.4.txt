@@ -1670,8 +1670,97 @@ TypedArrayCopyElements
 TypedArrayGetBuffer
 TypedArraySet
 TypedArraySortFast
-FOR_EACH_INTRINSIC_WASM
-FOR_EACH_INTRINSIC_WASM_TEST
+ThrowBadSuspenderError
+ThrowWasmError
+TrapHandlerThrowWasmError
+ThrowWasmStackOverflow
+WasmI32AtomicWait
+WasmI64AtomicWait
+WasmMemoryGrow
+WasmStackGuard
+WasmThrow
+WasmReThrow
+WasmThrowJSTypeError
+WasmThrowTypeError
+WasmThrowRangeError
+WasmThrowDataViewTypeError
+WasmThrowDataViewDetachedError
+WasmRefFunc
+WasmInternalFunctionCreateExternal
+WasmFunctionTableGet
+WasmFunctionTableSet
+WasmTableInit
+WasmTableCopy
+WasmTableGrow
+WasmTableFill
+WasmJSToWasmObject
+WasmGenericJSToWasmObject
+WasmGenericWasmToJSObject
+WasmCompileLazy
+WasmAllocateFeedbackVector
+WasmCompileWrapper
+IsWasmExternalFunction
+TierUpWasmToJSWrapper
+WasmTriggerTierUp
+WasmDebugBreak
+WasmArrayCopy
+WasmArrayNewSegment
+WasmArrayInitSegment
+WasmAllocateSuspender
+WasmCastToSpecialPrimitiveArray
+WasmStringNewSegmentWtf8
+WasmStringNewWtf8
+WasmStringNewWtf8Array
+WasmStringNewWtf16
+WasmStringNewWtf16Array
+WasmStringConst
+WasmStringMeasureUtf8
+WasmStringMeasureWtf8
+WasmStringEncodeWtf8
+WasmStringEncodeWtf16
+WasmStringEncodeWtf8Array
+WasmStringToUtf8Array
+WasmStringAsWtf8
+WasmStringViewWtf8Encode
+WasmStringViewWtf8Slice
+WasmStringFromCodePoint
+WasmStringHash
+WasmSubstring
+CheckIsOnCentralStack
+CountUnoptimizedWasmToJSWrapper
+DeserializeWasmModule
+DisallowWasmCodegen
+FlushWasmCode
+FreezeWasmLazyCompilation
+GetWasmExceptionTagId
+GetWasmExceptionValues
+GetWasmRecoveredTrapCount
+HasUnoptimizedJSToJSWrapper
+HasUnoptimizedWasmToJSWrapper
+IsAsmWasmCode
+IsLiftoffFunction
+IsThreadInWasm
+IsTurboFanFunction
+IsUncompiledWasmFunction
+IsWasmCode
+IsWasmDebugFunction
+IsWasmPartialOOBWriteNoop
+IsWasmTrapHandlerEnabled
+SerializeWasmModule
+SetWasmCompileControls
+SetWasmImportedStringsEnabled
+SetWasmInstantiateControls
+WasmCompiledExportWrappersCount
+WasmEnterDebugging
+WasmGenerateRandomModule
+WasmGetNumberOfInstances
+WasmLeaveDebugging
+WasmNumCodeSpaces
+WasmSwitchToTheCentralStackCount
+WasmTierUpFunction
+WasmTraceEnter
+WasmTraceExit
+WasmTraceMemory
 JSFinalizationRegistryRegisterWeakCellWithUnregisterToken
 JSWeakRefAddToKeptObjects
 ShrinkFinalizationRegistryUnregisterTokenMap
@@ -2537,6 +2626,7 @@ Script	136	8	source_hash
 ClassPositions	8	8	start
 ClassPositions	16	8	end
 [bits]
+BigInt	length	1	30
 ScopeFlags	scope_type	0	4
 ScopeFlags	sloppy_eval_can_extend_vars	4	1
 ScopeFlags	language_mode	5	1
@@ -2649,6 +2739,10 @@ FunctionKind	kClassMembersInitializerFunction	24
 FunctionKind	kClassStaticInitializerFunction	25
 FunctionKind	kInvalid	26
 FunctionKind	kLastFunctionKind	25
+ResumeMode	kNext	0
+ResumeMode	kReturn	1
+ResumeMode	kThrow	2
+ResumeMode	kRethrow	3
 TypeOf	Number
 TypeOf	String
 TypeOf	Symbol

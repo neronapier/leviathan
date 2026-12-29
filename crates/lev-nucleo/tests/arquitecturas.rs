@@ -10,6 +10,7 @@ use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}}
 const FUENTE: &str = include_str!("comun/propio.c");
 const SOLAPES: &str = include_str!("comun/solapes.c");
 const TABLA_GOT: &str = include_str!("comun/tabla_got.c");
+const PILA_LOCAL: &str = include_str!("comun/pila_local.c");
 const DIVISION: &str = include_str!("comun/division.c");
 /// Mutantes que se prueban por función. Se sabe que escapa leer un elemento antes o después de una tabla (`busca`): solo se
 /// nota si ese vecino vale lo que se busca, y las lecturas que hace solo el C no se siguen.
@@ -175,4 +176,19 @@ fn solapes_riscv64() {
 fn tabla_got() {
     comprueba_con(TABLA_GOT, usize::MAX, &["--target=powerpc-linux-gnu", "-fPIC", "-Wl,-Bsymbolic", "-shared"], &["_start"]);
     comprueba_con(TABLA_GOT, usize::MAX, &["--target=mipsel-linux-gnu", "-march=mips32r2"], &["_start"]);
+}
+/// Los argumentos que una función local recibe por la pila no se pierden: el C sin ellos sería otro programa.
+#[test]
+fn pila_local() {
+    let destino = ["--target=powerpc64le-linux-gnu"];
+    comprueba_con(PILA_LOCAL, usize::MAX, &destino, &["_start"]);
+    for optimiza in ["-O2", "-O0"] {
+        let dir = compilar(PILA_LOCAL, &destino, optimiza);
+        let p = Prog::abrir(dir.path().join("p").to_str().unwrap());
+        let dirs: Vec<u64> = p.func.keys().copied().filter(|d| p.codigo(*d).is_some()).collect();
+        estabilizar(&p, &dirs, |d| p.func[&d].clone(), &p.firmas, &p.exigidos);
+        let d = dirs.iter().find(|d| p.func[d] == "diez").unwrap();
+        let f = p.firma(*d).unwrap();
+        assert_eq!((f.params.len(), f.ret), (10, Ret::Entero(64)), "{optimiza}: {f:?}");
+    }
 }

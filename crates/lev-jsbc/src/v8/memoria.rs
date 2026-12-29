@@ -1,4 +1,5 @@
 //! Objetos de una caché de código: lo que el deserializador de V8 crearía en su memoria, sin crearlo.
+use rustc_hash::FxHashMap;
 use super::tabla::{Lectura, Tabla};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -8,6 +9,8 @@ pub enum Val {
     Nada,
     /// Palabra sin interpretar.
     Crudo(u64),
+    /// Lo mismo con punteros comprimidos.
+    Crudo4(u32),
     Obj(u32),
     Raiz(u32),
     /// Montón de solo lectura del motor: página y desplazamiento.
@@ -26,6 +29,8 @@ pub struct Memoria {
     lectura: Option<&'static Lectura>,
     /// Cadenas de solo lectura de una compilación desconocida que ha hecho falta nombrar.
     ignotas: Mutex<BTreeSet<(u32, u32)>>,
+    /// Casillas (ámbito y número) que solo usa el motor en las clases y cuyo nombre no se sabe: lo que han de llevar delante.
+    pub de_clases: FxHashMap<(u32, u32), &'static str>,
 }
 
 /// Objeto a medio leer.
@@ -48,7 +53,7 @@ impl Memoria {
         for (n, c) in [
             ("kBackref", C::Atras), ("kReadOnlyHeapRef", C::Lectura), ("kStartupObjectCache", C::Fuera), ("kReadOnlyObjectCache", C::Fuera), ("kSharedHeapObjectCache", C::Fuera), ("kAttachedReference", C::Fuera),
             ("kRootArray", C::Raiz), ("kNop", C::Nada), ("kSynchronize", C::Fin), ("kVariableRepeat", C::Repite), ("kVariableRepeatRoot", C::Repite), ("kVariableRawData", C::Crudos), ("kExternalReference", C::Externa),
-            ("kClearedWeakReference", C::Debil), ("kWeakPrefix", C::Prefijo), ("kIndirectPointerPrefix", C::Prefijo), ("kProtectedPointerPrefix", C::Prefijo), ("kRegisterPendingForwardRef", C::Anota), ("kResolvePendingForwardRef", C::Resuelve),
+            ("kClearedWeakReference", C::Debil), ("kWeakPrefix", C::Prefijo), ("kIndirectPointerPrefix", C::Prefijo), ("kProtectedPointerPrefix", C::Prefijo), ("kRegisterPendingForwardRef", C::Anota), ("kResolvePendingForwardRef", C::Resuelve), ("kInitializeSelfIndirectPointer", C::Debil),
         ] { if let Some(x) = cod.get_mut(k(n) as usize) { *x = c } }
         for (n, v) in &t.serie { if n.starts_with("espacio.") && let Some(x) = cod.get_mut(k("kNewObject").wrapping_add(*v) as usize) { *x = C::Nuevo } }
         let (raices0, crudos0, repite0, calientes0) = (k("kRootArrayConstants"), k("kFixedRawData"), if k("kFixedRepeat") == u32::MAX { k("kFixedRepeatRoot") } else { k("kFixedRepeat") }, k("kHotObject"));
@@ -56,7 +61,7 @@ impl Memoria {
         let raiz_corta = k("kFixedRepeatRoot") != u32::MAX;
 
         let max = b.len().saturating_mul(16).clamp(1 << 16, 1 << 27);
-        let mut m = Memoria { t, ranuras: vec![Val::Nada], objetos: vec![], raiz: Val::Nada, lectura: t.lectura(version, suma), ignotas: Mutex::default() };
+        let mut m = Memoria { t, ranuras: vec![Val::Nada], objetos: vec![], raiz: Val::Nada, lectura: t.lectura(version, suma), ignotas: Mutex::default(), de_clases: FxHashMap::default() };
         let mut atras: Vec<u32> = vec![];
         let mut calientes = [Val::Nada; 8];
         let mut ncal = 0usize;
@@ -94,9 +99,8 @@ impl Memoria {
                 let l = if en(crudos0, 32) { n - crudos0 + 1 } else { u(&mut p)? } as usize;
                 if l > ma.fin - ma.i || en_base || ma.i == 0 { return Err("datos sueltos fuera de su objeto".into()) }
                 for j in 0..l {
-                    let w = b.get(p..p + 8).and_then(|w| w.try_into().ok()).map(u64::from_le_bytes).ok_or_else(corta)?;
-                    m.ranuras[sitio + j] = Val::Crudo(w);
-                    p += 8;
+                    m.ranuras[sitio + j] = if t.w == 8 { Val::Crudo(b.get(p..p + 8).and_then(|w| w.try_into().ok()).map(u64::from_le_bytes).ok_or_else(corta)?) } else { Val::Crudo4(b.get(p..p + 4).and_then(|w| w.try_into().ok()).map(u32::from_le_bytes).ok_or_else(corta)?) };
+                    p += t.w;
                 }
                 ma.i += l;
                 continue;
@@ -160,19 +164,19 @@ impl Memoria {
     }
 
     /// Palabra de un objeto por su posición en bytes.
-    pub fn en(&self, o: u32, pos: usize) -> Val { self.objetos.get(o as usize).filter(|x| pos / 8 < x.tam as usize).map_or(Val::Nada, |x| self.ranuras[x.ini + pos / 8]) }
+    pub fn en(&self, o: u32, pos: usize) -> Val { self.pal(o, pos / self.t.w) }
+    /// Palabra de un objeto por su número: la 0 es el mapa.
+    pub fn pal(&self, o: u32, i: usize) -> Val { self.objetos.get(o as usize).filter(|x| i < x.tam as usize).map_or(Val::Nada, |x| self.ranuras[x.ini + i]) }
     pub fn numero(&self, o: u32, pos: usize, bytes: usize) -> Option<u64> {
-        let Val::Crudo(w) = self.en(o, pos) else { return None };
-        let w = w >> (pos % 8 * 8);
-        Some(if bytes >= 8 { w } else { w & ((1 << (bytes * 8)) - 1) })
+        Some(self.bytes(o, pos, bytes)?.iter().rev().fold(0, |s, x| s << 8 | *x as u64))
     }
     pub fn palabras(&self, o: u32) -> usize { self.objetos.get(o as usize).map_or(0, |x| x.tam as usize) }
-    /// Entero pequeño: en 64 bits, la mitad alta de la palabra.
-    pub fn smi(v: Val) -> Option<i32> { if let Val::Crudo(w) = v && w as u32 == 0 { Some((w >> 32) as i32) } else { None } }
+    /// Entero pequeño: en 64 bits, la mitad alta de la palabra; comprimido, 31 bits y un cero.
+    pub fn smi(v: Val) -> Option<i32> { match v { Val::Crudo(w) if w as u32 == 0 => Some((w >> 32) as i32), Val::Crudo4(w) if w & 1 == 0 => Some(w as i32 >> 1), _ => None } }
     pub fn campo(&self, o: u32, clase: &'static str, campo: &'static str) -> Result<Val, String> { Ok(self.en(o, self.t.campo(clase, campo)?.0)) }
     pub fn campo_n(&self, o: u32, clase: &'static str, campo: &'static str) -> Result<u32, String> {
-        let (p, n) = self.t.campo(clase, campo)?;
-        if n == 8 { return Self::smi(self.en(o, p)).map(|x| x as u32).ok_or_else(|| format!("{campo} no es un número")) }
+        let (p, n, marcado) = self.t.campo(clase, campo)?;
+        if marcado { return Self::smi(self.en(o, p)).map(|x| x as u32).ok_or_else(|| format!("{campo} no es un número")) }
         self.numero(o, p, n).map(|x| x as u32).ok_or_else(|| format!("{campo} no es un número"))
     }
     pub fn raiz_de(&self, v: Val) -> &'static str { if let Val::Raiz(r) = v { self.t.raices.get(r as usize).map_or("", |r| r.0) } else { "" } }
@@ -183,18 +187,21 @@ impl Memoria {
 
     pub fn bytes(&self, o: u32, pos: usize, n: usize) -> Option<Vec<u8>> {
         let x = self.objetos.get(o as usize)?;
-        if pos.checked_add(n)? > x.tam as usize * 8 { return None }
+        let w = self.t.w;
+        if pos.checked_add(n)? > x.tam as usize * w { return None }
         let mut r = Vec::with_capacity(n + 16);
-        for p in (pos / 8 * 8..pos + n).step_by(8) { let Val::Crudo(w) = self.en(o, p) else { return None }; r.extend(w.to_le_bytes()) }
-        r.drain(..pos % 8);
+        for i in pos / w..(pos + n).div_ceil(w) { match self.pal(o, i) { Val::Crudo(x) => r.extend(x.to_le_bytes()), Val::Crudo4(x) => r.extend(x.to_le_bytes()), _ => return None } }
+        r.drain(..(pos % w).min(r.len()));
         r.truncate(n);
         Some(r)
     }
+    /// Longitud de una matriz, que va detrás del mapa.
+    pub fn largo(&self, o: u32) -> Option<usize> { if self.t.largo_crudo { self.numero(o, self.t.w, 4).map(|n| n as usize) } else { usize::try_from(Self::smi(self.pal(o, 1))?).ok() } }
     /// Tabla de bytes: longitud y contenido.
     pub fn tabla_bytes(&self, v: Val) -> Option<Vec<u8>> {
         if self.raiz_de(v).starts_with("empty_") { return Some(vec![]) }
         let Val::Obj(o) = v else { return None };
-        self.bytes(o, 16, usize::try_from(Self::smi(self.en(o, 8))?).ok()?)
+        self.bytes(o, 2 * self.t.w, self.largo(o)?)
     }
     pub fn ignotas(&self) -> usize { self.ignotas.lock().map_or(0, |l| l.len()) }
     pub fn cadena(&self, v: Val) -> Option<Arc<[u16]>> {
@@ -203,9 +210,11 @@ impl Memoria {
             Val::Obj(o) => {
                 let c = self.clase(v);
                 if !c.ends_with("string") || ["cons", "sliced", "thin", "external"].iter().any(|x| c.contains(x)) { return None }
-                let n = self.numero(o, 12, 4)? as usize;
-                if c.contains("one_byte") { return Some(self.bytes(o, 16, n)?.into_iter().map(u16::from).collect()) }
-                Some(self.bytes(o, 16, n.checked_mul(2)?)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+                // Mapa, hash, longitud y texto.
+                let ini = self.t.w + 8;
+                let n = self.numero(o, ini - 4, 4)? as usize;
+                if c.contains("one_byte") { return Some(self.bytes(o, ini, n)?.into_iter().map(u16::from).collect()) }
+                Some(self.bytes(o, ini, n.checked_mul(2)?)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
             }
             Val::Lectura(p, d) => match self.lectura {
                 Some(l) => l.get(&(p, d)).cloned(),
@@ -223,9 +232,9 @@ impl Memoria {
         if self.raiz_de(v).starts_with("empty_") { return Some(vec![]) }
         let Val::Obj(o) = v else { return None };
         if !self.clase(v).contains("array") && self.clase(v) != "object_boilerplate_description" { return None }
-        let n = usize::try_from(Self::smi(self.en(o, 8))?).ok()?;
-        if n + 2 > self.palabras(o) { return None }
-        Some((0..n).map(|i| self.en(o, 16 + i * 8)).collect())
+        let n = self.largo(o)?;
+        if n >= self.palabras(o) || n + 2 > self.palabras(o) { return None }
+        Some((0..n).map(|i| self.pal(o, 2 + i)).collect())
     }
 
     #[cfg(feature = "traza")]
@@ -237,7 +246,7 @@ impl Memoria {
         for (i, x) in self.objetos.iter().enumerate() {
             let v = Val::Obj(i as u32);
             eprintln!("{i}: {} [{}] {:?}", self.clase(v), x.tam, self.cadena(v).map(|s| String::from_utf16_lossy(&s)));
-            if self.cadena(v).is_none() { for j in 1..x.tam as usize { let r = self.en(i as u32, j * 8); eprintln!("   +{}: {r:x?} {}", j * 8, self.raiz_de(r)) } }
+            if self.cadena(v).is_none() { for j in 1..x.tam as usize { let r = self.pal(i as u32, j); eprintln!("   +{}: {r:x?} {}", j * self.t.w, self.raiz_de(r)) } }
         }
     }
 }
