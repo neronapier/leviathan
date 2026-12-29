@@ -418,7 +418,8 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     // Lo que solo se alcanza por una tabla supuesta se recorre al final, sabiendo por qué entrada.
     let mut dudosos: Vec<(u64, u64)> = vec![];
     let mut origen = None;
-    let mut sin_vuelta = false;
+    // Llamadas de destino desconocido con otra función detrás.
+    let mut sin_vuelta: FxHashSet<u64> = FxHashSet::default();
     // Código que sigue en línea recta a una llamada desconocida -> esa llamada.
     let mut tras: FxHashMap<u64, u64> = FxHashMap::default();
     // Constantes que ARM de 32 bits guarda entre el código, detrás de donde acaba el flujo.
@@ -482,7 +483,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
                     // empieza otra función y nada dice que esta vuelva, es que no lo hace.
                     let nada = firma.as_ref().is_none_or(|f| f.ret == Ret::Desconocido);
                     if nada && (ajena(*vuelve) || tablas.mudas.contains(&d)) {
-                        sin_vuelta = true;
+                        sin_vuelta.insert(d);
                     } else if !firma.is_some_and(|f| f.no_vuelve) {
                         pend.push(*vuelve);
                         if nada {
@@ -526,9 +527,6 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
-    }
-    if sin_vuelta {
-        f.dudas.insert("se supone que una llamada no vuelve: detrás no sigue el código de la función".into());
     }
     let mut externos: Vec<Blq> = vec![];
     let base_ext = orden.len();
@@ -604,6 +602,9 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
                     }
                     let ob = c.f.g.constante(a).map_or(Objetivo::Indirecto(a), Objetivo::Directo);
                     let (no_vuelve, limpia) = c.llama(e, ob, sp, aqui.0);
+                    if no_vuelve {
+                        sin_vuelta.remove(&aqui.0);
+                    }
                     let sp = c.sube(sp, limpia);
                     c.act.insert(conv.sp.0 as u32, sp);
                     if no_vuelve || !pasos.contains_key(&Destino(*vuelve, 0)) {
@@ -622,6 +623,9 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         f.b.push(Blq { dir: *d, ef, fin, fin_dir, pred: vec![], ent, sal });
     }
     f.b.extend(externos);
+    if !sin_vuelta.is_empty() {
+        f.dudas.insert("se supone que una llamada no vuelve: detrás no sigue el código de la función".into());
+    }
     f.predecesores();
     if !f.b[0].pred.is_empty() {
         // La entrada no puede ser destino de un bucle.
@@ -1103,6 +1107,10 @@ impl Func {
                                 } else if e.importada(d).is_some() {
                                     let v = self.g.crudo(Nodo::Tmp(t), w);
                                     leidas.insert(v, dir);
+                                    // Con 32 bits, la dirección a la que se llama es la leída, ampliada.
+                                    if self.conv.arq != Arq::X86 {
+                                        leidas.insert(self.g.un(U::Zext, v, 64), dir);
+                                    }
                                 }
                             }
                         }
@@ -2444,7 +2452,9 @@ impl Func {
         let mut nuevas = false;
         for (dir, ef) in self.b.iter().flat_map(|b| &b.ef) {
             if let Ef::Llamar { a: a @ (Objetivo::Directo(_) | Objetivo::Importada(_)), firma: Some(f), args, .. } = ef {
-                if !f.variadica && f.params.len() != args.len() && !tablas.destinos.contains_key(dir) {
+                // En MIPS casi toda llamada pasa por la GOT: hay que rehacerla también por lo que devuelve y lo que conserva.
+                let mips = matches!(self.conv.arq, Arq::Mips(_)) && (f.ret != Ret::Desconocido || f.modifica.is_some());
+                if (!f.variadica && f.params.len() != args.len() || mips) && !tablas.destinos.contains_key(dir) {
                     tablas.destinos.insert(*dir, a.clone());
                     nuevas = true;
                 }
@@ -2514,7 +2524,7 @@ impl Func {
                 FinB::Salto { v, casos, .. } => (*v, Some(casos.clone())),
                 _ => continue,
             };
-            let v = self.sin_guardados(v, &mut defs, &dom, &mut FxHashMap::default(), 0);
+            let v = self.sin_guardados(v, e, &mut defs, &dom, &mut FxHashMap::default(), 0);
             if let FinB::Indirecto { sp, .. } = self.b[b].fin {
                 // Con la pila como al entrar y sin tabla, es una llamada final por puntero.
                 if pila(&self.g, sp) == Some(0) && self.g.constante(v).is_none() && !self.tiene_tabla(v, &defs, e) {
@@ -2666,7 +2676,7 @@ impl Func {
     }
     /// Destino de un salto con lo guardado en la pila en su sitio, también dentro de la dirección de la tabla
     /// (en código de 32 bits su base se guarda ahí). Las lecturas nuevas solo existen en `defs`.
-    fn sin_guardados(&mut self, i: Id, defs: &mut FxHashMap<u32, (Id, u8)>, dom: &[usize], memo: &mut FxHashMap<Id, Id>, prof: u32) -> Id {
+    fn sin_guardados(&mut self, i: Id, e: &dyn Entorno, defs: &mut FxHashMap<u32, (Id, u8)>, dom: &[usize], memo: &mut FxHashMap<Id, Id>, prof: u32) -> Id {
         if let Some(x) = memo.get(&i) {
             return *x;
         }
@@ -2676,11 +2686,13 @@ impl Func {
         memo.insert(i, i);
         let r = match self.g.n(i) {
             Nodo::Tmp(t) => match (self.guardado(i, defs, dom), defs.get(&t).copied()) {
-                (Some(x), _) => self.sin_guardados(x, defs, dom, memo, prof + 1),
+                (Some(x), _) => self.sin_guardados(x, e, defs, dom, memo, prof + 1),
                 (None, Some((dir, w))) => {
-                    let n = self.sin_guardados(dir, defs, dom, memo, prof + 1);
+                    let n = self.sin_guardados(dir, e, defs, dom, memo, prof + 1);
                     if n == dir {
                         i
+                    } else if let Some(k) = self.g.constante(n).and_then(|n| e.constante(n, w)) {
+                        self.g.k(k, w)
                     } else {
                         let (t, x) = self.g.tmp(w);
                         defs.insert(t, (n, w));
@@ -2691,12 +2703,29 @@ impl Func {
             },
             Nodo::Un(op, a) => {
                 let w = self.g.w(i);
-                let x = self.sin_guardados(a, defs, dom, memo, prof + 1);
+                let x = self.sin_guardados(a, e, defs, dom, memo, prof + 1);
                 if x == a { i } else { self.g.un(op, x, w) }
             }
             Nodo::Bin(op, a, b) => {
-                let (x, y) = (self.sin_guardados(a, defs, dom, memo, prof + 1), self.sin_guardados(b, defs, dom, memo, prof + 1));
+                let (x, y) = (self.sin_guardados(a, e, defs, dom, memo, prof + 1), self.sin_guardados(b, e, defs, dom, memo, prof + 1));
                 if (x, y) == (a, b) { i } else { self.g.bin(op, x, y) }
+            }
+            // En o32, `gp` se guarda al entrar y se repone tras cada llamada: por todos los caminos vale lo mismo.
+            Nodo::Phi(p) if matches!(self.conv.arq, Arq::Mips(_)) => {
+                // Las uniones pueden formar ciclos: se miran todos los valores que entran en ellas.
+                let (mut vistas, mut pend, mut hojas) = (FxHashSet::from_iter([p]), vec![p], vec![]);
+                while let Some(p) = pend.pop().filter(|_| hojas.len() < 200) {
+                    for a in self.phis.get(&p).map_or(vec![], |f| f.args.clone()) {
+                        match self.g.n(a) {
+                            Nodo::Phi(q) => if vistas.insert(q) { pend.push(q) },
+                            _ => hojas.push(a),
+                        }
+                    }
+                }
+                hojas.sort_unstable();
+                hojas.dedup();
+                let v: Vec<Id> = hojas.into_iter().map(|a| self.sin_guardados(a, e, defs, dom, memo, prof + 1)).collect();
+                match v[..] { [x, ref r @ ..] if pend.is_empty() && self.g.constante(x).is_some() && r.iter().all(|y| *y == x) => x, _ => i }
             }
             _ => i,
         };
