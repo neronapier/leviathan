@@ -603,7 +603,10 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
                 c.escribir_puntero(dir, v);
                 c.punteros.push(v);
                 if ranura && s.info & 15 == 10 {
+                    // Lo que hay en el símbolo es quien elige la función, no la función.
                     c.semilla(s.valor, None, Origen::Inicializador);
+                } else if ranura {
+                    c.enlazadas.insert(dir, v);
                 }
             } else {
                 c.escribir_puntero(dir, 0);
@@ -632,6 +635,9 @@ fn plt_sparc(c: &mut Carga, dir: u64, s: Option<&Sim>, biblioteca: &dyn Fn(&Sim)
     if let Ok(v) = u32::try_from(s.valor) {
         for (k, w) in [0x0300_0000 | v >> 10, 0x81c0_6000 | v & 0x3ff, 0x0100_0000].into_iter().enumerate() {
             c.escribir(dir.wrapping_add(4 * k as u64), &w.to_be_bytes());
+        }
+        if s.info & 15 != 10 {
+            c.bin.enlaces.push((dir, s.valor));
         }
     }
 }

@@ -94,6 +94,11 @@ pub trait Entorno: Sync {
     fn es_funcion(&self, dir: u64) -> bool;
     /// Firma de la función que hay en una dirección (también trampolines de importaciones).
     fn firma(&self, dir: u64) -> Option<Firma>;
+    /// Función a la que se llega al llamar a una dirección: otra si es un trampolín hacia el propio programa.
+    /// `firma` del trampolín es la de la función, salvo que no promete qué registros respeta.
+    fn destino(&self, dir: u64) -> u64 {
+        dir
+    }
     /// Función importada cuya dirección guarda esta ranura (IAT o GOT).
     fn importada(&self, ranura: u64) -> Option<Firma>;
     /// Valor en memoria que el programa no puede modificar.
@@ -1067,6 +1072,7 @@ impl Constructor<'_> {
         // Una función local puede dejar intactos registros que el convenio no protege, y el
         // compilador lo aprovecha.
         let propia = a == Objetivo::Directo(self.f.dir);
+        let a = if let Objetivo::Directo(d) = a { Objetivo::Directo(e.destino(d)) } else { a };
         let directo = if let Objetivo::Directo(d) = a { Some(d) } else { None };
         let cambia = firma.as_ref().and_then(|f| f.modifica).map_or(todos, |m| m.comun(todos));
         if !propia {
@@ -1588,7 +1594,7 @@ impl Func {
                         }
                         Ef::Llamar { a: Objetivo::Indirecto(x), .. } => {
                             let nuevo = if let Some(d) = self.g.constante(x) {
-                                Some((Objetivo::Directo(d), e.firma(d)))
+                                Some((Objetivo::Directo(e.destino(d)), e.firma(d)))
                             } else {
                                 leidas.get(&x).and_then(|d| self.g.constante(*d)).map(|d| (Objetivo::Importada(d), e.importada(d)))
                             };

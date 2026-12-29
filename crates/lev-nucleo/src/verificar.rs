@@ -1739,6 +1739,7 @@ impl<'c, 'a> Original<'c, 'a> {
         }
         // Por puntero no se sabe a quién se llama: vale lo que permite el convenio.
         let suya = cx.firma(a);
+        let a = cx.p.destino(a);
         let firma = suya.as_ref().filter(|_| directa);
         let importada = cx.importada(mapa.ranura(a));
         let cambia = firma.and_then(|f| f.modifica);
@@ -1932,7 +1933,7 @@ impl Copia<'_, '_, '_> {
         f.or_else(|| cx.importada(self.m.cx.mapa.ranura(d))).is_some_and(|f| f.no_vuelve)
     }
     fn compara(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Result<(), String> {
-        let k = self.k;
+        let (k, d) = (self.k, self.m.cx.p.destino(d));
         let r = self.contra.get(k).ok_or_else(|| format!("llamada de más a 0x{d:x}"))?;
         if r.d != d {
             return Err(format!("llamada {k}: a 0x{d:x} en vez de 0x{:x}", r.d));
@@ -2050,7 +2051,7 @@ impl Mundo for Copia<'_, '_, '_> {
     }
     fn llamar(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
         if let Some(t) = &mut self.traza {
-            t.push((Suceso::Llama(d), 0));
+            t.push((Suceso::Llama(self.m.cx.p.destino(d)), 0));
         }
         if let Err(e) = self.compara(a, libre, d, args) {
             self.mal = Some(e);

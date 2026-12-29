@@ -37,6 +37,8 @@ pub struct Carga<'a> {
     /// Zonas ejecutables que son datos y no código.
     pub no_codigo: Vec<(u64, u64)>,
     pub got: Option<u64>,
+    /// Ranuras de la PLT que el cargador rellena con una función del propio programa.
+    pub enlazadas: FxHashMap<u64, u64>,
     /// MIPS sin `abicalls`: `gp` vale lo mismo en todo el programa, aunque haya una GOT.
     pub gp_fijo: bool,
     /// Inicios de función de ARM que no dicen si son de A32 o de Thumb.

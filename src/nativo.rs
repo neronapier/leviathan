@@ -34,6 +34,8 @@ pub(crate) struct Comun {
     /// Ranura o trampolín -> importación.
     pub(crate) ranuras: FxHashMap<u64, usize>,
     pub(crate) trampolines: FxHashMap<u64, usize>,
+    /// Trampolín -> función del propio programa.
+    enlaces: FxHashMap<u64, u64>,
     pub(crate) protos: Vec<Option<Firma>>,
     /// Identificadores de C, únicos.
     pub(crate) nombres: FxHashMap<u64, String>,
@@ -298,9 +300,15 @@ impl Comun {
             let thumb: Vec<_> = trampolines.iter().filter(|(d, _)| bin.leer(d.wrapping_sub(4)) == Some([0x78, 0x47, 0xc0, 0x46])).map(|(d, k)| (d - 3, *k)).collect();
             trampolines.extend(thumb);
         }
+        let mut enlaces: FxHashMap<u64, u64> = bin.enlaces.iter().copied().collect();
+        if bin.arquitectura == Arquitectura::Arm32 {
+            let thumb: Vec<_> = enlaces.iter().filter(|(d, _)| bin.leer(d.wrapping_sub(4)) == Some([0x78, 0x47, 0xc0, 0x46])).map(|(d, k)| (d - 3, *k)).collect();
+            enlaces.extend(thumb);
+        }
         importadas.iter().for_each(|n| { unico(n, 0); });
         let nombres = bin.funciones.iter().filter(|f| !trampolines.contains_key(&f.dir))
-            .map(|f| (f.dir, unico(&f.nombre.clone().unwrap_or_else(|| format!("fun_{:x}", f.dir)), f.dir))).collect();
+            .map(|f| (f.dir, unico(&f.nombre.clone().unwrap_or_else(|| format!("fun_{:x}", f.dir)), f.dir))).collect::<FxHashMap<_, _>>();
+        enlaces.retain(|d, k| !nombres.contains_key(d) && !trampolines.contains_key(d) && nombres.contains_key(k));
         // Donde el canario no está en el bloque del hilo, es un dato de la biblioteca de C.
         let canario = if conv.canario.is_some() || bin.formato != Formato::Elf { None } else {
             const N: &str = "__stack_chk_guard";
@@ -318,6 +326,7 @@ impl Comun {
         Comun {
             ranuras: indice(|i| i.ranura),
             trampolines,
+            enlaces,
             protos,
             nombres,
             importadas,
@@ -346,11 +355,16 @@ impl Entorno for Prog {
         self.bin.region(d).filter(|r| r.x).and_then(|r| r.datos.get((d - r.dir) as usize..)).filter(|b| !b.is_empty())
     }
     fn es_funcion(&self, d: u64) -> bool {
-        self.nombres.contains_key(&d) || self.trampolines.contains_key(&d)
+        self.nombres.contains_key(&d) || self.trampolines.contains_key(&d) || self.enlaces.contains_key(&d)
+    }
+    fn destino(&self, d: u64) -> u64 {
+        self.enlaces.get(&d).copied().unwrap_or(d)
     }
     fn firma(&self, d: u64) -> Option<Firma> {
         match self.trampolines.get(&d) {
             Some(k) => self.protos[*k].clone(),
+            // El trampolín puede usar registros que la función no toca.
+            None if let Some(k) = self.enlaces.get(&d) => self.firma(*k).map(|f| Firma { modifica: None, ..f }),
             None if let Some(f) = self.go.as_ref().and_then(|g| g.firma(d)) => Some(Firma { nombre: self.funcion(d), ..f }),
             None => {
                 let f = self.firma_propia(d);

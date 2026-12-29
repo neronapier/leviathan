@@ -271,6 +271,8 @@ pub struct Binario {
     /// Ordenadas por dirección.
     pub funciones: Vec<Candidata>,
     pub fragmentos: Vec<Fragmento>,
+    /// Trampolines (entradas de la PLT) que llevan a una función del propio programa, y a cuál. Ordenados.
+    pub enlaces: Vec<(u64, u64)>,
     /// Entradas de código a mitad de función: bloques `catch` y de limpieza.
     pub aterrizajes: Vec<u64>,
     pub cadenas: Vec<Cadena>,
