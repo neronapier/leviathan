@@ -1671,7 +1671,7 @@ impl Func {
             // calculado solo va a un registro vectorial de otra llamada; dejarlo pasar tal cual no dice nada.
             // Las cuentas que llegan a esos registros: `false`, los enteros; `true`, los vectoriales.
             let cuentas = |vect: bool| {
-                let mut pend: Vec<Id> = self.b.iter().flat_map(|b| &b.ef).filter_map(|(_, e)| if let Ef::Llamar { cand: Some(c), .. } = e { Some(if vect { &c.flot[..] } else { &c.ent[..conv.fijos] }) } else { None }).flatten().copied().collect();
+                let mut pend: Vec<Id> = self.b.iter().flat_map(|b| &b.ef).filter_map(|(_, e)| if let Ef::Llamar { cand: Some(c), .. } = e { Some(if vect { &c.flot[..] } else { &c.ent[..conv.fijos.min(c.ent.len())] }) } else { None }).flatten().copied().collect();
                 let (mut vistas, mut r) = (FxHashSet::default(), vec![]);
                 while let Some(i) = pend.pop() {
                     match self.g.n(i) {
