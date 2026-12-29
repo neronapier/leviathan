@@ -17,6 +17,7 @@ mod go;
 mod lectura;
 mod macho;
 mod mips;
+mod ppc;
 mod modelo;
 pub mod nombres;
 mod objeto;
@@ -30,6 +31,7 @@ mod valores;
 pub use analisis::{desensamblar_arm64, TextoArm64};
 pub use arm32::texto as desensamblar_arm32;
 pub use mips::texto as desensamblar_mips;
+pub use ppc::texto as desensamblar_ppc;
 pub use modelo::*;
 pub use riscv::texto as desensamblar_riscv;
 pub use valores::Texto;
@@ -122,6 +124,9 @@ fn completar(c: &mut Carga, pdb: Option<&[u8]>) {
     if c.bin.arquitectura.es_mips() && c.got.is_none() {
         // Programa de direcciones fijas: `gp` apunta a los datos pequeños y no cambia.
         c.bin.gp = c.bin.simbolos.iter().find(|s| s.original == "_gp").map(|s| s.dir);
+    }
+    if c.bin.arquitectura == Arquitectura::Ppc64 {
+        c.bin.gp = ppc::toc(&c.bin);
     }
     funciones::buscar(c, exhaustivo);
 

@@ -32,6 +32,8 @@ pub enum Arquitectura {
     Arm32,
     Mips32,
     Mips64,
+    Ppc32,
+    Ppc64,
 }
 
 impl Arquitectura {
@@ -39,7 +41,7 @@ impl Arquitectura {
     pub fn alineacion(self) -> u64 {
         match self {
             Self::X86_64 | Self::X86 => 1,
-            Self::Arm64 | Self::Mips32 | Self::Mips64 => 4,
+            Self::Arm64 | Self::Mips32 | Self::Mips64 | Self::Ppc32 | Self::Ppc64 => 4,
             Self::Riscv64 | Self::Riscv32 | Self::Arm32 => 2,
         }
     }
@@ -49,8 +51,11 @@ impl Arquitectura {
     pub(crate) fn es_mips(self) -> bool {
         matches!(self, Self::Mips32 | Self::Mips64)
     }
+    pub(crate) fn es_ppc(self) -> bool {
+        matches!(self, Self::Ppc32 | Self::Ppc64)
+    }
     pub fn bytes_puntero(self) -> usize {
-        if matches!(self, Self::X86 | Self::Riscv32 | Self::Arm32 | Self::Mips32) { 4 } else { 8 }
+        if matches!(self, Self::X86 | Self::Riscv32 | Self::Arm32 | Self::Mips32 | Self::Ppc32) { 4 } else { 8 }
     }
 }
 
@@ -83,6 +88,10 @@ pub enum Abi {
     Aapcs32Suave,
     /// MIPS: o32 con 32 bits y n64 con 64.
     Mips(Mips),
+    /// PowerPC de 32 bits, System V.
+    Ppc32,
+    /// PowerPC de 64 bits, ELFv2.
+    Ppc64 { mayor: bool },
 }
 /// Variantes del convenio de MIPS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,6 +313,14 @@ impl Binario {
     }
     /// Registros generales que siempre valen lo mismo al entrar en la función de `dir`.
     pub fn valores_de_entrada(&self, dir: u64) -> Vec<(u8, u64)> {
+        if self.arquitectura == Arquitectura::Ppc64 {
+            // r2 es la base de la TOC, y r12 trae la dirección de la función que la calcula con ella.
+            let calcula = crate::ppc::global(self, dir.wrapping_add(8)) == dir;
+            return self.gp.map(|v| (2, v)).into_iter().chain(calcula.then_some((12, dir))).collect();
+        }
+        if self.arquitectura == Arquitectura::Ppc32 {
+            return vec![];
+        }
         // En RISC-V, `gp` es x3. En MIPS es x28, y el código independiente de la posición lo calcula con t9 (x25), que por
         // convenio trae la dirección de la función.
         let gp = if self.arquitectura.es_mips() { 28 } else { 3 };

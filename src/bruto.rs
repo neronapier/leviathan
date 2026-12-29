@@ -15,9 +15,12 @@ pub enum Maquina {
     Mips32el,
     Mips64,
     Mips64el,
+    Ppc32,
+    Ppc64,
+    Ppc64le,
 }
 impl Maquina {
-    pub const TODAS: [Maquina; 11] = [Maquina::X86_64, Maquina::X86, Maquina::Arm64, Maquina::Riscv64, Maquina::Riscv32, Maquina::Arm32, Maquina::Thumb, Maquina::Mips32, Maquina::Mips32el, Maquina::Mips64, Maquina::Mips64el];
+    pub const TODAS: [Maquina; 14] = [Maquina::X86_64, Maquina::X86, Maquina::Arm64, Maquina::Riscv64, Maquina::Riscv32, Maquina::Arm32, Maquina::Thumb, Maquina::Mips32, Maquina::Mips32el, Maquina::Mips64, Maquina::Mips64el, Maquina::Ppc32, Maquina::Ppc64, Maquina::Ppc64le];
     pub fn nombre(self) -> &'static str {
         match self {
             Maquina::X86_64 => "x86-64",
@@ -31,6 +34,9 @@ impl Maquina {
             Maquina::Mips32el => "MIPS de 32 bits",
             Maquina::Mips64 => "MIPS de 64 bits, big endian",
             Maquina::Mips64el => "MIPS de 64 bits",
+            Maquina::Ppc32 => "PowerPC de 32 bits",
+            Maquina::Ppc64 => "PowerPC de 64 bits, big endian",
+            Maquina::Ppc64le => "PowerPC de 64 bits",
         }
     }
     /// Nombre corto para la línea de órdenes.
@@ -47,6 +53,9 @@ impl Maquina {
             Maquina::Mips32el => "mips32el",
             Maquina::Mips64 => "mips64",
             Maquina::Mips64el => "mips64el",
+            Maquina::Ppc32 => "ppc32",
+            Maquina::Ppc64 => "ppc64",
+            Maquina::Ppc64le => "ppc64le",
         }
     }
     /// Número de máquina y marcas de la cabecera ELF.
@@ -62,20 +71,23 @@ impl Maquina {
             // Versión 2 del conjunto, y en 32 bits el convenio o32.
             Maquina::Mips32 | Maquina::Mips32el => (8, 0x7000_1000),
             Maquina::Mips64 | Maquina::Mips64el => (8, 0x8000_0000),
+            Maquina::Ppc32 => (20, 0),
+            // ELFv2.
+            Maquina::Ppc64 | Maquina::Ppc64le => (21, 2),
         }
     }
     fn es64(self) -> bool {
-        !matches!(self, Maquina::X86 | Maquina::Riscv32 | Maquina::Arm32 | Maquina::Thumb | Maquina::Mips32 | Maquina::Mips32el)
+        !matches!(self, Maquina::X86 | Maquina::Riscv32 | Maquina::Arm32 | Maquina::Thumb | Maquina::Mips32 | Maquina::Mips32el | Maquina::Ppc32)
     }
     /// ¿Va primero en memoria el byte de más peso?
     fn mayor(self) -> bool {
-        matches!(self, Maquina::Mips32 | Maquina::Mips64)
+        matches!(self, Maquina::Mips32 | Maquina::Mips64 | Maquina::Ppc32 | Maquina::Ppc64)
     }
     /// Múltiplo en el que empieza toda instrucción.
     fn alineacion(self) -> u64 {
         match self {
             Maquina::X86_64 | Maquina::X86 => 1,
-            Maquina::Arm64 | Maquina::Arm32 | Maquina::Mips32 | Maquina::Mips32el | Maquina::Mips64 | Maquina::Mips64el => 4,
+            Maquina::Arm64 | Maquina::Arm32 | Maquina::Mips32 | Maquina::Mips32el | Maquina::Mips64 | Maquina::Mips64el | Maquina::Ppc32 | Maquina::Ppc64 | Maquina::Ppc64le => 4,
             Maquina::Riscv64 | Maquina::Riscv32 | Maquina::Thumb => 2,
         }
     }
@@ -144,7 +156,7 @@ mod pruebas {
     #[test]
     fn se_carga_donde_se_pide() {
         // Cada función devuelve su argumento más uno; la segunda la llama la primera en x86-64.
-        let casos: [(Maquina, &[u8]); 11] = [
+        let casos: [(Maquina, &[u8]); 14] = [
             (Maquina::X86_64, &[0x8d, 0x47, 0x01, 0xc3]),
             (Maquina::X86, &[0x8b, 0x44, 0x24, 0x04, 0x40, 0xc3]),
             (Maquina::Arm64, &[0x00, 0x04, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6]),
@@ -156,6 +168,9 @@ mod pruebas {
             (Maquina::Mips32el, &[0x08, 0x00, 0xe0, 0x03, 0x01, 0x00, 0x82, 0x24]),
             (Maquina::Mips64, &[0x03, 0xe0, 0x00, 0x08, 0x24, 0x82, 0x00, 0x01]),
             (Maquina::Mips64el, &[0x08, 0x00, 0xe0, 0x03, 0x01, 0x00, 0x82, 0x24]),
+            (Maquina::Ppc32, &[0x38, 0x63, 0x00, 0x01, 0x4e, 0x80, 0x00, 0x20]),
+            (Maquina::Ppc64, &[0x38, 0x63, 0x00, 0x01, 0x4e, 0x80, 0x00, 0x20]),
+            (Maquina::Ppc64le, &[0x01, 0x00, 0x63, 0x38, 0x20, 0x00, 0x80, 0x4e]),
         ];
         for (maquina, b) in casos {
             for base in [0x1000, 0x7c00, 0x8000_0010] {

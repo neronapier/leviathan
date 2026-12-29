@@ -41,12 +41,15 @@ pub struct Registros {
     marco: Vec<(i64, Option<Valor>)>,
     /// `fp` es una copia de `sp`.
     pub fp: bool,
+    /// Lo que valen LR y CTR (PowerPC).
+    pub enlace: Option<Valor>,
+    pub cuenta: Option<Valor>,
     masc: u64,
 }
 
 impl Registros {
     pub fn nuevo(bits: u8) -> Self {
-        Registros { r: [None; REGISTROS], ultima: [None; REGISTROS], escrito: 0, fijos: 0, altos: 0, cota: None, cmp: None, it: 0, gp: None, marco: vec![], fp: false, masc: if bits == 32 { 0xffff_ffff } else { u64::MAX } }
+        Registros { r: [None; REGISTROS], ultima: [None; REGISTROS], escrito: 0, fijos: 0, altos: 0, cota: None, cmp: None, it: 0, gp: None, marco: vec![], fp: false, enlace: None, cuenta: None, masc: if bits == 32 { 0xffff_ffff } else { u64::MAX } }
     }
     /// Valor que un registro trae al entrar en la función.
     pub fn trae(&mut self, n: usize, v: u64) {
@@ -58,6 +61,7 @@ impl Registros {
         self.r = [None; REGISTROS];
         self.escrito = 0;
         (self.cota, self.cmp, self.it) = (None, None, 0);
+        (self.enlace, self.cuenta) = (None, None);
     }
     /// Una llamada pisa los registros de la máscara.
     pub fn llamada(&mut self, volatiles: u32) {

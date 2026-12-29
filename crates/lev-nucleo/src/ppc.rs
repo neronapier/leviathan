@@ -336,6 +336,15 @@ impl V<'_> {
     fn rota32(&mut self, mete: bool, por_reg: bool) {
         let (n, mb, me) = (self.rb(), self.c(10, 6), self.c(5, 1));
         let a = self.lee(self.rt(), 32);
+        // Con máscaras que son un desplazamiento, el desplazamiento.
+        let directo = match (mete || por_reg, n) { (false, 1..) if mb == 0 && me == 31 - n => Some(B::Shl), (false, 1..) if me == 31 && mb == 32 - n => Some(B::Shr), _ => None };
+        if let Some(o) = directo {
+            let v = self.opk(o, a, if o == B::Shl { n } else { 32 - n } as u64);
+            let v = self.un(U::Zext, v, self.w);
+            self.pon_r(self.ra(), v);
+            self.si_registra(v);
+            return;
+        }
         let n = if por_reg { let n = self.lee(n, 32); self.opk(B::And, n, 31) } else { self.k(n as u64, 32) };
         let r = self.rota(a, n);
         let (mut m, mut v) = (Self::mascara_mb(mb, me, 32), self.un(U::Zext, r, self.w));
@@ -364,6 +373,14 @@ impl V<'_> {
         let directo = match xo { 0 if sh != 0 && m == 64 - sh => Some(B::Shr), 1 if m == 63 - sh => Some(B::Shl), _ => None };
         if let Some(o) = directo {
             let v = self.opk(o, a, if o == B::Shl { sh } else { m } as u64);
+            self.pon_r(self.ra(), v);
+            self.si_registra(v);
+            return Ok(());
+        }
+        if xo == 2 && sh + m < 64 {
+            // Los bits de abajo, desplazados.
+            let v = self.opk(B::And, a, masc((64 - sh - m) as u8));
+            let v = self.opk(B::Shl, v, sh as u64);
             self.pon_r(self.ra(), v);
             self.si_registra(v);
             return Ok(());

@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, Result};
 use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
 use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato, Texto};
-use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, X86};
+use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, PPC32, PPC64, PPC64LE, X86};
 use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
 use lev_nucleo::func::{Canario, Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
 use lev_nucleo::generar::{generar, Nombres};
@@ -52,6 +52,9 @@ pub(crate) fn convenio(a: Abi) -> &'static Convenio {
         Abi::Ilp32 => &ILP32,
         Abi::Aapcs32 => &AAPCS32,
         Abi::Aapcs32Suave => &AAPCS32_SUAVE,
+        Abi::Ppc32 => &PPC32,
+        Abi::Ppc64 { mayor: true } => &PPC64,
+        Abi::Ppc64 { mayor: false } => &PPC64LE,
         Abi::Mips(m) => lev_nucleo::convenio::de_mips(lev_nucleo::mips::Modo { x64: m.x64, mayor: m.mayor, fr: m.fr, nan2008: m.nan2008 }, m.suave),
     }
 }
@@ -78,6 +81,10 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
             _ => None,
         };
         let w = flot.or_else(|| ancho(t.clase))?;
+        // Un `float` viaja como `double`: el prototipo de C ya no diría lo que hay en el registro.
+        if matches!(conv.arq, Arq::Ppc(_)) && flot == Some(32) {
+            return None;
+        }
         if conv.arq == Arq::X86 {
             // Todo va en la pila, en huecos de 4 bytes.
             for _ in 0..if w > 32 { 2 } else { 1 } {
@@ -306,6 +313,7 @@ fn hexa(d: u64) -> String {
 fn desensamblar(a: Arquitectura, d: u64, palabra: u32) -> Texto {
     match a {
         Arquitectura::Riscv64 | Arquitectura::Riscv32 => lev_binario::desensamblar_riscv(d, palabra, a == Arquitectura::Riscv64),
+        Arquitectura::Ppc32 | Arquitectura::Ppc64 => lev_binario::desensamblar_ppc(d, palabra, a == Arquitectura::Ppc64),
         Arquitectura::Mips32 | Arquitectura::Mips64 => lev_binario::desensamblar_mips(d, palabra, a == Arquitectura::Mips64),
         _ => {
             let t = lev_binario::desensamblar_arm64(d, palabra);
@@ -612,7 +620,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let b = &p.bin;
     let programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
-        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Mips32 | Arquitectura::Mips64 => match (b.arquitectura == Arquitectura::Mips64, b.mayor) { (true, false) => "MIPS de 64 bits", (true, true) => "MIPS de 64 bits, big endian", (false, false) => "MIPS de 32 bits", (false, true) => "MIPS de 32 bits, big endian" } }.into(),
+        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Ppc32 => "PowerPC de 32 bits", Arquitectura::Ppc64 => if b.mayor { "PowerPC de 64 bits, big endian" } else { "PowerPC de 64 bits" }, Arquitectura::Mips32 | Arquitectura::Mips64 => match (b.arquitectura == Arquitectura::Mips64, b.mayor) { (true, false) => "MIPS de 64 bits", (true, true) => "MIPS de 64 bits, big endian", (false, false) => "MIPS de 32 bits", (false, true) => "MIPS de 32 bits, big endian" } }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
         externas: b.importaciones.iter().zip(&p.importadas).map(|(i, n)| Simbolo { nombre: n.clone(), dir: i.trampolin.or(i.ranura).unwrap_or(0) }).collect(),
         cadenas: b.cadenas.iter().map(|c| Cadena { dir: c.dir, texto: c.texto.clone(), usos: usos.remove(&c.dir).unwrap_or_default() }).collect(),

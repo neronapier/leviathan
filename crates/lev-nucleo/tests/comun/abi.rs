@@ -16,6 +16,9 @@ pub fn convenio(a: Abi) -> &'static Convenio {
         Abi::Ilp32 => &ILP32,
         Abi::Aapcs32 => &AAPCS32,
         Abi::Aapcs32Suave => &AAPCS32_SUAVE,
+        Abi::Ppc32 => &PPC32,
+        Abi::Ppc64 { mayor: true } => &PPC64,
+        Abi::Ppc64 { mayor: false } => &PPC64LE,
         Abi::Mips(m) => de_mips(lev_nucleo::mips::Modo { x64: m.x64, mayor: m.mayor, fr: m.fr, nan2008: m.nan2008 }, m.suave),
     }
 }

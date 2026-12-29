@@ -39,7 +39,7 @@ enum Orden {
         #[arg(long)]
         exportar: bool,
         /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64, riscv32, arm32, thumb, mips32, mips32el,
-        /// mips64 o mips64el.
+        /// mips64, mips64el, ppc32, ppc64 o ppc64le.
         #[arg(long, value_name = "PROCESADOR")]
         bruto: Option<bruto::Maquina>,
         /// Dirección del primer byte, en hexadecimal.

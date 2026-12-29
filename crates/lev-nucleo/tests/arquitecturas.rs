@@ -8,8 +8,9 @@ use rayon::prelude::*;
 use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
 
 const FUENTE: &str = include_str!("comun/propio.c");
-/// Mutantes que se prueban por función.
-const MUTANTES: usize = 12;
+/// Mutantes que se prueban por función. Se sabe que escapa leer un elemento antes o después de una tabla (`busca`): solo se
+/// nota si ese vecino vale lo que se busca, y las lecturas que hace solo el C no se siguen.
+const MUTANTES: usize = 24;
 const CASOS: u64 = 200;
 
 fn compilar(destino: &[&str], optimiza: &str) -> tempfile::TempDir {
@@ -119,4 +120,22 @@ fn mips() {
 #[test]
 fn mips64() {
     comprueba(&["--target=mips64-linux-gnuabi64", "-march=mips64r2"], &[&COMUNES[..], &["cmpf -O0"]].concat());
+}
+/// Un real que vuelve también en un entero es ambiguo.
+const F0: [&str; 3] = ["mezclaf -O0", "real -O0", "cmpf -O0"];
+/// Sin esto, LLVM hace el `switch` con comparaciones, algunas imposibles de cumplir.
+const TABLAS: [&str; 2] = ["-mllvm", "-ppc-min-jump-table-entries=4"];
+/// En 32 bits, pasar de entero a real usa el mismo registro que un resultado entero.
+#[test]
+fn ppc32() {
+    comprueba(&[&["--target=powerpc-linux-gnu"], &TABLAS[..]].concat(), &[&COMUNES[..], &["real", "cmpf -O0"]].concat());
+}
+#[test]
+fn ppc64() {
+    comprueba(&[&["--target=powerpc64-linux-musl", "-mabi=elfv2"], &TABLAS[..]].concat(), &[&COMUNES[..], &F0].concat());
+}
+/// LLVM desenrolla `hash`: con 8 elementos justos, los dos caminos dan lo mismo y la frontera no puede notarse.
+#[test]
+fn ppc64le() {
+    comprueba(&[&["--target=powerpc64le-linux-gnu"], &TABLAS[..]].concat(), &[&COMUNES[..], &F0, &["hash"]].concat());
 }

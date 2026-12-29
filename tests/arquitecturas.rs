@@ -27,7 +27,7 @@ fn compilar(destino: &[&str], extra: &[&str]) -> Vec<u8> {
 }
 
 /// En x86-64 LLVM desenrolla `copia` y `hash`, con más fronteras que no se notan; y el verificador deja en N1 lo que recibe
-/// un real por la pila, como `muchosf`.
+/// un real por la pila, como `muchosf`. En PowerPC de 32 bits, `real` convierte un entero en el registro de los resultados enteros.
 const X64: [&str; 3] = ["copia", "hash", "muchosf"];
 
 fn comprueba(maquina: Maquina, destino: &[&str]) {
@@ -44,7 +44,7 @@ fn comprueba(maquina: Maquina, destino: &[&str]) {
     }
     // `llama` va a un puntero cualquiera, `_start` no termina, y la frontera de los bucles de `fact` y `fbucle` no se nota: una
     // vuelta más multiplica por 1, o no acaba. Todas las demás tienen que llegar a N2.
-    let sobran: Vec<_> = faltan.iter().filter(|n| !["llama", "_start", "fact", "fbucle"].contains(&n.as_str()) && !(maquina == Maquina::X86_64 && X64.contains(&n.as_str()))).collect();
+    let sobran: Vec<_> = faltan.iter().filter(|n| !["llama", "_start", "fact", "fbucle"].contains(&n.as_str()) && !(maquina == Maquina::X86_64 && X64.contains(&n.as_str()) || maquina == Maquina::Ppc32 && *n == "real")).collect();
     assert!(nombres.len() >= 21 && sobran.is_empty(), "{que}: no llegan a N2 {sobran:?}");
 
     // La imagen de memoria, como en un volcado. Todo en ella se puede escribir, así que una tabla de saltos no se da por
@@ -86,3 +86,11 @@ fn mips32() { comprueba(Maquina::Mips32, &[&["--target=mips-linux-gnu", "-march=
 fn mips64el() { comprueba(Maquina::Mips64el, &[&["--target=mips64el-linux-gnuabi64", "-march=mips64r2"], &SIN_GOT[..]].concat()) }
 #[test]
 fn mips64() { comprueba(Maquina::Mips64, &[&["--target=mips64-linux-gnuabi64", "-march=mips64r2"], &SIN_GOT[..]].concat()) }
+/// Sin esto, LLVM hace el `switch` con comparaciones, algunas imposibles de cumplir.
+const TABLAS: [&str; 2] = ["-mllvm", "-ppc-min-jump-table-entries=4"];
+#[test]
+fn ppc32() { comprueba(Maquina::Ppc32, &[&["--target=powerpc-linux-gnu"], &TABLAS[..]].concat()) }
+#[test]
+fn ppc64() { comprueba(Maquina::Ppc64, &[&["--target=powerpc64-linux-musl", "-mabi=elfv2"], &TABLAS[..]].concat()) }
+#[test]
+fn ppc64le() { comprueba(Maquina::Ppc64le, &[&["--target=powerpc64le-linux-gnu", "-fno-unroll-loops"], &TABLAS[..]].concat()) }

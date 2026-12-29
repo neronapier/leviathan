@@ -102,6 +102,8 @@ pub(crate) struct Paso {
     pub rara: bool,
     /// Puede no hacerse: lleva una condición que no es la de un salto.
     pub quiza: bool,
+    /// Vuelve si se cumple una condición; si no, sigue.
+    pub retorna: bool,
     /// Llamada que no vuelve.
     pub muere: bool,
     /// Salto que deja preparado lo que solo necesita la entrada de una función: es de cola.
@@ -286,6 +288,10 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                         vuelta = Some((n, cruce, a));
                     }
                 };
+                if x.retorna {
+                    a.retorna = true;
+                    vuelve(cruce, None);
+                }
                 match x.flujo {
                     Flujo::Sigue => acaba = false,
                     Flujo::Llamada(d) => {
@@ -328,6 +334,7 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                             Arquitectura::Riscv64 | Arquitectura::Riscv32 => a.instrucciones == 3 && crate::riscv::es_plt(cx.bin, ini),
                             Arquitectura::Arm32 => a.instrucciones <= 4 && modo == 0 && crate::arm32::es_plt(cx.bin, ini),
                             Arquitectura::Mips32 | Arquitectura::Mips64 => a.instrucciones <= 4 && crate::mips::es_plt(cx.bin, ini),
+                            Arquitectura::Ppc32 | Arquitectura::Ppc64 => a.instrucciones <= 5 && crate::ppc::es_plt(cx.bin, ini),
                         };
                         if forma {
                             a.trampolin = cx.ranuras.contains_key(&d).then_some(d);
@@ -587,7 +594,7 @@ impl<'a> Maquina<'a> {
             Arquitectura::Arm64 => Maquina::Arm { r: Box::new([None; 32]), cmp: None, b, ini, pos: 0 },
             a if !a.es_x86() => {
                 let mut r = Registros::nuevo(8 * a.bytes_puntero() as u8);
-                bin.valores_de_entrada(ini).into_iter().filter(|_| a.es_mips()).for_each(|(n, v)| r.trae(n.into(), v));
+                bin.valores_de_entrada(ini).into_iter().filter(|_| a.es_mips() || a.es_ppc()).for_each(|(n, v)| r.trae(n.into(), v));
                 Maquina::Otra { r: Box::new(r), b, ini, thumb }
             }
             a => {
@@ -645,6 +652,9 @@ impl<'a> Maquina<'a> {
                 if cx.bin.arquitectura.es_mips() {
                     return crate::mips::paso(cx, dir, r, tablas);
                 }
+                if cx.bin.arquitectura.es_ppc() {
+                    return crate::ppc::paso(cx, dir, r, tablas);
+                }
                 crate::riscv::paso(cx, b, dir, cx.bin.arquitectura == Arquitectura::Riscv64, r, tablas)
             }
         }
@@ -676,6 +686,12 @@ pub fn saltar_relleno(bin: &Binario, dir: u64) -> u64 {
     if bin.arquitectura.es_mips() {
         // `nop` es la palabra nula.
         while crate::lectura::u32(b, p) == Some(0) {
+            p += 4;
+        }
+        return dir + p as u64;
+    }
+    if bin.arquitectura.es_ppc() {
+        while let Some(0x6000_0000 | 0) = bin.orden().u32(b, p) {
             p += 4;
         }
         return dir + p as u64;

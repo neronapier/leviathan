@@ -196,9 +196,13 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
         // Marca del enlazador de que los reales van en registros de VFP.
         (Some(40), false) => (Arquitectura::Arm32, if marcas & 0x400 != 0 { Abi::Aapcs32 } else { Abi::Aapcs32Suave }),
         (Some(8), es64) => mips(c, &e, marcas, es64)?,
+        (Some(20), false) if e.o.mayor => (Arquitectura::Ppc32, Abi::Ppc32),
+        // Las dos últimas marcas dicen la versión del convenio; sin ellas, la primera se reconoce por sus descriptores.
+        (Some(21), true) if marcas & 3 != 1 && !(marcas & 3 == 0 && e.secs.iter().any(|s| s.nombre == ".opd")) => (Arquitectura::Ppc64, Abi::Ppc64 { mayor: e.o.mayor }),
+        (Some(21), true) => return Err("PowerPC de 64 bits con el convenio ELFv1: no admitido".into()),
         (m, _) => return Err(format!("ELF de arquitectura no admitida (e_machine {})", m.unwrap_or(0))),
     };
-    if e.o.mayor && !c.bin.arquitectura.es_mips() {
+    if e.o.mayor && !c.bin.arquitectura.es_mips() && !c.bin.arquitectura.es_ppc() {
         return Err("ELF big endian: arquitectura no admitida".into());
     }
     c.bin.mayor = e.o.mayor;
@@ -541,13 +545,17 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     use Que::*;
     let que = match (m, tipo) {
         (_, 0) => return,
-        (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) | (Arm32, 23) => Relativa,
+        (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) | (Arm32, 23) | (Ppc32 | Ppc64, 22) => Relativa,
         (Mips32 | Mips64, 3) => if s.is_some() { Simbolo { con_sumando: true, ranura: false } } else { Relativa },
         (Mips32 | Mips64, 51 | 127) => Simbolo { con_sumando: false, ranura: true },
         (Mips32 | Mips64, 126) => Copia,
         (Mips32 | Mips64, 128) => Resolutor,
         (Mips32 | Mips64, 38..=50) => Tls,
-        (X86_64, 1) => Simbolo { con_sumando: true, ranura: false },
+        (X86_64, 1) | (Ppc32, 1) | (Ppc64, 38) => Simbolo { con_sumando: true, ranura: false },
+        (Ppc32 | Ppc64, 20 | 21) => Simbolo { con_sumando: false, ranura: true },
+        (Ppc32 | Ppc64, 19) => Copia,
+        (Ppc32 | Ppc64, 248) => Resolutor,
+        (Ppc32 | Ppc64, 67..=94) => Tls,
         (X86, 1) | (Arm32, 2) => Simbolo { con_sumando: true, ranura: false },
         (Arm64, 257) => Simbolo { con_sumando: true, ranura: false },
         (Riscv64, 2) | (Riscv32, 1) => Simbolo { con_sumando: true, ranura: false },
