@@ -4,7 +4,7 @@
 //! aplica sin que se acepte.
 use super::paneles::{cuantos, lista, vacio};
 use super::{tema, App, Detalle, Dialogo};
-use crate::ia::{self, contraste::Hechos, proceso::{self, Ajustes, Fallo}, Clase, DeFuncion, Encargo, Idioma, Propuestas, Razona, Suceso};
+use crate::ia::{self, contraste::Hechos, proceso::{self, Ajustes, Avance, Fallo, Pieza}, Clase, DeFuncion, Encargo, Idioma, Propuestas, Razona, Suceso};
 use eframe::egui::{self, text::LayoutJob, Align, Button, Frame, Key, Layout, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as ic;
 use std::collections::HashMap;
@@ -17,14 +17,24 @@ use std::time::{Duration, Instant};
 /// Sin preguntas durante este tiempo, el modelo deja libre la memoria que ocupa.
 const DESCANSO: Duration = Duration::from_secs(120);
 
-struct Trabajo { ajustes: Ajustes, encargos: Vec<Encargo>, cancelar: Arc<AtomicBool> }
+struct Trabajo { ajustes: Ajustes, encargos: Vec<Encargo>, cancelar: Arc<AtomicBool>, sigue: Arc<AtomicBool> }
 pub(super) enum Noticia {
+    /// Va a ir lento, y por qué: no empieza hasta que se diga.
+    Lento(String),
     Listo(proceso::Listo),
+    Avance(Avance),
     Hecha(String, u64, DeFuncion),
     Fallo(String, String),
     Fin(Result<(), Fallo>),
 }
-struct Marcha { cancelar: Arc<AtomicBool>, hechas: usize, total: usize, propuestas: usize, fallos: usize, inicio: Instant, salida: PathBuf, que: String, cargado: bool, lento: bool }
+struct Marcha { cancelar: Arc<AtomicBool>, hechas: usize, total: usize, propuestas: usize, fallos: usize, inicio: Instant, salida: PathBuf, que: String, cargado: bool, lento: bool,
+    /// Por qué va a ir lento, mientras se espera a que se diga si se sigue.
+    espera: Option<String>,
+    sigue: Arc<AtomicBool>,
+    avance: Avance,
+    /// Desde cuándo está con la función de ahora.
+    desde: Instant,
+}
 
 /// Una propuesta como se ve en la lista.
 #[derive(Clone)]
@@ -49,6 +59,26 @@ pub(super) struct Ia {
     /// Cuáles de `APARTE` entran al aceptar en grupo. Vale para una vez.
     incluye: [bool; 3],
     filas: (Option<Vista_>, Arc<Vec<Fila>>),
+    /// Qué piezas faltan, y cuándo y con qué se miró: es ir al disco.
+    faltan: Option<(Instant, proceso::Con, Vec<(Pieza, Result<(), String>)>)>,
+}
+
+impl Marcha {
+    fn texto(&self) -> String {
+        if self.espera.is_some() { return "Va a ir lento: todavía no ha empezado".into() }
+        if !self.cargado { return format!("Cargando el modelo, {}", duracion(self.inicio.elapsed())) }
+        let (a, t) = (self.avance, duracion(self.desde.elapsed()));
+        let fase = if a.escritos > 0 { "pensando la respuesta".into() } else if a.leido > 0.0 { format!("leído el {:.0} %", a.leido * 100.0) } else { "leyendo".into() };
+        if self.total == 1 { return format!("{}: {fase}, {t}", self.que) }
+        let mut s = format!("Leídas {} de {}, {}", self.hechas, cuantos(self.total, "función", "funciones"), cuantos(self.propuestas, "propuesta", "propuestas"));
+        // Con una o dos no se sabe lo que tardarán las demás.
+        if self.hechas > 2 { s += &format!("; quedan unos {}", duracion(self.inicio.elapsed() / self.hechas as u32 * (self.total - self.hechas) as u32)) }
+        if self.lento { s += &format!("; la siguiente: {fase}, {t}") }
+        s
+    }
+}
+fn duracion(d: Duration) -> String {
+    match d.as_secs() { s @ 0..60 => format!("{s} s"), s @ 60..3600 => format!("{} min {} s", s / 60, s % 60), s => format!("{} h {} min", s / 3600, s / 60 % 60) }
 }
 
 fn trabajador(rx: Receiver<Trabajo>, tx: Sender<Noticia>, ctx: egui::Context) {
@@ -60,7 +90,12 @@ fn trabajador(rx: Receiver<Trabajo>, tx: Sender<Noticia>, ctx: egui::Context) {
             Err(RecvTimeoutError::Disconnected) => return,
         };
         let di = |n| { let _ = tx.send(n); ctx.request_repaint() };
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ia::trabajar(&t.ajustes, &t.encargos, &mut proceso, &t.cancelar, &mut |s| di(match s {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ia::trabajar(&t.ajustes, &t.encargos, &mut proceso, &t.cancelar, &mut |v| {
+            di(Noticia::Lento(v.porque.clone()));
+            while !t.cancelar.load(Relaxed) && !t.sigue.load(Relaxed) { std::thread::sleep(Duration::from_millis(50)) }
+            !t.cancelar.load(Relaxed)
+        }, &mut |s| di(match s {
+            Suceso::Avance(a) => Noticia::Avance(a),
             Suceso::Listo(l) => Noticia::Listo(l),
             Suceso::Hecha { huella, dir, de } => Noticia::Hecha(huella, dir, de),
             Suceso::Fallo { nombre, motivo } => Noticia::Fallo(nombre, motivo),
@@ -84,7 +119,24 @@ impl App {
         self
     }
     fn motor_ia(&self) -> Result<PathBuf, String> {
-        self.ia.motor.clone().or_else(proceso::motor).ok_or_else(|| "No está «leviathan-ia», el programa que lleva el modelo: ponlo en la carpeta de Leviathan.".into())
+        self.ia.motor.clone().or_else(proceso::motor).ok_or_else(|| "Falta «leviathan-ia», que viene con Leviathan y va en su misma carpeta. Vuelve a instalar Leviathan para recuperarlo.".into())
+    }
+    /// Lo que hace falta para usar la IA, si no está todo.
+    fn faltan_ia(&mut self) -> Option<Vec<(Pieza, Result<(), String>)>> {
+        let con = &self.pref.ia;
+        if con.abierto { return (!con.elegida()).then(|| con.piezas().into()) }
+        // Mientras trabaja ya se sabe que está.
+        if self.ia.marcha.is_some() { return None }
+        if self.ia.faltan.as_ref().is_none_or(|(t, c, _)| c != con || t.elapsed() > Duration::from_secs(2)) { self.ia.faltan = Some((Instant::now(), con.clone(), con.piezas().into())) }
+        self.ia.faltan.as_ref().map(|f| &f.2).filter(|v| v.iter().any(|x| x.1.is_err())).cloned()
+    }
+    /// Lo elegido fuera del diálogo se guarda sin más.
+    pub(super) fn elegida_ia(&mut self, que: Pieza, p: PathBuf) {
+        let con = &mut self.pref.ia;
+        con.abierto = false;
+        match que { Pieza::Servidor => con.servidor = Some(p), Pieza::Modelo => con.modelo = Some(p) }
+        self.error = None;
+        self.guardar_pref();
     }
     fn sitio_ia(&self) -> Option<(PathBuf, String)> {
         let v = self.vista()?;
@@ -122,9 +174,11 @@ impl App {
     pub(super) fn pedir_propuestas(&mut self, todas: bool, ctx: &egui::Context) {
         self.detalle = Detalle::Propuestas;
         if self.ia_ocupada() { self.error = Some("La IA ya está leyendo otras funciones: espera a que acabe o cancélalo.".into()); return }
+        if self.vista().is_none_or(|v| v.programa().is_none()) { return }
+        // El panel dice qué falta y deja elegirlo.
+        if self.faltan_ia().is_some() { return }
         let (Some((salida, _)), Some(v)) = (self.sitio_ia(), self.vista()) else { return };
         let Some(p) = v.programa() else { return };
-        if !self.pref.ia.elegida() { return }
         let con = self.pref.ia.clone();
         let idioma = if self.pref.ia_espanol { Idioma::Espanol } else { Idioma::Ingles };
         let cuales = if todas { ia::orden(p, &(0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect::<Vec<_>>()) } else { self.funcion.into_iter().collect() };
@@ -138,12 +192,12 @@ impl App {
         let motor = match self.motor_ia() { Ok(m) => m, Err(e) => { self.error = Some(e); return } };
         if let Err(e) = con.comprobar() { self.error = Some(format!("No se puede usar la IA: {e}. Cámbialo en «Configurar la IA…».")); return }
         self.error = None;
-        let cancelar = Arc::new(AtomicBool::new(false));
+        let (cancelar, sigue) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let que = if todas { "todas las funciones sin nombre".into() } else { encargos[0].nombre.clone() };
-        self.ia.marcha = Some(Marcha { cancelar: cancelar.clone(), hechas: 0, total: encargos.len(), propuestas: 0, fallos: 0, inicio: Instant::now(), salida, que, cargado: false, lento: false });
+        self.ia.marcha = Some(Marcha { cancelar: cancelar.clone(), hechas: 0, total: encargos.len(), propuestas: 0, fallos: 0, inicio: Instant::now(), salida, que, cargado: false, lento: false, espera: None, sigue: sigue.clone(), avance: Avance::default(), desde: Instant::now() });
         self.ia.todas = todas;
         let tx = self.canal_ia();
-        let t = Trabajo { ajustes: Ajustes { motor, con, cpu: false }, encargos, cancelar };
+        let t = Trabajo { ajustes: Ajustes { motor, con, cpu: false }, encargos, cancelar, sigue };
         let hilo = self.ia.hilo.get_or_insert_with(|| {
             let (h, rx) = channel();
             let ctx = ctx.clone();
@@ -159,11 +213,14 @@ impl App {
             match n {
                 Noticia::Listo(l) => {
                     self.consola.push((false, format!("IA: {} en {}", l.modelo, l.donde)));
-                    if let Some(m) = &mut self.ia.marcha { (m.cargado, m.lento) = (true, l.donde.contains("procesador")) }
+                    if let Some(m) = &mut self.ia.marcha { (m.cargado, m.lento, m.desde) = (true, l.lento, Instant::now()) }
                 }
+                Noticia::Lento(porque) => if let Some(m) = &mut self.ia.marcha { m.espera = Some(porque) },
+                Noticia::Avance(a) => if let Some(m) = &mut self.ia.marcha { m.avance = a },
                 Noticia::Hecha(huella, dir, de) => {
                     let Some(m) = &mut self.ia.marcha else { continue };
                     m.hechas += 1;
+                    (m.avance, m.desde) = (Avance::default(), Instant::now());
                     m.propuestas += de.propuestas.len();
                     self.ia.guardadas.entry(m.salida.clone()).or_default().poner(&huella, dir, de);
                     self.ia.vez += 1;
@@ -172,7 +229,7 @@ impl App {
                 }
                 Noticia::Fallo(n, e) => {
                     self.consola.push((true, format!("IA: {n}: {e}")));
-                    if let Some(m) = &mut self.ia.marcha { (m.hechas, m.fallos) = (m.hechas + 1, m.fallos + 1) }
+                    if let Some(m) = &mut self.ia.marcha { (m.hechas, m.fallos, m.avance, m.desde) = (m.hechas + 1, m.fallos + 1, Avance::default(), Instant::now()) }
                 }
                 Noticia::Fin(r) => {
                     self.guardar_propuestas();
@@ -228,28 +285,31 @@ impl App {
         let ctx = ui.ctx().clone();
         let q = tema::p(ui);
         let filas = self.filas_ia();
+        let faltan = self.faltan_ia();
         // Que el panel no encoja cuando hay poco que decir.
         ui.set_min_height(ui.available_height());
         ui.add_space(6.0);
+        if let Some(v) = faltan { return self.piezas_ia(ui, &v) }
         let mut responde: Option<(Vec<(u64, String)>, bool)> = None;
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            if let Some(m) = &self.ia.marcha {
+            if let Some(m) = &mut self.ia.marcha {
                 let parado = m.cancelar.load(Relaxed);
-                ui.spinner();
-                let mut t = if !m.cargado { "Cargando el modelo".into() } else if m.hechas == 0 { format!("Leyendo {}", m.que) } else { format!("Leídas {} de {}, {}", m.hechas, cuantos(m.total, "función", "funciones"), cuantos(m.propuestas, "propuesta", "propuestas")) };
-                if m.lento { t += "; va lento, el modelo no cabe entero en la tarjeta" }
-                ui.scope(|ui| {
-                    ui.set_max_width((ui.available_width() - 150.0).max(120.0));
-                    ui.add(egui::Label::new(&t).truncate()).on_hover_text(&t);
-                });
+                if m.espera.is_some() && !parado {
+                    if ui.button("Empezar").clicked() { m.espera = None; m.sigue.store(true, Relaxed) }
+                } else { ui.spinner(); }
+                // Antes que el texto, que cambia de largo a cada segundo.
                 if ui.add_enabled(!parado, Button::new(if parado { "Cancelando…" } else { "Cancelar" })).on_hover_text("Esc").clicked() { m.cancelar.store(true, Relaxed) }
+                let t = m.texto();
+                ui.scope(|ui| {
+                    ui.set_max_width((ui.available_width() - 50.0).max(120.0));
+                    ui.add(egui::Label::new(&t).truncate()).on_hover_text(if m.avance.escritos > 0 { format!("{t}\nLleva escritos {} trozos de palabra.", m.avance.escritos) } else { t.clone() });
+                });
                 ctx.request_repaint_after(Duration::from_millis(100));
-            } else if self.pref.ia.elegida() {
+            } else {
                 if ui.button("Pedir para esta función").on_hover_text("P").clicked() { self.pedir_propuestas(false, &ctx) }
                 if ui.button("Pedir para todas").on_hover_text("Las que no tienen nombre. Con muchas puede tardar; se puede cancelar.").clicked() { self.pedir_propuestas(true, &ctx) }
             }
-            if !self.pref.ia.elegida() { return }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
                 self.opciones_ia(ui);
@@ -262,11 +322,12 @@ impl App {
             });
         });
         ui.add_space(4.0);
-        if !self.pref.ia.elegida() {
+        if let Some(porque) = self.ia.marcha.as_ref().filter(|m| !m.cancelar.load(Relaxed)).and_then(|m| m.espera.clone()) {
             Frame::NONE.inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
-                ui.add(egui::Label::new("Una IA puede proponer nombres y un resumen de cada función. Se ejecuta en este equipo y nada del programa sale de él. Lo que propone no cambia nada hasta que lo aceptas.").wrap());
-                ui.add_space(8.0);
-                if ui.button("Configurar la IA…").clicked() { self.configurar_ia() }
+                let mut l = porque.chars();
+                let porque: String = l.next().map(|c| c.to_uppercase().chain(l).collect()).unwrap_or_default();
+                ui.add(egui::Label::new(format!("{porque}. Cada función puede tardar varios minutos, y el equipo irá más cargado.")).wrap());
+                ui.add(egui::Label::new(RichText::new("Para que vaya rápido, cierra lo que use la tarjeta gráfica y vuelve a pedirlo, o elige un modelo más pequeño. Si empiezas, puedes cancelar cuando quieras: lo ya propuesto se conserva.").color(q.tenue)).wrap());
             });
             return;
         }
@@ -315,6 +376,53 @@ impl App {
             if si && v.len() > 1 { self.ia.incluye = [false; 3] }
             self.responder_ia(&v, si, &ctx)
         }
+    }
+    /// Lo que hace falta para usar la IA: qué está, qué no, y elegirlo aquí mismo.
+    fn piezas_ia(&mut self, ui: &mut Ui, v: &[(Pieza, Result<(), String>)]) {
+        let (q, ctx) = (tema::p(ui), ui.ctx().clone());
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| Frame::NONE.inner_margin(egui::Margin::symmetric(10, 0)).show(ui, |ui| {
+            ui.add(egui::Label::new("Una IA puede proponer nombres y un resumen de cada función. Se ejecuta en este equipo y nada del programa sale de él. Lo que propone no cambia nada hasta que lo aceptas.").wrap());
+            ui.add_space(6.0);
+            ui.label("Hacen falta dos cosas, que se descargan aparte y se eligen una sola vez:");
+            for (que, r) in v {
+                let (nombre, ayuda, boton, pedido, aviso) = match que {
+                    Pieza::Servidor => ("El programa llama-server", "Hace funcionar el modelo. Es gratuito y viene en llama.cpp: github.com/ggml-org/llama.cpp, apartado Releases.", "Elegir programa", super::Pedido::Servidor, super::Aviso::Servidor as fn(PathBuf) -> super::Aviso),
+                    Pieza::Modelo => ("Un modelo", "Un archivo .gguf que admita llama.cpp; los hay en huggingface.co. Si ocupa menos que la memoria libre de la tarjeta gráfica, irá rápido.", "Elegir modelo", super::Pedido::Modelo, super::Aviso::Modelo as fn(PathBuf) -> super::Aviso),
+                };
+                let hay = match que { Pieza::Servidor => &self.pref.ia.servidor, Pieza::Modelo => &self.pref.ia.modelo }.clone();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let (icono, color) = if r.is_ok() { (ic::CHECK, q.acento) } else { (ic::CIRCLE, q.tenue) };
+                    ui.label(RichText::new(icono).size(16.0).color(color));
+                    ui.label(nombre);
+                    let b = ui.button(if r.is_ok() { "Cambiar…" } else { "Elegir…" });
+                    b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, boton));
+                    if b.clicked() { self.pedir_ruta(&ctx, pedido, aviso) }
+                    if let (Ok(()), Some(p)) = (r, &hay) {
+                        let t = p.display().to_string();
+                        ui.add(egui::Label::new(RichText::new(&t).color(q.tenue)).truncate()).on_hover_text(t);
+                    }
+                });
+                if r.is_ok() { continue }
+                ui.horizontal(|ui| {
+                    ui.add_space(24.0);
+                    ui.vertical(|ui| {
+                        // Sin nada elegido todavía no hay nada mal.
+                        if let (Err(e), true) = (r, hay.is_some()) {
+                            let mut l = e.chars();
+                            let e: String = l.next().map(|c| c.to_uppercase().chain(l).chain(['.']).collect()).unwrap_or_default();
+                            ui.add(egui::Label::new(RichText::new(e).color(q.mal)).wrap());
+                        }
+                        ui.add(egui::Label::new(RichText::new(ayuda).color(q.tenue)).wrap());
+                    });
+                });
+            }
+            ui.add_space(10.0);
+            if ui.button("Ya tengo uno abierto…").on_hover_text("Un llama-server u otro servidor compatible, abierto en este equipo").clicked() {
+                let con = proceso::Con { abierto: true, ..self.pref.ia.clone() };
+                self.preguntar(Dialogo::Ia { con, error: None })
+            }
+        }));
     }
     /// Qué más entra al aceptar en grupo.
     fn grupo_ia(&mut self, ui: &mut Ui) {

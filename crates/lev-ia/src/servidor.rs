@@ -1,6 +1,6 @@
 //! El `llama-server` que lleva el modelo: uno que se arranca aquí y se cierra al acabar, o uno que ya está abierto.
 use crate::http::{Cliente, Direccion, Hilo};
-use crate::protocolo::{Clase, Hueco, Peticion, Relleno, Respuesta};
+use crate::protocolo::{Avance, Clase, Hueco, Peticion, Relleno, Respuesta, Vistazo};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, Read};
@@ -21,6 +21,10 @@ const TRABAJO: u64 = 1536;
 /// Si este proceso muriera sin poder cerrarlo, el servidor suelta solo la memoria.
 const SIN_USO: u32 = 180;
 const CARGA: Duration = Duration::from_secs(290);
+/// Lo que puede estar sin decir nada mientras lee o piensa: en el procesador, un trozo largo tarda.
+const CALLADO: Duration = Duration::from_secs(300);
+/// Cada cuánto se dice cómo va.
+const RITMO: Duration = Duration::from_millis(400);
 
 /// Con qué servidor se habla.
 #[derive(Clone, Debug)]
@@ -42,7 +46,7 @@ pub struct Servidor {
     nombre: String,
     pub modelo: String,
     pub donde: String,
-    plazo: Duration,
+    pub lento: bool,
 }
 
 fn programa(p: &Path) -> Command {
@@ -72,18 +76,37 @@ fn memoria() -> Option<u64> {
     t.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?.trim().trim_end_matches(" kB").parse::<u64>().ok().map(|k| k / 1024)
 }
 /// Dónde va a ir un modelo de ese tamaño, o por qué no cabe. Todo en MiB.
-fn repartir(pesos: u64, libres: &[Tarjeta], memoria: Option<u64>, cpu: bool) -> Result<String> {
+fn repartir(pesos: u64, libres: &[Tarjeta], memoria: Option<u64>, cpu: bool) -> Result<Vistazo> {
     let gb = |m: u64| format!("{:.1} GB", m as f64 * 1.048576 / 1000.0).replace('.', ",");
     let hace_falta = pesos + TRABAJO;
     let tarjeta: u64 = if cpu { 0 } else { libres.iter().map(|t| t.1.saturating_sub(MARGEN)).sum() };
     let nombres = libres.iter().map(|t| &t.0[..]).collect::<Vec<_>>().join(" y ");
-    if tarjeta >= hace_falta { return Ok(nombres) }
+    if tarjeta >= hace_falta { return Ok(Vistazo { donde: nombres, ..Default::default() }) }
     if let Some(m) = memoria && m + tarjeta < hace_falta + MARGEN {
         let hay = libres.iter().map(|t| t.1).sum::<u64>();
         bail!("no cabe: el modelo necesita {} y hay libres {} de memoria{}. Cierra otros programas o elige un modelo más pequeño", gb(hace_falta), gb(m), if cpu || libres.is_empty() { String::new() } else { format!(" y {} en la tarjeta", gb(hay)) })
     }
+    let libre = gb(libres.iter().map(|t| t.1).sum());
     // Con un resto pequeño no compensa ir y venir de la tarjeta.
-    Ok(if tarjeta < hace_falta / 10 { "procesador".into() } else { format!("{nombres} y procesador, más lento: en la tarjeta quedan libres {}", gb(libres.iter().map(|t| t.1).sum())) })
+    let sin = tarjeta < hace_falta / 10;
+    let porque = if cpu { "irá entero en el procesador".into() }
+        else if libres.is_empty() { "no hay una tarjeta gráfica que llama-server pueda usar, y el modelo irá en el procesador".into() }
+        else { format!("en la tarjeta gráfica quedan libres {libre} y el modelo necesita {}: {} irá al procesador", gb(hace_falta + MARGEN), if sin { "todo" } else { "una parte" }) };
+    Ok(Vistazo { donde: if sin { "procesador".into() } else { format!("{nombres} y procesador, más lento: en la tarjeta quedan libres {libre}") }, lento: true, porque })
+}
+/// Dónde iría ese modelo ahora.
+fn sitio(p: &Path, modelo: &Path, cpu: bool) -> Result<Vistazo> {
+    let pesos = std::fs::metadata(modelo).with_context(|| format!("no se puede leer {}", modelo.display()))?.len() >> 20;
+    let o = programa(p).arg("--list-devices").stdin(Stdio::null()).output().with_context(|| format!("no se pudo arrancar {}", p.display()))?;
+    let t = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
+    ensure!(o.status.success() && t.contains("Available devices"), "{} no es un llama-server que sirva: no dice qué tarjetas hay", p.display());
+    repartir(pesos, &tarjetas(&t), memoria(), cpu)
+}
+pub fn mirar(c: &Cual) -> Result<Vistazo> {
+    match c {
+        Cual::Propio { programa, modelo, cpu } => sitio(programa, modelo, *cpu),
+        Cual::Abierto { en, .. } => Ok(Vistazo { donde: en.to_string(), ..Default::default() }),
+    }
 }
 
 fn json_de(b: &[u8]) -> Value { serde_json::from_slice(b).unwrap_or_default() }
@@ -127,12 +150,8 @@ impl Servidor {
         }
     }
     fn arrancar(p: &Path, modelo: &Path, cpu: bool, hilo: Hilo, fin: &AtomicBool) -> Result<Self> {
-        let pesos = std::fs::metadata(modelo).with_context(|| format!("no se puede leer {}", modelo.display()))?.len() >> 20;
+        let v = sitio(p, modelo, cpu)?;
         let no = || format!("no se pudo arrancar {}", p.display());
-        let o = programa(p).arg("--list-devices").stdin(Stdio::null()).output().with_context(no)?;
-        let t = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
-        ensure!(o.status.success() && t.contains("Available devices"), "{} no es un llama-server que sirva: no dice qué tarjetas hay", p.display());
-        let donde = repartir(pesos, &tarjetas(&t), memoria(), cpu)?;
         // El sistema da un puerto libre. Si otro lo cogiera antes, el servidor no arrancaría, y se vería.
         let puerto = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
         // Sin clave, cualquier página abierta en el navegador podría usarlo.
@@ -142,7 +161,9 @@ impl Servidor {
         c.env("LLAMA_API_KEY", &clave).arg("--model").arg(modelo)
             .args(["--host", "127.0.0.1", "--port", &puerto.to_string(), "--ctx-size", &CONTEXTO.to_string(), "--parallel", "1", "--jinja", "--no-webui", "--offline", "--cache-ram", "0", "--sleep-idle-seconds", &SIN_USO.to_string()]);
         // Pone en la tarjeta lo que quepa dejando el margen, y el resto en el procesador.
-        if cpu || donde == "procesador" { c.args(["--device", "none"]); } else { c.args(["--fit", "on", "--fit-target", &(MARGEN + SIN_CONTAR).to_string()]); }
+        // Lee por tandas y solo dice cómo va al acabar cada una: con las de siempre, de 2048, puede callar varios minutos.
+        if v.lento { c.args(["--batch-size", "512"]); }
+        if cpu || v.donde == "procesador" { c.args(["--device", "none"]); } else { c.args(["--fit", "on", "--fit-target", &(MARGEN + SIN_CONTAR).to_string()]); }
         let mut h = Hijo(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(no)?);
         let quejas = Arc::new(Mutex::new(String::new()));
         if let Some(e) = h.0.stderr.take() {
@@ -170,8 +191,7 @@ impl Servidor {
             ensure!(ini.elapsed() < CARGA, "el modelo no ha terminado de cargar en {} s", CARGA.as_secs());
             std::thread::sleep(Duration::from_millis(200));
         }
-        let plazo = Duration::from_secs(if donde.contains("procesador") { 1200 } else { 300 });
-        Ok(Self { http, _hijo: Some(h), nombre: String::new(), modelo: modelo.file_stem().unwrap_or_default().to_string_lossy().into_owned(), donde, plazo })
+        Ok(Self { http, _hijo: Some(h), nombre: String::new(), modelo: modelo.file_stem().unwrap_or_default().to_string_lossy().into_owned(), donde: v.donde, lento: v.lento })
     }
     /// El de otro: ni se cierra ni se le hace cargar nada, que descargaría lo que esté usando otro programa.
     fn usar(en: Direccion, nombre: Option<&str>, hilo: Hilo) -> Result<Self> {
@@ -192,28 +212,46 @@ impl Servidor {
         ensure!(cargado, "el servidor de {en} no tiene cargado {id}, y cargarlo podría descargar el que use otro programa. Cárgalo tú, o arranca uno propio");
         // Sin nombre puesto, el servidor da la ruta del archivo.
         let corto = id.strip_suffix(".gguf").map_or(id, |t| t.rsplit(['/', '\\']).next().unwrap_or(id));
-        Ok(Self { http, _hijo: None, nombre: id.into(), modelo: corto.into(), donde: en.to_string(), plazo: Duration::from_secs(900) })
+        Ok(Self { http, _hijo: None, nombre: id.into(), modelo: corto.into(), donde: en.to_string(), lento: false })
     }
 
-    pub fn preguntar(&self, p: &Peticion) -> Result<Respuesta> {
+    /// Dice cómo va mientras contesta.
+    pub fn preguntar(&self, p: &Peticion, di: &mut dyn FnMut(Avance)) -> Result<Respuesta> {
         let (esquema, tope) = esquema(&p.huecos);
         let mut b = json!({
             "messages": [{ "role": "system", "content": p.sistema }, { "role": "user", "content": p.texto }],
             "response_format": { "type": "json_schema", "json_schema": { "name": "respuesta", "strict": true, "schema": esquema } },
-            "max_tokens": tope.saturating_add(p.pensar), "temperature": p.temperatura, "seed": 0, "stream": false, "cache_prompt": false,
+            "max_tokens": tope.saturating_add(p.pensar), "temperature": p.temperatura, "seed": 0, "cache_prompt": false,
+            "stream": true, "stream_options": { "include_usage": true }, "return_progress": true,
         });
         if !self.nombre.is_empty() { b["model"] = self.nombre.as_str().into() }
         if !p.esfuerzo.is_empty() { b["reasoning_effort"] = p.esfuerzo.as_str().into() }
         if p.pensar > 0 { b["reasoning_budget_tokens"] = p.pensar.into() }
         // Lo cargó otro y puede haberlo descargado: que no lo vuelva a cargar por esto.
         let ruta = if self._hijo.is_some() { "/v1/chat/completions" } else { "/v1/chat/completions?autoload=false" };
-        let (n, r) = self.http.pedir("POST", ruta, &serde_json::to_vec(&b)?, self.plazo)?;
+        let (mut texto, mut fin, mut mal, mut uso, mut a, mut dicho) = (String::new(), String::new(), None, Value::Null, Avance::default(), Instant::now());
+        let r = self.http.lineas("POST", ruta, &serde_json::to_vec(&b)?, CALLADO, &mut |l| {
+            let Some(l) = l.strip_prefix(b"data: ") else { return l.trim_ascii().is_empty() || l.starts_with(b":") };
+            if l.trim_ascii() == b"[DONE]" { return true }
+            let v = json_de(l);
+            if v["error"].is_object() { mal = Some(motivo(v["error"]["code"].as_u64().map_or(500, |c| c.min(999) as u16), l)) }
+            if v["usage"].is_object() { uso = v["usage"].clone() }
+            if let (Some(k), Some(t)) = (v["prompt_progress"]["processed"].as_f64(), v["prompt_progress"]["total"].as_f64().filter(|t| *t > 0.0)) { a.leido = (k / t).clamp(0.0, 1.0) as f32 }
+            let c = &v["choices"][0];
+            let d = &c["delta"];
+            if let Some(t) = d["content"].as_str().filter(|t| !t.is_empty()) { texto.push_str(t); a.escritos += 1 }
+            if d["reasoning_content"].as_str().is_some_and(|t| !t.is_empty()) { a.escritos += 1 }
+            if a.escritos > 0 { a.leido = 1.0 }
+            if let Some(t) = c["finish_reason"].as_str() { fin = t.into() }
+            if dicho.elapsed() >= RITMO { dicho = Instant::now(); di(a) }
+            true
+        });
+        // Si falla a mitad lo dice y corta: importa lo que ha dicho.
+        if let Some(m) = mal { bail!(m) }
+        let (n, r) = r?;
         ensure!(n == 200, "{}", motivo(n, &r));
-        let v = json_de(&r);
-        let c = &v["choices"][0];
-        let t = c["message"]["content"].as_str().unwrap_or_default();
-        let huecos = serde_json::from_str::<Value>(t).ok().and_then(|r| rellenos(&p.huecos, &r)).context(if c["finish_reason"] == "length" { "se ha quedado sin sitio para contestar" } else { "no ha contestado con la forma que se le pide" })?;
-        Ok(Respuesta { id: p.id, huecos, error: None, leidos: v["usage"]["prompt_tokens"].as_u64().unwrap_or(0), escritos: v["usage"]["completion_tokens"].as_u64().unwrap_or(0) })
+        let huecos = serde_json::from_str::<Value>(&texto).ok().and_then(|r| rellenos(&p.huecos, &r)).context(if fin == "length" { "se ha quedado sin sitio para contestar" } else { "no ha contestado con la forma que se le pide" })?;
+        Ok(Respuesta { id: p.id, huecos, error: None, leidos: uso["prompt_tokens"].as_u64().unwrap_or(0), escritos: uso["completion_tokens"].as_u64().unwrap_or(0) })
     }
     /// ¿Sigue ahí? Si no, no vale la pena seguir preguntando.
     pub fn vive(&self) -> bool { matches!(self.http.pedir("GET", "/health", b"", Duration::from_secs(10)), Ok((200, _))) }
@@ -242,11 +280,14 @@ mod tests {
     #[test]
     fn si_no_cabe_se_dice_y_si_cabe_en_parte_tambien() {
         let t = |libre| [("Una".to_string(), libre)];
-        assert_eq!(repartir(19000, &t(30000), Some(30000), false).unwrap(), "Una");
-        assert!(repartir(19000, &t(15000), Some(30000), false).unwrap().starts_with("Una y procesador, más lento"));
-        assert_eq!(repartir(19000, &t(2500), Some(30000), false).unwrap(), "procesador");
-        assert_eq!(repartir(19000, &t(30000), Some(30000), true).unwrap(), "procesador");
-        assert_eq!(repartir(19000, &[], None, false).unwrap(), "procesador");
+        assert_eq!(repartir(19000, &t(30000), Some(30000), false).unwrap().donde, "Una");
+        assert!(repartir(19000, &t(15000), Some(30000), false).unwrap().donde.starts_with("Una y procesador, más lento"));
+        assert_eq!(repartir(19000, &t(2500), Some(30000), false).unwrap().donde, "procesador");
+        assert_eq!(repartir(19000, &t(30000), Some(30000), true).unwrap().donde, "procesador");
+        assert_eq!(repartir(19000, &[], None, false).unwrap().donde, "procesador");
+        let v = repartir(19000, &t(15000), Some(30000), false).unwrap();
+        assert!(v.lento && v.porque == "en la tarjeta gráfica quedan libres 15,7 GB y el modelo necesita 23,7 GB: una parte irá al procesador", "{v:?}");
+        assert!(!repartir(19000, &t(30000), Some(30000), false).unwrap().lento);
         let e = repartir(19000, &t(3000), Some(8000), false).unwrap_err().to_string();
         assert!(e.starts_with("no cabe: el modelo necesita 21,5 GB y hay libres 8,4 GB de memoria y 3,1 GB en la tarjeta"), "{e}");
         assert!(repartir(19000, &t(30000), Some(8000), true).is_err());
