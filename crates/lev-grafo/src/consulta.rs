@@ -81,7 +81,7 @@ impl Grafo {
     }
     /// Todo lo que hace referencia a algo, salvo quien lo contiene. De una clase o una estructura, también los usos de sus campos.
     pub fn quien_usa(&self, n: u32) -> Vec<Uso> {
-        let quita = |a: &&Arista| !matches!(a.que, Relacion::Contiene | Relacion::Enlaza);
+        let quita = |a: &&Arista| !matches!(a.que, Relacion::Contiene | Relacion::Enlaza) && self.nodos[a.de as usize].clase != Clase::Programa;
         if self.es_funcion(n) {
             let mut r = self.quien_llama(n);
             r.extend(self.iguales(n).into_iter().flat_map(|x| self.llegan(x).filter(quita).filter(|a| a.que != Relacion::Llama).map(move |a| Self::uso(a, a.de, (x != n).then_some(x)))));

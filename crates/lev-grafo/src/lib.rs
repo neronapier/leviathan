@@ -27,6 +27,7 @@
 //! ```
 #![forbid(unsafe_code)]
 mod consulta;
+pub mod dinamico;
 mod exportar;
 pub mod lugares;
 
@@ -313,6 +314,57 @@ impl Obra {
         }
         self.por_id = self.nodos.iter().enumerate().map(|(k, n)| (n.id.clone(), k as u32)).collect();
     }
+    /// Un módulo se llama según el sitio de su archivo, que el motor no conoce: cambia su nombre y lo que cuelga de él.
+    /// Lo que pide por ruta relativa (`i@./util.leer`) se cuenta desde la carpeta de `nuevo`; `separador` es lo que va
+    /// entre las partes de su nombre.
+    pub fn renombrar_modulo(&mut self, viejo: &str, nuevo: &str, separador: &str) {
+        let cambia = |s: &str| -> Option<String> { let r = s.strip_prefix(viejo)?; (r.is_empty() || r.starts_with(['.', '~'])).then(|| format!("{nuevo}{r}")) };
+        for n in &mut self.nodos {
+            let Some((c, r)) = n.id.split_once('@') else { continue };
+            if matches!(c, "m" | "t" | "f" | "k" | "d") {
+                if let Some(x) = cambia(r) { n.id = format!("{c}@{x}") }
+                if let Some(x) = cambia(&n.nombre) { n.nombre = x }
+            } else if c == "i" && (r.starts_with("./") || r.starts_with("../")) {
+                let mut d: Vec<&str> = nuevo.split(separador).collect();
+                d.pop();
+                for p in r.split('/') { match p { "." | "" => {} ".." => { d.pop(); } p => d.push(p) } }
+                n.nombre = d.join(separador);
+                n.id = format!("i@{}", n.nombre);
+            }
+        }
+        self.por_id = self.nodos.iter().enumerate().map(|(k, n)| (n.id.clone(), k as u32)).collect();
+    }
+    /// Lo que un archivo pide a otro del mismo programa es lo que ese otro define.
+    fn unir_archivos(&mut self) {
+        // Un módulo se pide con puntos o con barras. Los métodos de Java llevan detrás su descriptor: valen si solo hay uno.
+        let mut de: FxHashMap<String, Option<u32>> = FxHashMap::default();
+        let mut hay = false;
+        for (k, n) in self.nodos.iter().enumerate() {
+            match n.id.split_once('@') {
+                Some(("i", _)) => hay = true,
+                Some(("m" | "t" | "f" | "k" | "d", r)) if n.dir().is_none() => { de.entry(r.split(['(', '~']).next().unwrap_or(r).replace('/', ".")).and_modify(|x| *x = None).or_insert(Some(k as u32)); }
+                _ => {}
+            }
+        }
+        if !hay || de.is_empty() { return }
+        let mut es: Vec<u32> = (0..self.nodos.len() as u32).collect();
+        for (k, n) in self.nodos.iter().enumerate() {
+            let Some(r) = n.id.strip_prefix("i@") else { continue };
+            if let Some(Some(x)) = de.get(&r.replace('/', ".")) { es[k] = *x }
+        }
+        for a in &mut self.aristas { (a.de, a.a) = (es[a.de as usize], es[a.a as usize]) }
+        // Quien crea un objeto de una clase de otro archivo la usa; si llama a la clase, llama a su constructor.
+        for a in self.aristas.iter_mut().filter(|a| a.que == Relacion::Llama && matches!(self.nodos[a.a as usize].clase, Clase::Clase | Clase::Tipo)) { a.que = Relacion::Usa }
+        let quedan: Vec<u32> = { let mut k = 0; es.iter().enumerate().map(|(i, x)| if *x == i as u32 { k += 1; k - 1 } else { NADA }).collect() };
+        self.fronteras.retain_mut(|f| { f.nodo = quedan[f.nodo as usize]; f.nodo != NADA });
+        for x in &mut self.exporta { x.1 = quedan[x.1 as usize] }
+        for x in &mut self.registra { x.2 = quedan[x.2 as usize] }
+        for a in &mut self.aristas { (a.de, a.a) = (quedan[a.de as usize], quedan[a.a as usize]) }
+        let mut k = 0;
+        self.nodos.retain(|_| { k += 1; quedan[k - 1] != NADA });
+        for n in &mut self.nodos { if n.archivo != NADA { n.archivo = quedan[n.archivo as usize] } }
+        self.por_id = self.nodos.iter().enumerate().map(|(k, n)| (n.id.clone(), k as u32)).collect();
+    }
     /// Añade lo de otra obra del mismo programa; los nodos con el mismo id son el mismo.
     pub fn sumar(&mut self, o: Obra) {
         let pos: Vec<u32> = o.nodos.iter().map(|n| {
@@ -382,7 +434,8 @@ fn enlazar(nombres: &[String], obras: &[Obra]) -> Vec<Union> {
 /// Reúne varios programas en un solo grafo y une lo que uno declara y otro define.
 pub fn unir(obras: Vec<(String, Obra)>) -> Grafo {
     let mut vistos: FxHashMap<String, u32> = FxHashMap::default();
-    let (nombres, obras): (Vec<String>, Vec<Obra>) = obras.into_iter().map(|(n, o)| {
+    let (nombres, obras): (Vec<String>, Vec<Obra>) = obras.into_iter().map(|(n, mut o)| {
+        o.unir_archivos();
         let k = vistos.entry(n.clone()).or_default();
         *k += 1;
         (if *k > 1 { format!("{n} ({k})") } else { n }, o)

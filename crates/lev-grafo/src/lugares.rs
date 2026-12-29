@@ -177,6 +177,8 @@ impl Obra {
                 let mios: Vec<&&Lugar> = hay.iter().filter(|l| iguales(l.params)).collect();
                 let otros: Vec<&&Buscado> = bs.iter().filter(|o| iguales(o.params)).collect();
                 let l = if mios.len() == otros.len() { otros.iter().position(|o| o.nodo == b.nodo).map(|k| mios[k].linea) }
+                    // Los dos accesores de una propiedad se escriben juntos.
+                    else if mios.len() == 1 && b.params == NADA { Some(mios[0].linea) }
                     else if hay.len() == 1 && bs.len() == 1 { Some(hay[0].linea) } else { None };
                 self.situar(b.nodo, archivo, l.unwrap_or(0));
             }
