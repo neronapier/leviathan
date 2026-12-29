@@ -175,6 +175,9 @@ pub struct Func {
     /// Llamadas cuyo resultado se usa como flotante o entero en contra de su firma.
     /// `Desconocido`: su segundo registro solo se deja pasar; prueba algo solo si la función llamada lo fija siempre.
     pub retornos_usados: Vec<(u64, Ret)>,
+    /// Go: registros que no pueden ser resultados: `None`, porque alguna salida no los fija; si no, cuando no lo sean
+    /// tampoco los de otras funciones de los que salen.
+    pub niega: Vec<(u8, Option<Vec<(u64, u8)>>)>,
     /// Todas las salidas dejan un valor propio en el segundo registro de retorno.
     pub fija_segundo: bool,
     /// Lo que queda en el segundo registro vectorial tras cada llamada directa, y a quién: usarlo dice que devuelve dos.
@@ -346,7 +349,7 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
         }
         let nuevas = f.resolver_saltos(e, &mut tablas) | f.fijar_destinos(&mut tablas);
         if !nuevas {
-            if f.conv.go.is_some() { f.retorno_go(e, e.retorno_exigido(dir)) } else { f.retorno(e.retorno_exigido(dir)) }
+            let pide = if f.conv.go.is_some() { f.retorno_go(e, e.retorno_exigido(dir)) } else { f.retorno(e.retorno_exigido(dir)); None };
             if f.conv.go.is_some() && f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { sp, .. } if pila(&f.g, sp).is_none())) {
                 return Err("cambia de pila y salta a otra gorrutina: no es una función y no se puede escribir en C".into());
             }
@@ -354,6 +357,11 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
                 f.dudas.insert(SALTO_ABIERTO.into());
             }
             f.limpiar();
+            // Con todo simplificado: lo que ya no se lee no es un uso.
+            if let Some((pide, n)) = pide {
+                f.votos_go(pide, n);
+                f.restos_usados();
+            }
             f.conservados(e, &tablas);
             return Ok(f);
         }
@@ -561,7 +569,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -1780,30 +1788,56 @@ impl Func {
         let conv = self.conv;
         conv.enteros[..conv.fijos].iter().skip(n as usize).chain(conv.flotantes.iter().skip(nf as usize)).any(|x| *x == r)
     }
-    /// Go: ¿puede ser esto, en algún camino, algo que nadie puso? Un resultado nunca lo es.
-    /// `no_da`: valores de llamadas que la función llamada ya dijo que no devuelve.
-    fn sin_poner(&self, i: Id, no_da: &FxHashSet<u32>, visto: &mut FxHashSet<Id>) -> bool {
-        visto.insert(i) && match self.g.n(i) {
-            Nodo::Indef(_) => true,
-            Nodo::Reg(r) => self.sobra(r),
-            Nodo::Tmp(t) => no_da.contains(&t),
-            Nodo::Phi(p) => self.phis[&p].args.iter().any(|a| self.sin_poner(*a, no_da, visto)),
-            _ => false,
+    /// Go: ¿puede ser esto, en algún camino, algo que nadie puso? Un resultado nunca lo es. `None`: sí; si no, los
+    /// resultados de otras funciones de los que depende: (función, posición entre los registros de resultados).
+    fn sin_poner(&self, i: Id, de: &FxHashMap<u32, (u64, u8)>, visto: &mut FxHashSet<Id>) -> Option<Vec<(u64, u8)>> {
+        if !visto.insert(i) { return Some(vec![]) }
+        match self.g.n(i) {
+            Nodo::Indef(_) => None,
+            Nodo::Reg(r) if self.sobra(r) => None,
+            Nodo::Tmp(t) => Some(de.get(&t).copied().into_iter().collect()),
+            Nodo::Phi(p) => {
+                let mut v = vec![];
+                for a in &self.phis[&p].args { v.extend(self.sin_poner(*a, de, visto)?) }
+                Some(v)
+            }
+            _ => Some(vec![]),
         }
     }
-    /// Go: el resto de quien llama solo puede quedar en la parte alta de un registro del que se escribió la baja.
-    fn restos_usados(&mut self) {
-        if self.entran.is_none() { return }
-        let mut pend: Vec<Id> = self.b.iter().flat_map(|b| b.ef.iter().flat_map(|e| e.1.usa()).chain(b.fin.usa())).chain(self.phis.values().flat_map(|p| p.args.iter().copied())).collect();
-        let mut visto = FxHashSet::default();
-        while let Some(i) = pend.pop() {
-            if !visto.insert(i) { continue }
-            match self.g.n(i) {
-                Nodo::Reg(r) if self.sobra(r) => { self.dudas.insert("Go: lee un registro que no es de sus argumentos".into()); return }
-                Nodo::Bin(B::And, a, m) if matches!(self.g.n(a), Nodo::Reg(_)) && self.g.constante(m).is_some_and(|m| m & 0xff == 0) => {}
-                n => pend.extend(hijos(n)),
+    /// Go: cuántos bits bajos no dependen de restos. Un valor de 8 bits se devuelve sin limpiar el resto del registro.
+    fn bits_limpios(&self, i: Id, hecho: &mut FxHashMap<Id, u8>) -> u8 {
+        if let Some(n) = hecho.get(&i) { return *n }
+        let w = self.g.w(i);
+        // Por si se vuelve a pasar por él, un ciclo no ensucia nada por sí mismo.
+        hecho.insert(i, w);
+        let n = match self.g.n(i) {
+            Nodo::Reg(r) => if self.sobra(r) { 0 } else { w },
+            Nodo::Phi(p) => self.phis[&p].args.clone().iter().map(|a| self.bits_limpios(*a, hecho)).min().unwrap_or(w),
+            Nodo::Bin(B::And, a, b) => {
+                let (x, y) = (self.bits_limpios(a, hecho), self.bits_limpios(b, hecho));
+                // Los ceros de una máscara tapan lo que haya debajo.
+                let tapa = |m: Id, x: u8| self.g.constante(m).map_or(x, |m| if x as u32 >= 64 - m.leading_zeros() { w } else { x.max(m.trailing_zeros().min(w as u32) as u8) });
+                tapa(b, x).min(tapa(a, y))
             }
-        }
+            Nodo::Bin(B::Or | B::Xor | B::Add | B::Sub | B::Mul, a, b) => self.bits_limpios(a, hecho).min(self.bits_limpios(b, hecho)),
+            Nodo::Un(U::Trunc, a) => self.bits_limpios(a, hecho).min(w),
+            Nodo::Un(U::Zext | U::Sext, a) => { let x = self.bits_limpios(a, hecho); if x >= self.g.w(a) { w } else { x } }
+            n => if hijos(n).into_iter().all(|h| self.bits_limpios(h, hecho) >= self.g.w(h)) { w } else { 0 },
+        };
+        hecho.insert(i, n);
+        n
+    }
+    /// Go: lo que haya en un registro que no es de sus argumentos no puede influir en nada, salvo en la parte alta de
+    /// un resultado pequeño.
+    fn restos_usados(&mut self) {
+        if self.entran.is_none() || !self.usados().iter().any(|n| matches!(n, Nodo::Reg(r) if self.sobra(*r))) { return }
+        let mut hecho = FxHashMap::default();
+        let limpio = self.b.iter().all(|b| {
+            let sale = matches!(b.fin, FinB::Retorna { .. });
+            b.ef.iter().flat_map(|e| e.1.usa()).all(|i| self.bits_limpios(i, &mut hecho) >= self.g.w(i))
+                && b.fin.usa().into_iter().all(|i| self.bits_limpios(i, &mut hecho) >= if sale { self.g.w(i).min(8) } else { self.g.w(i) })
+        });
+        if !limpio { self.dudas.insert("Go: lee un registro que no es de sus argumentos".into()); }
     }
     /// Go: lo que valen al entrar los registros que el convenio fija.
     fn valores_de_go(&mut self) {
@@ -1866,24 +1900,27 @@ impl Func {
     }
     /// Go: qué se devuelve. Manda lo que dice el binario; si no, lo que recogen quienes llaman y, si alguien puede
     /// llamarla sin que se vea, todos los registros en que todas las salidas dejan un valor propio.
-    fn retorno_go(&mut self, e: &dyn Entorno, exigido: Option<Ret>) {
+    fn retorno_go(&mut self, e: &dyn Entorno, exigido: Option<Ret>) -> Option<((usize, usize), usize)> {
         let conv = self.conv;
         let ne = conv.go.as_ref().map_or(0, |g| g.ent.len());
         let regs: Vec<Reg> = conv.resultados((u8::MAX, u8::MAX)).collect();
         let sal: Vec<Vec<Id>> = self.b.iter().filter_map(|b| if let FinB::Retorna { mas, .. } = &b.fin { Some(mas.clone()) } else { None }).collect();
         let hecho = e.resultados(self.dir);
         let (mut n, mut nf) = hecho.unwrap_or_else(|| exigido.map_or((0, 0), Ret::cuenta));
-        // Un resultado tiene valor en todas las salidas. Si en alguna no lo tiene, quien lo use se equivoca, y lleva la duda.
-        let mut no_da = FxHashSet::default();
+        // Un resultado tiene valor en todas las salidas: esto dice cuáles no pueden serlo.
+        let mut de = FxHashMap::default();
         for (_, x) in self.b.iter().flat_map(|b| &b.ef) {
-            let Ef::Llamar { a: Objetivo::Directo(d), firma: Some(f), go: Some(g), .. } = x else { continue };
-            let (tiene, pide) = (f.ret.cuenta(), e.resultados(*d).map_or_else(|| e.retorno_exigido(*d).map_or((0, 0), Ret::cuenta), |_| (u8::MAX, u8::MAX)));
-            let ne = g.conv.go.as_ref().map_or(0, |g| g.ent.len());
-            no_da.extend(g.mas[..ne].iter().take(pide.0 as usize).skip(tiene.0 as usize).chain(g.mas[ne..].iter().take(pide.1 as usize).skip(tiene.1 as usize)));
+            if let Ef::Llamar { a: Objetivo::Directo(d), go: Some(g), .. } = x { de.extend(g.mas.iter().enumerate().map(|(k, t)| (*t, (*d, k as u8)))) }
         }
-        let nada = |k: usize| sal.iter().any(|s| self.sin_poner(s[k], &no_da, &mut FxHashSet::default()));
-        while n > 0 && nada(n as usize - 1) { n -= 1 }
-        while nf > 0 && nada(ne + nf as usize - 1) { nf -= 1 }
+        self.niega = (0..regs.len() as u8).filter_map(|k| {
+            let mut v = vec![];
+            for s in &sal {
+                match self.sin_poner(s[k as usize], &de, &mut FxHashSet::default()) { None => return Some((k, None)), Some(x) => v.extend(x) }
+            }
+            v.sort_unstable();
+            v.dedup();
+            (!v.is_empty()).then_some((k, Some(v)))
+        }).collect();
         let pedidos = (n as usize, nf as usize);
         if hecho.is_none() && !sal.is_empty() && e.por_puntero(self.dir) {
             let fijo = |k: usize| sal.iter().all(|s| !self.basura(s[k], Some(regs[k]), &mut FxHashSet::default()));
@@ -1903,11 +1940,13 @@ impl Func {
             self.b[b].fin = FinB::Retorna { ent, flot, seg: z, a: z, st: [z; 3], mas: if matches!(self.ret, Ret::Varios(..)) { v } else { vec![] } };
         }
         self.votos_go(pedidos, n as usize);
-        self.restos_usados();
+        Some((pedidos, n as usize))
     }
     /// Go: los resultados que se usan de cada llamada. Lo que esta función solo devuelve por si acaso no cuenta como
     /// uso: si contara, un resto pasaría de una función a otra como si alguien lo hubiera pedido.
     fn votos_go(&mut self, (n, nf): (usize, usize), total: usize) {
+        self.retornos_usados.clear();
+        self.dudas.remove(RETORNO_DUDOSO);
         self.quitar_muertos();
         self.rehacer(&FxHashMap::default());
         let u = self.usados();

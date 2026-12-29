@@ -4,6 +4,7 @@
 //! La `pclntab` no dice con qué convenio se llama a cada función. Se sabe por el símbolo, por la pareja que forman una
 //! función y su envoltorio, o por el nombre; si nada lo dice, queda como desconocido.
 
+use crate::depuracion::*;
 use crate::lectura::{cadena, u16, u32, u64};
 use crate::modelo::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -45,6 +46,12 @@ pub struct FirmaGo {
     pub resultados: (u8, u8),
     /// Algún resultado va en la pila.
     pub en_pila: bool,
+    /// Registros que ocupan los argumentos, si se conocen todos sus tipos.
+    pub entradas: Option<(u8, u8)>,
+    /// Cada argumento: nombre, tipo, y su primer registro entero y cuántos ocupa si solo va en enteros.
+    pub argumentos: Vec<(String, String, Option<(u8, u8)>)>,
+    /// De dónde sale: `tipos` o `DWARF`.
+    pub fuente: &'static str,
 }
 #[derive(Clone, Debug)]
 pub struct TipoGo {
@@ -118,6 +125,9 @@ pub fn leer(bin: &Binario) -> Option<Go> {
     let mut g = Go { version: version(bin), ..Default::default() };
     let menor: Option<u32> = g.version.as_ref().and_then(|v| v.strip_prefix("go1.")?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
     let infos = funciones(bin, dir, pcln, ancho, &mut g)?;
+    if let Some(dep) = &bin.depuracion {
+        de_depuracion(bin, dep, &mut g);
+    }
     // Los campos de `moduledata` cambian de una versión a otra: solo se leen los comprobados.
     let campo = moduledata(bin, dir, ancho)?;
     if menor == Some(27) && ancho == 8 {
@@ -140,6 +150,73 @@ pub fn leer(bin: &Binario) -> Option<Go> {
         g.notas.push(format!("Go: no se leen los tipos en tiempo de ejecución de esta versión ({})", g.version.as_deref().unwrap_or("desconocida")));
     }
     Some(g)
+}
+
+/// Nombre de un tipo de la información de depuración, como se escribe en Go.
+fn nombre_dep(dep: &Depuracion, t: Option<IdTipo>, prof: u32) -> String {
+    let Some(x) = t.and_then(|t| dep.tipos.get(t as usize)).filter(|_| prof < 16) else { return "unsafe.Pointer".into() };
+    match x {
+        Tipo::Base { nombre, .. } | Tipo::Agregado { nombre, .. } | Tipo::Enumeracion { nombre, .. } | Tipo::Alias { nombre, .. } => nombre.clone(),
+        Tipo::Puntero(None) => "unsafe.Pointer".into(),
+        Tipo::Puntero(x) => match x.and_then(|x| dep.tipos.get(x as usize)) {
+            Some(Tipo::Funcion { .. }) => "func".into(),
+            _ => format!("*{}", nombre_dep(dep, *x, prof + 1)),
+        },
+        Tipo::Arreglo { elemento, dimensiones } => format!("[{}]{}", dimensiones.first().copied().flatten().unwrap_or(0), nombre_dep(dep, *elemento, prof + 1)),
+        _ => "?".into(),
+    }
+}
+/// Reparte un valor entre registros según el convenio interno. `None`: no se conoce el tipo; `Some(false)`: va en la pila.
+fn reparte_dep(dep: &Depuracion, t: Option<IdTipo>, r: &mut (usize, usize), prof: u32) -> Option<bool> {
+    if prof > 32 { return None }
+    match dep.tipos.get(t? as usize)? {
+        Tipo::Base { tam, codificacion, .. } => match codificacion {
+            Codificacion::Flotante => r.1 += 1,
+            Codificacion::Complejo => r.1 += 2,
+            _ if *tam <= 8 => r.0 += 1,
+            _ => return None,
+        },
+        Tipo::Puntero(_) | Tipo::Enumeracion { .. } | Tipo::Funcion { .. } => r.0 += 1,
+        Tipo::Alias { tipo, .. } | Tipo::Constante(tipo) | Tipo::Volatil(tipo) => return reparte_dep(dep, *tipo, r, prof + 1),
+        Tipo::Agregado { miembros, declaracion: false, .. } => {
+            for m in miembros {
+                if !reparte_dep(dep, m.tipo, r, prof + 1)? { return Some(false) }
+            }
+        }
+        Tipo::Arreglo { elemento, dimensiones } => match dimensiones[..] {
+            [Some(0)] => {}
+            [Some(1)] => return reparte_dep(dep, *elemento, r, prof + 1),
+            [Some(_)] => return Some(false),
+            _ => return None,
+        },
+        _ => return None,
+    }
+    Some(true)
+}
+/// Firmas completas, con sus nombres, cuando el programa conserva la información de depuración.
+fn de_depuracion(bin: &Binario, dep: &Depuracion, g: &mut Go) {
+    let tope = if bin.arquitectura == Arquitectura::Arm64 { (16, 16) } else { (9, 15) };
+    for (d, f) in g.funciones.iter_mut().filter(|f| f.1.abi == AbiGo::Interna && !f.1.ensamblador) {
+        let Some(x) = dep.funciones.binary_search_by_key(d, |f| f.dir).ok().map(|k| &dep.funciones[k]) else { continue };
+        let reparto = |vs: &[Variable]| -> Option<((u8, u8), bool, Vec<Option<(u8, u8)>>)> {
+            let (mut r, mut en_pila, mut donde) = ((0, 0), false, vec![]);
+            for v in vs {
+                let antes = r;
+                if !reparte_dep(dep, v.tipo, &mut r, 0)? || r.0 > tope.0 || r.1 > tope.1 { (r, en_pila) = (antes, true) }
+                donde.push((r.0 > antes.0 && r.1 == antes.1).then_some((antes.0 as u8, (r.0 - antes.0) as u8)));
+            }
+            Some(((r.0 as u8, r.1 as u8), en_pila, donde))
+        };
+        let (ent, sal) = x.parametros.split_at(x.parametros.len() - (x.salidas as usize).min(x.parametros.len()));
+        let (Some((entradas, _, donde)), Some((resultados, en_pila, _))) = (reparto(ent), reparto(sal)) else { continue };
+        let nombre = |v: &Variable| if v.nombre.starts_with('~') || v.nombre.is_empty() { nombre_dep(dep, v.tipo, 0) } else { format!("{} {}", v.nombre, nombre_dep(dep, v.tipo, 0)) };
+        let de = |v: &[Variable]| v.iter().map(nombre).collect::<Vec<_>>().join(", ");
+        let s = match sal { [] => String::new(), [v] if v.nombre.starts_with('~') => format!(" {}", nombre(v)), v => format!(" ({})", de(v)) };
+        let argumentos = ent.iter().zip(donde).map(|(v, d)| (v.nombre.clone(), nombre_dep(dep, v.tipo, 0), d)).collect();
+        // Una función genérica recibe además un diccionario.
+        let entradas = Some(entradas).filter(|_| !f.nombre.contains('['));
+        f.firma = Some(FirmaGo { texto: format!("func {}({}){s}", f.nombre, de(ent)), resultados, en_pila, entradas, argumentos, fuente: "DWARF" });
+    }
 }
 
 /// Cuenta los valores de una descripción de argumentos; `None` si está recortada.
@@ -346,7 +423,7 @@ impl Modulo<'_> {
         }
         let s = nombres[ne..].join(", ");
         let s = match ns { 0 => String::new(), 1 => format!(" {s}"), _ => format!(" ({s})") };
-        Some(FirmaGo { texto: format!("({}){s}", nombres[..ne].join(", ")), resultados: (r.0 as u8, r.1 as u8), en_pila })
+        Some(FirmaGo { texto: format!("({}){s}", nombres[..ne].join(", ")), resultados: (r.0 as u8, r.1 as u8), en_pila, entradas: None, argumentos: vec![], fuente: "tipos" })
     }
     /// Recorre los descriptores, que van uno detrás de otro, y anota las firmas de los métodos.
     fn recorre(&mut self, mut d: u64, fin: u64, g: &mut Go) {

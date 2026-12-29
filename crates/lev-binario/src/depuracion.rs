@@ -90,6 +90,8 @@ pub struct FuncionDep {
     /// `None` es `void`.
     pub retorno: Option<IdTipo>,
     pub parametros: Vec<Variable>,
+    /// Los últimos `parametros` que son en realidad resultados, como los declara Go.
+    pub salidas: u32,
     pub locales: Vec<Variable>,
     pub variadica: bool,
     pub no_retorna: bool,

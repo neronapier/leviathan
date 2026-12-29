@@ -485,11 +485,13 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     };
     // La firma con que la llaman las demás vale también para la que no se da por buena.
     let definiciones: Vec<String> = hechas.iter().map(|h| h.6.as_ref().map_or(String::new(), |c| c.definicion())).collect();
+    let del_runtime = p.go.as_ref().map(|g| g.llamadas(|d| p.funcion(d))).unwrap_or_default();
     hechas.par_iter_mut().for_each(|h| if let Some(mut c) = h.6.take() {
         c.base_hilo = base_hilo.clone();
         let (texto, origen) = c.escribir_con_origen(&firmas);
         // Lo que Go conserva de la función va delante, en un comentario.
         let nota = p.go.as_ref().and_then(|g| g.comentario(h.0.dir)).unwrap_or_default();
+        let texto = p.go.as_ref().map_or_else(|| texto.clone(), |g| g.anota(&p.bin, &del_runtime, &texto));
         let salto = nota.matches('\n').count();
         (h.0.c, h.0.lineas) = (Some(nota + &texto), lineas(origen.into_iter().map(|(n, d)| (n + salto, d)).collect()));
     });
