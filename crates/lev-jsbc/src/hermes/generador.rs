@@ -289,6 +289,7 @@ fn resultado(ops: &mut Vec<Op>, e: Ex, hecho: bool) -> Option<Ex> {
 /// Reconstruye el cuerpo de la generadora. `ini` son los valores iniciales de las casillas de la envoltura.
 pub fn reconstruir(c: &mut Cuerpo, (ini, malas): &(FxHashMap<u32, i64>, FxHashSet<u32>), anidar: bool) -> Result<(), String> {
     ambitos_guardados(c)?;
+    constantes(c);
     let b = &c.bloques;
     let mut val: FxHashMap<Var, Vec<&Ex>> = FxHashMap::default();
     let mut cas: FxHashMap<u32, Vec<&Ex>> = FxHashMap::default();

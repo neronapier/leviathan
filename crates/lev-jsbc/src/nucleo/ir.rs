@@ -140,6 +140,52 @@ pub fn poda(b: &mut Vec<Bloque>) {
     *b = n;
 }
 
+/// Lleva cada constante a los sitios a los que llega sola, aunque su variable reciba otros valores en otra parte.
+pub fn constantes(c: &mut Cuerpo) {
+    // Interesan las variables con alguna definición constante y alguna otra que no lo es, o distinta.
+    let mut def: FxHashMap<Var, (Option<&Ex>, bool)> = FxHashMap::default();
+    for x in &c.bloques { for o in &x.ops { if let Op::Pon(v, e) = o {
+        let k = matches!(e, Ex::Num(_) | Ex::Bool(_) | Ex::Indef | Ex::Nulo).then_some(e);
+        let d = def.entry(*v).or_insert((k, false));
+        if d.0 != k { d.1 = true; d.0 = d.0.or(k) }
+    } } }
+    let vs: FxHashSet<Var> = def.into_iter().filter(|(_, d)| d.0.is_some() && d.1).map(|d| d.0).collect();
+    if vs.is_empty() || vs.len().saturating_mul(c.bloques.len()) > 4_000_000 { return }
+    // `None`: aún no se ha llegado. En el mapa, lo que se conoce; lo que falta no es constante.
+    type Est = FxHashMap<Var, Ex>;
+    let mut en: Vec<Option<Est>> = vec![None; c.bloques.len()];
+    fn junta(d: &mut Option<Est>, s: &Est) -> bool {
+        match d { None => { *d = Some(s.clone()); true } Some(d) => { let n = d.len(); d.retain(|k, v| s.get(k) == Some(v)); d.len() != n } }
+    }
+    let pon = |o: &Op, s: &mut Est| if let Op::Pon(v, e) = o && vs.contains(v) {
+        let e = if let Ex::Var(w) = e { s.get(w).cloned() } else { matches!(e, Ex::Num(_) | Ex::Bool(_) | Ex::Indef | Ex::Nulo).then(|| e.clone()) };
+        match e { Some(e) => { s.insert(*v, e); } None => { s.remove(v); } }
+    };
+    if en.is_empty() { return }
+    en[0] = Some(Est::default());
+    let mut pila = vec![0u32];
+    while let Some(i) = pila.pop() {
+        let x = &c.bloques[i as usize];
+        let Some(mut s) = en[i as usize].clone() else { continue };
+        let man = x.man.first().copied();
+        if let Some(h) = man && junta(&mut en[h as usize], &s) { pila.push(h) }
+        for o in &x.ops {
+            pon(o, &mut s);
+            if let Some(h) = man && matches!(o, Op::Pon(..)) && junta(&mut en[h as usize], &s) { pila.push(h) }
+        }
+        x.fin.sig(&mut |t| if junta(&mut en[t as usize], &s) { pila.push(t) });
+    }
+    for (x, s) in c.bloques.iter_mut().zip(en) {
+        let Some(mut s) = s else { continue };
+        let cambia = |e: &mut Ex, s: &Est| e.cambia(&mut |e| if let Ex::Var(v) = e && let Some(k) = s.get(v) { *e = k.clone() });
+        for o in &mut x.ops {
+            if let Op::Pon(_, e) | Op::Haz(e) | Op::Ambito(_, e) = o { cambia(e, &s) }
+            pon(o, &mut s);
+        }
+        if let Some(e) = x.fin.ex_mut() { cambia(e, &s) }
+    }
+}
+
 pub fn preds(b: &[Bloque]) -> Vec<Vec<u32>> {
     let mut p = vec![vec![]; b.len()];
     for (i, x) in b.iter().enumerate() { x.fin.sig(&mut |s| if p[s as usize].last() != Some(&(i as u32)) { p[s as usize].push(i as u32) }) }
