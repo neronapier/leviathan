@@ -1802,6 +1802,10 @@ impl Func {
     }
     /// Hojas a las que se llega desde lo que `usa` dice que necesita cada efecto, y desde los finales de bloque.
     fn usados_con(&self, usa: &dyn Fn(&Ef) -> Vec<Id>, usa_fin: &dyn Fn(&FinB) -> Vec<Id>) -> FxHashSet<Nodo> {
+        self.usados_por(usa, usa_fin, &|_| true)
+    }
+    /// Lo mismo, y de lo que llega a cada unión de caminos, solo lo que diga `une`.
+    fn usados_por(&self, usa: &dyn Fn(&Ef) -> Vec<Id>, usa_fin: &dyn Fn(&FinB) -> Vec<Id>, une: &dyn Fn(Id) -> bool) -> FxHashSet<Nodo> {
         let mut def: FxHashMap<u32, (usize, usize)> = FxHashMap::default();
         let mut pend: Vec<Id> = vec![];
         for (i, b) in self.b.iter().enumerate() {
@@ -1832,7 +1836,7 @@ impl Func {
                 }
                 Nodo::Phi(p) => {
                     if hojas.insert(n) {
-                        pend.extend(&self.phis[&p].args);
+                        pend.extend(self.phis[&p].args.iter().filter(|a| une(**a)));
                     }
                 }
                 Nodo::Reg(_) | Nodo::Indef(_) => {
@@ -3034,14 +3038,14 @@ impl Func {
         }, &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() });
         self.restos.extend(pares.iter().filter(|(t, f)| u.contains(&Nodo::Tmp(*f)) && !u.contains(&Nodo::Tmp(*t))).map(|x| x.0));
     }
+    /// La mitad baja de un valor hecho de dos.
+    fn baja(&self, i: Id) -> Option<Id> {
+        let Nodo::Bin(B::Or, a, b) = self.g.n(i) else { return None };
+        [(a, b), (b, a)].into_iter().find(|x| matches!(self.g.n(x.1), Nodo::Bin(B::Shl, _, k) if self.g.constante(k) == Some(32))).map(|x| x.0)
+    }
     /// En los convenios que devuelven un `float` en la mitad alta: ¿es solo un resto la otra mitad?
     fn mitad_alta(&self, i: Id) -> bool {
-        // Mitades de un valor hecho de dos.
-        let baja = |i: Id| match self.g.n(i) {
-            Nodo::Bin(B::Or, a, b) => [(a, b), (b, a)].into_iter().find(|x| matches!(self.g.n(x.1), Nodo::Bin(B::Shl, _, k) if self.g.constante(k) == Some(32))).map(|x| x.0),
-            _ => None,
-        };
-        let Some(x) = baja(i) else { return false };
+        let Some(x) = self.baja(i) else { return false };
         let (mut pend, mut visto) = (vec![x], FxHashSet::default());
         while let Some(x) = pend.pop() {
             if !visto.insert(x) { continue }
@@ -3164,6 +3168,10 @@ impl Func {
             // Un `float` ocupa la mitad baja y deja ceros encima.
             let bajas: Vec<_> = if self.conv.real_bajo() { rs.iter().map(|x| self.mitad_baja(x.1)).collect() } else { vec![] };
             let baja = bajas.iter().all(|x| x.0) && bajas.iter().any(|x| x.1);
+            // Con la mitad baja sin poner en alguna salida no es un `double`, y lo que devuelva otra función se toma como `float`.
+            let sin_poner = |i: Id| self.baja(i).is_some_and(|x| self.basura(x, self.conv.flot, &mut FxHashSet::default()));
+            let de_otra = |i: Id| matches!(self.g.n(i), Nodo::Tmp(t) if self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { flot, .. } if flot == t)));
+            let baja = baja || self.conv.real_alto() && rs.iter().all(|x| self.mitad_alta(x.1) || de_otra(x.1)) && rs.iter().any(|x| sin_poner(x.1));
             Ret::Flotante(if baja || rs.iter().all(|x| real(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
         } else if exigido == Some(Ret::Par) && !estructura && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
             if mitad { Ret::Entero(64) } else { Ret::Par }
@@ -3561,6 +3569,16 @@ impl Func {
         let cabe = |(l, w): &(Lugar, u8)| ps.iter().any(|(m, x)| l == m && if matches!(l, Lugar::Flotante(_)) { x == w } else { x >= w });
         if self.parametros().iter().filter(|p| p.1 > 0).all(cabe) { self.fijos = Some(ps) }
     }
+    /// ¿Es `i` un registro tal como entró, o una mitad?
+    fn es_medio_o_entero(&self, mut i: Id) -> bool {
+        loop {
+            i = match self.g.n(i) {
+                Nodo::Un(U::Zext | U::Trunc, x) => x,
+                Nodo::Bin(B::Shl | B::Shr | B::And, x, k) if self.g.constante(k).is_some() => x,
+                n => return matches!(n, Nodo::Reg(_)),
+            }
+        }
+    }
     /// Registros y posiciones de pila de entrada que la función usa como parámetros.
     pub fn parametros(&self) -> Vec<(Lugar, u8)> {
         if let Some(ps) = &self.fijos { return ps.clone() }
@@ -3580,10 +3598,13 @@ impl Func {
         let k0 = if (ini[0]..ini[1]).any(|k| usa(en_pila(k))) { ini[0] } else { ini[1] };
         let ultimo = (k0..51).rev().find(|&k| usa(en_pila(k)));
         let ultimo_de = |rs: &[Reg]| rs.iter().rposition(|r| usa(*r)).map_or(0, |k| k + 1);
-        // Con posiciones comunes, un real puede ir en un registro donde un entero ya va en la pila.
+        // Con posiciones comunes, un real puede ir en un registro donde un entero ya va en la pila. Son argumentos raros: si lo
+        // que traía solo se une al valor de otros caminos, es una variable que en ese no se había puesto.
+        let lejos = conv.flotantes.get(conv.fijos..).filter(|v| conv.comunes && v.iter().any(|r| usa(*r)));
+        let opera = lejos.map(|_| self.usados_por(&|e| e.usa(), &|f| f.usa(), &|a| !self.es_medio_o_entero(a)));
         let real = |k: i64| {
             let n = conv.fijos + usize::try_from(k - ini[1]).ok()?;
-            conv.flotantes.get(n).filter(|r| conv.comunes && usa(**r) && !usa(en_pila(k))).map(|r| (Lugar::Flotante(n as u8), ancho(*r)))
+            conv.flotantes.get(n).filter(|r| opera.as_ref().is_some_and(|o| o.contains(&Nodo::Reg(**r))) && !usa(en_pila(k))).map(|r| (Lugar::Flotante(n as u8), ancho(*r)))
         };
         let ultimo = ultimo.max((ini[1]..ini[1] + 16).rev().find(|k| real(*k).is_some()));
         let mut v = vec![];

@@ -440,6 +440,21 @@ fn los_reales_de_sparc_tras_el_sexto_argumento() {
     assert!(c.contains("return param_1 + param_7"), "{c}");
     let (f, c) = texto(&p, 1);
     assert_eq!(f.parametros()[6..], [(Lugar::Flotante(6), 64), (Lugar::Pila(184), 64)], "{c}");
+    // Una variable que en un camino no se ha puesto no es el noveno parámetro: if (%o1) %f16 = %f0 + %f0; return %f0 + %f16.
+    let p = palabras(&[&[0x02ca4003u32, 0x01000000, 0xa1a00840, 0x81c3e008, 0x81a00850].map(u32::swap_bytes)], None, &SPARC64);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.parametros().len(), 2, "{c}");
+}
+/// En SPARC un `float` deja sin poner la mitad baja de %d0: si pasa en una salida, lo que devuelve otra función también lo es.
+#[test]
+fn un_float_de_sparc_junto_a_otra_llamada() {
+    // fadds %f1, %f3, %f0. Y: if (%i2) return f0(); return (*%i3)(); Y otra que guarda en [%i0] el %f0 de la segunda.
+    let suma = [0x81c3e008, 0x81a04823];
+    let dos = [0x9de3bf50, 0x02ce8006, 0x01000000, 0x7ffffffb, 0x01000000, 0x81c7e008, 0x81e80000, 0x9fc6e000, 0x01000000, 0x81c7e008, 0x81e80000];
+    let usa = [0x9de3bf50, 0x7ffffff4, 0x01000000, 0xc1262000, 0x81c7e008, 0x81e80000];
+    let p = palabras(&[&suma.map(u32::swap_bytes), &dos.map(u32::swap_bytes), &usa.map(u32::swap_bytes)], None, &SPARC64);
+    let (f, c) = texto(&p, 1);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
 }
 /// Mirar el signo de un `float` que devuelve otra función no lo convierte a `double`.
 #[test]
