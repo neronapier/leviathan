@@ -14,7 +14,7 @@ use lev_nucleo::convenio::{Arq, Convenio, Corto, Instr, AAPCS32, AAPCS32_SUAVE, 
 use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
 use lev_nucleo::func::{Canario, Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Pedida, Ret};
 use lev_nucleo::generar::{generar, Nombres};
-use lev_nucleo::ir::{masc, Nodo};
+use lev_nucleo::ir::{masc, Nodo, Reg};
 use lev_nucleo::programa::{construir_seguro, estabilizar_con, resumir, Resumen};
 use lev_nucleo::tipar::{self, tipar};
 use lev_nucleo::verificar::{comparar, comparar_grabando, comparar_otro, Grabacion, Imagen};
@@ -40,6 +40,9 @@ pub(crate) struct Comun {
     pub(crate) importadas: Vec<String>,
     pub(crate) cadenas: FxHashMap<u64, usize>,
     canario: Option<Canario>,
+    /// Los datos propios de cada hilo que se pueden declarar, y qué registro tiene la base y cómo se escribe en C.
+    datos_hilo: Option<m::Dato>,
+    base_hilo: Option<(Reg, String)>,
     exportadas: FxHashSet<u64>,
     /// Lo que se sabe de un programa de Go; `None` en los demás.
     pub(crate) go: Option<crate::go::Programa>,
@@ -266,7 +269,7 @@ fn es_stdcall(bin: &Binario, i: &lev_binario::Importacion) -> bool {
 }
 
 impl Comun {
-    fn nuevo(bin: Binario) -> Self {
+    fn nuevo(bin: Binario, b: &[u8]) -> Self {
         let go = crate::go::Programa::nuevo(&bin);
         let conv = convenio(bin.abi);
         let plataforma = if bin.formato == Formato::Pe || bin.formato == Formato::Coff { Plataforma::Windows } else { Plataforma::Posix };
@@ -305,6 +308,13 @@ impl Comun {
                 .or_else(|| bin.simbolos.iter().find(|s| s.original == N && !s.es_funcion).map(|s| Canario::Dato(s.dir)))
         };
         let exportadas = bin.simbolos.iter().filter(|s| s.exportado && s.es_funcion).map(|s| s.dir).collect();
+        let datos_hilo = datos_de_hilo(b);
+        let base = match &datos_hilo {
+            Some(h) => Some(format!("(uint64_t)datos_hilo + {}", h.tam)),
+            // Sin datos propios, el registro del hilo sigue señalando a los de la biblioteca de C.
+            None => (bin.formato == Formato::Elf && !bin.hilo).then(|| "(uint64_t)__builtin_thread_pointer()".to_string()),
+        };
+        let base_hilo = base.map(|b| (conv.base_hilo(), b));
         Comun {
             ranuras: indice(|i| i.ranura),
             trampolines,
@@ -313,6 +323,8 @@ impl Comun {
             importadas,
             cadenas: bin.cadenas.iter().enumerate().filter(|c| c.1.clase == ClaseCadena::C).map(|(k, c)| (c.dir, k)).collect(),
             canario,
+            datos_hilo,
+            base_hilo,
             exportadas,
             bin,
             go,
@@ -415,6 +427,9 @@ impl Imagen for Prog {
     }
     fn es_ranura(&self, d: u64) -> bool {
         self.ranuras.contains_key(&d)
+    }
+    fn hilo_en_c(&self) -> bool {
+        self.base_hilo.is_some()
     }
 }
 impl Nombres for Prog {
@@ -790,7 +805,7 @@ fn firmar(comun: Comun, memoria: Arc<DePrograma>, dirs: &[u64], a: &Aplicables) 
 pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Result<(Programa, Vec<Informe>, Vec<String>)> {
     ctl.fijar(format!("Cargando {nombre}"), 0)?;
     let bin = lev_binario::cargar(b).map_err(|e| anyhow!(e))?;
-    let comun = Comun::nuevo(bin);
+    let comun = Comun::nuevo(bin, b);
     let dirs: Vec<u64> = comun.bin.funciones.iter().map(|f| f.dir).filter(|d| comun.nombres.contains_key(d) && comun.bin.region(*d).is_some_and(|r| r.x && *d - r.dir < r.datos.len() as u64)).collect();
     if dirs.is_empty() {
         bail!("no se encontró ninguna función");
@@ -897,9 +912,6 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         let c = h.arbol.as_ref().filter(|c| !c.variadica)?;
         Some((h.fun.dir, c.params.iter().map(|(n, _)| c.punteros.iter().find(|x| x.0 == *n).map(|x| x.1.clone())).collect()))
     }).collect();
-    let hilo = datos_de_hilo(b);
-    // Sin datos propios, FS sigue señalando a los de la biblioteca de C.
-    let base_hilo = (p.bin.formato == Formato::Elf && p.bin.arquitectura == Arquitectura::X86_64).then(|| hilo.as_ref().map_or("(uint64_t)__builtin_thread_pointer()".to_string(), |h| format!("(uint64_t)datos_hilo + {}", h.tam)));
     let firmas = |a: &Dest, k: usize| {
         let importada = match a { Dest::Func(d, _) => p.trampolines.get(d), Dest::Ranura(d, _) => p.ranuras.get(d), _ => None };
         if let Some(i) = importada { return if p.protos[*i].as_ref().is_some_and(|f| !f.variadica) { Param::Entero } else { Param::Libre } }
@@ -909,7 +921,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let definiciones: Vec<String> = hechas.iter().map(|h| h.arbol.as_ref().map_or(String::new(), |c| c.definicion())).collect();
     let del_runtime = p.go.as_ref().map(|g| g.llamadas(|d| p.funcion(d))).unwrap_or_default();
     hechas.par_iter_mut().for_each(|h| if let Some(mut c) = h.arbol.take() {
-        c.base_hilo = base_hilo.clone();
+        c.base_hilo = p.base_hilo.clone();
         let (texto, origen) = c.escribir_con_origen(&firmas);
         // Lo que Go conserva de la función va delante, en un comentario.
         let mut nota = p.go.as_ref().and_then(|g| g.comentario(h.fun.dir)).unwrap_or_default();
@@ -922,7 +934,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let textos: Vec<&str> = hechas.iter().filter_map(|h| h.fun.c.as_deref()).collect();
     let mut glob = material::globales(&p, &datos, &citados, &textos, &mats, &dirs.iter().copied().collect());
     drop(textos);
-    if let Some(d) = hilo.filter(|_| hechas.iter().any(|h| h.fun.c.as_ref().is_some_and(|c| c.contains("datos_hilo")))) {
+    if let Some(d) = p.datos_hilo.clone().filter(|_| hechas.iter().any(|h| h.fun.c.as_ref().is_some_and(|c| c.contains("datos_hilo")))) {
         glob.declaraciones += &format!("\n/* Datos propios de cada hilo; al final está la base que usa el código. */\nextern {};\n", d.declaracion);
         glob.definiciones += &format!("\n{}\n", d.definicion);
         glob.datos.push(d);

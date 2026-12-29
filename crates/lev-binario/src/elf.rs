@@ -212,6 +212,7 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
     c.bin.mayor = e.o.mayor;
     c.bin.clase = if e.segs.iter().any(|s| s.tipo == 3) || e.o.u16(b, 16) == Some(2) { Clase::Ejecutable } else { Clase::Biblioteca };
     c.bin.base = e.segs.iter().filter(|s| s.tipo == 1).map(|s| s.dir).min().unwrap_or(0);
+    c.bin.hilo = e.segs.iter().any(|s| s.tipo == 7 && s.tam > 0);
     c.bin.entrada = e.palabra(24).filter(|v| *v != 0);
     cortar_segmentos(c, &e);
     c.ordenar_regiones();

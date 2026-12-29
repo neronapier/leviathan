@@ -26,6 +26,10 @@ pub trait Imagen: Entorno + Sync {
     fn byte(&self, dir: u64) -> Option<u8>;
     /// ¿Es una ranura de importación (GOT, IAT)?
     fn es_ranura(&self, dir: u64) -> bool;
+    /// ¿Se declara en el C la base del bloque del hilo (`FuncionC::base_hilo`)?
+    fn hilo_en_c(&self) -> bool {
+        false
+    }
 }
 /// Registro cuyo contenido no significa nada; si el original lo pasa como argumento no hay nada que comparar.
 const BASURA: u64 = 0xa5a5_a5a5_a5a5_a5a5;
@@ -2097,6 +2101,8 @@ pub struct Resultado {
     pub sin_efecto: Vec<(u64, SinEfecto)>,
     /// Instrucciones del original ejecutadas para comprobarlo.
     pub trabajo_forzado: u64,
+    /// Registros que no son parámetros y de los que depende lo que hace el C: ahí son variables sin iniciar.
+    pub sin_valor: Vec<Reg>,
 }
 /// Lo que ninguna entrada ha dejado ver de una decisión.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -2166,6 +2172,10 @@ pub fn limitaciones(r: &Resultado, min_validas: u32, min_cobertura: f64) -> Vec<
             let resto = if d.len() > 6 { format!(" y {} más", d.len() - 6) } else { String::new() };
             v.push(format!("{texto}{}{resto}", d[..d.len().min(6)].join(", ")));
         }
+    }
+    if !r.sin_valor.is_empty() {
+        let l: Vec<String> = r.sin_valor.iter().map(|r| r.0.to_string()).collect();
+        v.push(format!("el C depende de lo que hubiera al entrar en registros que no son parámetros ({})", l.join(", ")));
     }
     if r.indefinidos > 0 {
         v.push(format!("{} entradas dependen de memoria sin inicializar", r.indefinidos));
@@ -2255,6 +2265,7 @@ fn repetir<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, g: &Grabacion) -> O
     let cx = Ctx::nuevo(p, f);
     let ps = f.parametros();
     let salida = de_salida(f, cx.conv);
+    let (sueltos, mut sin_valor) = (sueltos(p, cx.conv, c), vec![]);
     for x in &g.casos {
         let ini = iniciales(&x.en, f, cx.conv, &ps);
         let fijas = x.en.memoria();
@@ -2278,8 +2289,14 @@ fn repetir<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, g: &Grabacion) -> O
         let h = corre(reg, x.pasos);
         if x.culpas.last().is_none_or(|c| c.2) && h.culpa.is_some() { return None }
         if (difiere(f, cx.conv, x.fin, &regs, &h, reg.len()).is_some() || h.m.huella != x.huella) != x.mal { return None }
+        if !x.mal {
+            notados(cx.conv, &ini, &sueltos, &mut sin_valor, &|otro| {
+                let h = correr_c(c, &x.args, otro, x.canario, nueva(), reg, x.pasos);
+                difiere(f, cx.conv, x.fin, &regs, &h, reg.len()).is_none() && h.m.huella == x.huella
+            });
+        }
     }
-    let mut r = Resultado { dudas: dudas(f), ..g.resultado.clone() };
+    let mut r = Resultado { dudas: dudas(f), sin_valor, ..g.resultado.clone() };
     r.dudas.extend(incoherencias(f, c));
     Some(r)
 }
@@ -2318,6 +2335,29 @@ fn correr_c<'c, 'a>(c: &FuncionC, args: &[u64], ini: &Banco, canario: u64, m: Me
     let mut m2 = Copia { m, contra: reg, k: 0, mal: None, culpa: None, traza: None };
     let fin = ejecutar(c, args, &|q| if q == Reg::CANARIO { canario } else { ini[q.0 as usize] }, &mut m2, 100 * pasos as u64 + 10_000);
     Corrida { fin, mal: m2.mal, culpa: m2.culpa, llamadas: m2.k, m: m2.m }
+}
+/// Registros que el C lee sin que nadie les haya dado un valor.
+fn sueltos(p: &dyn Imagen, conv: &Convenio, c: &FuncionC) -> Vec<Reg> {
+    c.registros.iter().map(|r| r.1).filter(|r| *r != Reg::CANARIO && !(p.hilo_en_c() && *r == conv.base_hilo()) && !(c.variadica && r.0 == 0)).collect()
+}
+/// De cuáles de `rs` depende un caso en que el C coincide con el original. `corre` dice si aún coincide con esos registros.
+fn notados(conv: &Convenio, ini: &Banco, rs: &[Reg], ya: &mut Vec<Reg>, corre: &dyn Fn(&Banco) -> bool) {
+    let quedan: Vec<Reg> = rs.iter().copied().filter(|r| !ya.contains(r)).collect();
+    let con = |rs: &[Reg]| {
+        let mut otro = *ini;
+        for r in rs {
+            let w = if conv.es_general(*r) { conv.ptr } else { r.ancho() };
+            otro[r.0 as usize] ^= (mez(ini[r.0 as usize] ^ (r.0 as u64) << 40) | 1) & masc(w);
+        }
+        corre(&otro)
+    };
+    if quedan.is_empty() || con(&quedan) {
+        return;
+    }
+    let solos: Vec<Reg> = quedan.iter().copied().filter(|r| !con(&[*r])).collect();
+    // Si ninguno basta por sí solo, son todos a la vez.
+    ya.extend(if solos.is_empty() { quedan } else { solos });
+    ya.sort_unstable();
 }
 /// En qué no coinciden, aparte de la memoria.
 fn difiere(f: &Func, conv: &Convenio, fin1: Fin1, regs: &Banco, h: &Corrida, llamadas: usize) -> Option<String> {
@@ -2375,6 +2415,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         let i = o.traduce(*d);
         o.ins.insert(*d, i);
     }
+    let sueltos = sueltos(p, conv, c);
     let propios = o.sitios.len();
     let mut casos_tabla: FxHashMap<u32, usize> = FxHashMap::default();
     for b in &f.b {
@@ -2464,6 +2505,12 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         }
         if let Some(g) = graba.as_mut().filter(|g| g.bytes <= MAX_GRABADO) {
             g.anade(Caso { en: en.clone(), args: args.clone(), canario, fin: fin1, pasos: o.pasos, huella: m1.huella, regs: de_salida(f, conv).iter().map(|r| regs[r.0 as usize]).collect(), reg: reg1.clone(), culpas, limpio, mal: mal.is_some() });
+        }
+        if mal.is_none() {
+            notados(conv, &ini, &sueltos, &mut r.sin_valor, &|otro| {
+                let h = correr_c(c, &args, otro, canario, nueva(), &reg1, o.pasos);
+                difiere(f, conv, fin1, &regs, &h, reg1.len()).is_none() && h.m.huella == m1.huella
+            });
         }
         if let Some(x) = mal {
             if fuera {

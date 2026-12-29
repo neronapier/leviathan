@@ -427,6 +427,10 @@ impl Convenio {
         let (a, b) = self.go.as_ref().map_or((&[][..], &[][..]), |g| (g.ent, g.flot));
         a.iter().take(e as usize).chain(b.iter().take(f as usize)).copied()
     }
+    /// Registro con la base del bloque del hilo.
+    pub fn base_hilo(&self) -> Reg {
+        self.hilo.unwrap_or(match self.arq { Arq::X64 => Reg::FS, Arq::X86 => Reg::GS, _ => Reg::TPIDR })
+    }
     /// Registro (o variable de pila) en que llega un parámetro.
     pub fn registro(&self, l: Lugar) -> Reg {
         match l {
