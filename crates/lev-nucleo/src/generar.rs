@@ -1,5 +1,6 @@
 //! De la función en SSA a C estructurado.
 use crate::c::*;
+use crate::convenio::Arq;
 use crate::func::*;
 use crate::ir::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -166,7 +167,12 @@ impl Gen<'_> {
         self.f.parametros().into_iter().enumerate().map(|(k, (l, _))| {
             let nodo = Nodo::Reg(self.f.conv.registro(l));
             let flot = matches!(l, Lugar::Flotante(_));
-            let t = self.tipo_hoja(us.get(&nodo), flot, 64);
+            let mut t = self.tipo_hoja(us.get(&nodo), flot, 64);
+            // Un real que llega en un registro entero o en la pila son bits: quien llama no lo pasa como número. En x86 y
+            // ARM64 se queda declarado como real, y el verificador lo avisa.
+            if !matches!(self.f.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) && matches!(t, Ty::F(_)) && !flot {
+                t = Ty::N(t.bits());
+            }
             let v = (format!("param_{}", k + 1), t);
             for i in 0..self.f.g.tam() as u32 {
                 if self.f.g.n(Id(i)) == nodo {
