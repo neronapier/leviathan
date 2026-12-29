@@ -5,7 +5,8 @@
 //! y las trampas condicionales dan varias partes.
 //!
 //! Registros: r0-r31 son `Reg::x`, `HI`, `LO`, `fcc` y f0-f31, `Reg::v(n, false)`. Con 32 bits, los generales
-//! tienen a cero la mitad alta. Sin `fr` (registros reales de 32 bits) también los reales, y un f64 ocupa dos.
+//! tienen a cero la mitad alta. Sin `fr` (registros reales de 32 bits) un f64 ocupa dos, y la pareja va entera en
+//! el `Reg::v` del par: el impar es su mitad alta.
 //!
 //! Supuestos: FCSR al más cercano y sin excepciones (tocarlo se rechaza), un solo hilo, direcciones alineadas
 //! donde se exige, operandos de 32 bits con el signo extendido si los registros son de 64 (lo exige el
@@ -151,34 +152,38 @@ impl V<'_> {
     }
 
     // ---- Coma flotante ----
+    /// Registro que contiene al real `n`, y si es en su mitad alta.
+    fn sitio_f(&self, n: u32) -> (Reg, bool) {
+        if self.m.fr { (Reg::v(n as u8, false), false) } else { (Reg::v(n as u8 & !1, false), n & 1 == 1) }
+    }
     fn f32(&mut self, n: u32) -> Id {
-        let v = self.t.g.reg(Reg::v(n as u8, false));
+        let (r, alta) = self.sitio_f(n);
+        let v = self.t.g.reg(r);
+        let v = if alta { self.opk(B::Shr, v, 32) } else { v };
         self.un(U::Trunc, v, 32)
     }
     fn lee_f(&mut self, n: u32, w: u8) -> R<Id> {
         if w == 32 {
             return Ok(self.f32(n));
         }
-        if self.m.fr {
-            return Ok(self.t.g.reg(Reg::v(n as u8, false)));
-        }
-        self.exige(n & 1 == 0, "registro real impar")?;
-        let (a, b) = (self.f32(n), self.f32(n + 1));
-        Ok(self.junta(&[a, b]))
+        self.exige(self.m.fr || n & 1 == 0, "registro real impar")?;
+        Ok(self.t.g.reg(Reg::v(n as u8, false)))
     }
     fn escribe_f(&mut self, n: u32, v: Id) -> R<()> {
         if self.g.w(v) == 32 {
             // Con registros de 64 bits, la mitad alta queda sin definir.
-            let v = if self.m.fr { let i = self.t.g.indef(32); self.junta(&[v, i]) } else { self.un(U::Zext, v, 64) };
-            self.pon(Reg::v(n as u8, false), v);
-        } else if self.m.fr {
-            self.pon(Reg::v(n as u8, false), v);
+            let (r, alta) = self.sitio_f(n);
+            let v = if self.m.fr {
+                let i = self.t.g.indef(32);
+                self.junta(&[v, i])
+            } else {
+                let otra = self.f32(n ^ 1);
+                self.junta(&if alta { [otra, v] } else { [v, otra] })
+            };
+            self.pon(r, v);
         } else {
-            self.exige(n & 1 == 0, "registro real impar")?;
-            let lo = self.opk(B::And, v, 0xffff_ffff);
-            let hi = self.opk(B::Shr, v, 32);
-            self.pon(Reg::v(n as u8, false), lo);
-            self.pon(Reg::v(n as u8 + 1, false), hi);
+            self.exige(self.m.fr || n & 1 == 0, "registro real impar")?;
+            self.pon(Reg::v(n as u8, false), v);
         }
         Ok(())
     }
@@ -209,20 +214,15 @@ impl V<'_> {
             match fmt {
                 0 => { let v = self.f32(fs); self.escribe(ft, v) }
                 1 => { self.exige(self.w == 64, "sin asignar")?; let v = self.lee_f(fs, 64)?; self.escribe(ft, v) }
-                3 if self.m.fr => { let v = self.t.g.reg(Reg::v(fs as u8, false)); let v = self.opk(B::Shr, v, 32); let v = self.un(U::Trunc, v, 32); self.escribe(ft, v) }
-                3 => { self.exige(fs & 1 == 0, "registro real impar")?; let v = self.f32(fs + 1); self.escribe(ft, v) }
+                3 => { let v = self.lee_f(fs, 64)?; let v = self.opk(B::Shr, v, 32); let v = self.un(U::Trunc, v, 32); self.escribe(ft, v) }
                 4 => { let v = self.lee(ft, 32); self.escribe_f(fs, v)? }
                 5 => { self.exige(self.w == 64, "sin asignar")?; let v = self.lee(ft, 64); self.escribe_f(fs, v)? }
                 7 => {
                     let v = self.lee(ft, 32);
-                    if self.m.fr {
-                        let a = self.f32(fs);
-                        let v = self.junta(&[a, v]);
-                        self.pon(Reg::v(fs as u8, false), v);
-                    } else {
-                        self.exige(fs & 1 == 0, "registro real impar")?;
-                        self.escribe_f(fs + 1, v)?;
-                    }
+                    self.exige(self.m.fr || fs & 1 == 0, "registro real impar")?;
+                    let a = self.f32(fs);
+                    let v = self.junta(&[a, v]);
+                    self.pon(Reg::v(fs as u8, false), v);
                 }
                 _ => return self.no("registro de control de coma flotante"),
             }
@@ -654,7 +654,8 @@ impl V<'_> {
     }
 }
 
-fn palabra(b: &[u8], i: usize, m: Modo) -> Option<u32> {
+/// Palabra de `i`, en el orden de bytes del modo.
+pub fn palabra(b: &[u8], i: usize, m: Modo) -> Option<u32> {
     let b: [u8; 4] = b.get(i..i + 4)?.try_into().ok()?;
     Some(if m.mayor { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
 }
