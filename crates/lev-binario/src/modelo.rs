@@ -283,6 +283,10 @@ impl Binario {
         }
         Some(b)
     }
+    /// Orden de los bytes en memoria.
+    pub fn orden(&self) -> crate::lectura::Orden {
+        crate::lectura::Orden { mayor: self.mayor }
+    }
     pub fn u32(&self, dir: u64) -> Option<u32> {
         self.leer(dir).map(if self.mayor { u32::from_be_bytes } else { u32::from_le_bytes })
     }

@@ -74,8 +74,9 @@ fn completar(c: &mut Carga, pdb: Option<&[u8]>) {
     }
 
     let secciones = std::mem::take(&mut c.depuracion);
+    let mayor = c.bin.mayor;
     let (dwarf, pdb) = rayon::join(
-        || dwarf::leer(&secciones),
+        || dwarf::leer(&secciones, mayor),
         || pdb.map(|p| pdb::leer(p, c.bin.base, c.bin.arquitectura.bytes_puntero() as u8)),
     );
     let mut dep = dwarf;

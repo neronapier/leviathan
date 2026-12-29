@@ -413,7 +413,7 @@ impl Motor<'_> {
             tablas.extend(self.tablas_absolutas());
             fundir(&mut tablas);
             let tablas = &tablas;
-            let orden = crate::lectura::Orden { mayor: bin.mayor };
+            let orden = bin.orden();
             let hallados: Vec<u64> = bin
                 .regiones
                 .par_iter()
