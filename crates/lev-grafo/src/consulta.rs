@@ -180,6 +180,13 @@ impl Grafo {
         let baja = t.to_lowercase();
         todos(&|n| n.to_lowercase().contains(&baja))
     }
+    /// Lo mismo sin las relaciones deducidas.
+    pub fn seguras(&self) -> Grafo {
+        let mut g = Grafo { nodos: self.nodos.clone(), aristas: self.aristas.iter().filter(|a| a.certeza == Certeza::Segura).copied().collect(), notas: self.notas.clone(), ..Default::default() };
+        let bien = g.indexar();
+        debug_assert!(bien);
+        g
+    }
     /// Una parte del grafo, para exportarla: los nodos dados, los programas a que pertenecen y lo que los relaciona.
     pub fn parte(&self, ns: impl IntoIterator<Item = u32>) -> Grafo {
         let mut v: Vec<u32> = ns.into_iter().filter(|n| (*n as usize) < self.nodos.len()).collect();

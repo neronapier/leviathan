@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
-use leviathan::{analisis::*, bruto, correcciones, exportar, ficha, persistencia, verificar::*};
+use leviathan::{analisis::*, bruto, consultar, correcciones, exportar, ficha, persistencia, verificar::*};
 use std::path::{Path, PathBuf};
 
 /// Leviathan: decompilador multiplataforma con evidencia graduada de equivalencia.
@@ -28,7 +28,8 @@ enum Orden {
         /// Hacerlo todo de nuevo, sin usar lo guardado.
         #[arg(long)]
         repetir: bool,
-        /// Escribir además, junto al C, las funciones en JSON, la evidencia en CSV y el grafo de llamadas en DOT.
+        /// Escribir además, junto al C, las funciones en JSON, la evidencia en CSV y el grafo de llamadas en DOT; y en la
+        /// carpeta de resultados, el grafo de todo lo que se sabe en JSON, DOT y GraphML.
         #[arg(long)]
         exportar: bool,
     },
@@ -55,6 +56,14 @@ enum Orden {
         /// Prototipo de C, como «int suma(struct cuenta *c, uint64_t n)»; vacío, el deducido.
         #[arg(long, requires = "funcion")]
         firma: Option<String>,
+    },
+    /// Pregunta por lo que se sabe del programa: quién llama, quién usa, cómo se llega. Sin pregunta, un resumen.
+    /// Si no está analizado con las mismas opciones, se analiza antes.
+    Consultar {
+        #[command(flatten)]
+        que: Que,
+        #[command(flatten)]
+        pregunta: consultar::Pregunta,
     },
 }
 #[derive(clap::Args)]
@@ -169,8 +178,15 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some(Orden::Consultar { que, pregunta }) => {
+            let a = que.abrir(false)?;
+            let g = a.grafo().ok_or_else(|| anyhow::anyhow!("no se recuperó ningún programa: no hay nada que consultar"))?;
+            print!("{}", consultar::consultar(g, &pregunta).map_err(|e| anyhow::anyhow!(e))?);
+            Ok(())
+        }
         Some(Orden::Decompilar { que, repetir, exportar }) => {
-            let docs = que.abrir(repetir)?.docs;
+            let a = que.abrir(repetir)?;
+            let docs = &a.docs;
             let salida = &que.salida;
             let programas = docs.iter().filter(|d| !matches!(d.contenido, Contenido::Proyecto { .. })).count();
             let mut fallos = 0;
@@ -205,6 +221,9 @@ fn main() -> Result<()> {
             if let Some(p) = docs.iter().find_map(|d| if let Contenido::Proyecto { proyecto, .. } = &d.contenido { Some(proyecto) } else { None }) {
                 println!("Proyecto reconstruido: {} módulos, {} archivos en {}", p.modulos.len(), p.archivos.len(), salida.join(PROYECTO).display());
                 notas(&p.notas);
+            }
+            if let Some(g) = a.grafo().filter(|_| exportar) {
+                for f in lev_comun::grafo::Formato::TODOS { std::fs::write(salida.join(format!("grafo.{}", f.extension())), lev_comun::grafo::exportar(g, f))? }
             }
             if fallos > 0 {
                 bail!("{fallos} de {programas} programas no se pudieron decompilar");
