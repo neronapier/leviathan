@@ -1573,7 +1573,7 @@ impl<'c, 'a> Original<'c, 'a> {
         fl.extend((0..12).map(|k| m.lee(sp + k * h, h as u8)));
         let escritos: Vec<u64> = (0..12).map(|k| m.escrito(sp + k * h, h as u8)).collect();
         // En 32 bits, sin saber a quién se llama se recogen los dos registros o ST(0) completos.
-        let ret = if conv.ptr == 32 || matches!(conv.arq, Arq::Mips(_)) { firma.as_ref().or(importada.as_ref()).map(|f| f.ret) } else { p.firma(a).map(|f| f.ret) };
+        let ret = if conv.ptr == 32 || matches!(conv.arq, Arq::Mips(_)) { firma.as_ref().or(importada.as_ref()).map(|f| f.ret) } else { p.firma(a).filter(|f| !f.sucia).map(|f| f.ret) };
         let resp = respuesta(m.en, k, ret, mapa, conv);
         let marco: Vec<(u64, u64)> = en.iter().chain(&fl[conv.flotantes.len()..]).filter_map(|v| m.apuntado(*v).map(|h| (*v, h))).collect();
         // La función llamada puede cambiar la memoria que alcanza: datos del programa, el montón

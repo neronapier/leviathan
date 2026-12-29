@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail, Result};
 use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
 use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato, Texto};
-use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, PPC32, PPC64, PPC64LE, X86};
+use lev_nucleo::convenio::{Arq, Convenio, Corto, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, PPC32, PPC64, PPC64LE, X86};
 use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
 use lev_nucleo::func::{Canario, Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
 use lev_nucleo::generar::{generar, Nombres};
@@ -159,7 +159,7 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         c => Ret::Entero(if ancho(c)? == 64 { 64 } else { 32 }),
     };
     let limpia = if limpia && !p.variadica { pila - conv.pila0 } else { 0 };
-    Some(Firma { nombre: p.nombre.into(), params, ret, variadica: p.variadica, no_vuelve: p.no_retorna, modifica: None, limpia })
+    Some(Firma { nombre: p.nombre.into(), params, ret, variadica: p.variadica, no_vuelve: p.no_retorna, modifica: None, limpia, sucia: conv.ptr == 64 && conv.corto != Corto::Signo && ret == Ret::Entero(32) })
 }
 /// En Windows de 32 bits las bibliotecas del sistema usan stdcall y las de C, cdecl.
 fn es_stdcall(bin: &Binario, i: &lev_binario::Importacion) -> bool {
@@ -185,7 +185,7 @@ impl Prog {
             let n = lev_binario::nombres::sin_adorno(&i.original, bin.formato, bin.arquitectura);
             let mut f = prototipos::buscar(n, plataforma).and_then(|p| firma(&p, conv, es_stdcall(&bin, i)));
             if f.is_none() && prototipos::no_retorna(&i.original, plataforma) {
-                f = Some(Firma { nombre: n.into(), params: vec![], ret: Ret::Nada, variadica: false, no_vuelve: true, modifica: None, limpia: 0 });
+                f = Some(Firma { nombre: n.into(), params: vec![], ret: Ret::Nada, variadica: false, no_vuelve: true, modifica: None, limpia: 0, sucia: false });
             }
             f
         }).collect();
@@ -244,7 +244,7 @@ impl Entorno for Prog {
         let k = *self.ranuras.get(&r)?;
         // En MIPS toda llamada a una biblioteca lee aquí su destino: sin prototipo también hay que saber a quién se llama.
         let mips = matches!(self.convenio().arq, Arq::Mips(_));
-        self.protos[k].clone().or_else(|| mips.then(|| Firma { nombre: self.importadas[k].clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0 }))
+        self.protos[k].clone().or_else(|| mips.then(|| Firma { nombre: self.importadas[k].clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0, sucia: false }))
     }
     fn constante(&self, d: u64, w: u8) -> Option<u64> {
         let n = w as u64 / 8;

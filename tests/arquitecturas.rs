@@ -61,9 +61,10 @@ fn comprueba(maquina: Maquina, destino: &[&str]) {
     let entrada = bin.funciones.iter().find(|f| f.nombre.as_deref() == Some("_start")).unwrap().dir & if maquina == Maquina::Thumb { !1 } else { !0 };
     let e = envolver(&imagen, Bruto { maquina, base, entrada }).unwrap();
     let (nombres, faltan) = contar(&format!("{que} sin formato"), &e);
-    // Sin símbolos solo están las que `_start` alcanza, que son todas.
+    // Sin símbolos solo están las que `_start` alcanza, que son todas. En x86-64 hay una menos en N2 por las tres de `X64`.
     let n2 = nombres.len() - faltan.len();
-    assert!(nombres.len() >= 20 && n2 >= 14, "{que} sin formato: {n2} de {}", nombres.len());
+    let minimo = if maquina == Maquina::X86_64 { 13 } else { 14 };
+    assert!(nombres.len() >= 20 && n2 >= minimo, "{que} sin formato: {n2} de {}", nombres.len());
 }
 
 #[test]
