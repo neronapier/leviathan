@@ -1,10 +1,11 @@
 //! Motores para formatos que conservan código de alto nivel (Java, Android, .NET, Python, JavaScript).
 //! Su salida no pasa por el verificador: se entrega marcada como «sin verificar».
 use anyhow::{anyhow, bail, Context, Result};
-use lev_comun::grafo::{guiones, Obra};
+use lev_comun::grafo::{guiones, renombrar::de_local, Obra};
+use lev_comun::{Pedidos, Rechazos};
 use lev_proyecto::material::{ArchivoFuente, Unidad};
 use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path};
 
 pub struct Salida {
@@ -15,6 +16,10 @@ pub struct Salida {
     pub unidad: Option<Box<Unidad>>,
     /// Lo que se sabe del programa, con los archivos tal como se han escrito. También lo retira quien lo usa.
     pub grafo: Option<Box<Obra>>,
+    /// Huella del contenido: con ella se guardan los nombres que pone el usuario.
+    pub huella: String,
+    /// Nombres del usuario que no se han podido poner, y por qué.
+    pub rechazos: Rechazos,
 }
 
 /// Un motor de lenguaje. Para añadir uno basta con escribir su crate y sumarlo a `MOTORES`:
@@ -31,7 +36,10 @@ pub struct Motor {
     /// Formatos cuyos archivos sueltos de un mismo paquete forman un solo programa.
     pub juntar: &'static [&'static str],
     pub decompilar: &'static (dyn Fn(&[u8]) -> Result<lev_comun::Salida, String> + Sync),
+    /// Lo mismo con los nombres del usuario, si el motor los pone él mismo. A los demás se les cambian en el código que entregan.
+    pub renombrar: Option<Renombrar>,
 }
+type Renombrar = &'static (dyn Fn(&[u8], &Pedidos) -> Result<(lev_comun::Salida, Rechazos), String> + Sync);
 
 fn en(b: &[u8], i: usize, m: &[u8]) -> bool {
     b.get(i..i + m.len()) == Some(m)
@@ -57,6 +65,7 @@ pub static MOTORES: &[Motor] = &[
         reconocer: &|b: &[u8]| if en(b, 0, b"dex\n") { Some("DEX (Android)") } else { zip_con(b, b"classes.dex").then_some("APK (Android)") },
         juntar: &[],
         decompilar: &lev_jvm::decompilar,
+        renombrar: Some(&lev_jvm::decompilar_con),
     },
     Motor {
         nombre: "lev-jvm",
@@ -71,6 +80,7 @@ pub static MOTORES: &[Motor] = &[
         },
         juntar: &["Clase Java"],
         decompilar: &lev_jvm::decompilar,
+        renombrar: Some(&lev_jvm::decompilar_con),
     },
     Motor {
         nombre: "lev-python",
@@ -81,6 +91,7 @@ pub static MOTORES: &[Motor] = &[
         reconocer: &|b: &[u8]| (en(b, 2, b"\r\n") && (3000..4000).contains(&u16::from_le_bytes([b[0], b[1]]))).then_some("Python (.pyc)"),
         juntar: &["Python (.pyc)"],
         decompilar: &lev_python::decompilar,
+        renombrar: None,
     },
     Motor {
         nombre: "lev-dotnet",
@@ -96,6 +107,7 @@ pub static MOTORES: &[Motor] = &[
         },
         juntar: &[],
         decompilar: &lev_dotnet::decompilar,
+        renombrar: Some(&lev_dotnet::decompilar_con),
     },
     Motor {
         nombre: "lev-wasm",
@@ -105,6 +117,7 @@ pub static MOTORES: &[Motor] = &[
         reconocer: &|b: &[u8]| en(b, 0, b"\0asm").then_some("WebAssembly"),
         juntar: &[],
         decompilar: &lev_wasm::decompilar,
+        renombrar: None,
     },
     Motor {
         nombre: "lev-lua",
@@ -127,6 +140,7 @@ pub static MOTORES: &[Motor] = &[
         },
         juntar: &[],
         decompilar: &lev_lua::decompilar,
+        renombrar: None,
     },
     Motor {
         nombre: "lev-jsbc",
@@ -136,6 +150,7 @@ pub static MOTORES: &[Motor] = &[
         reconocer: &lev_jsbc::reconocer,
         juntar: &[],
         decompilar: &lev_jsbc::decompilar,
+        renombrar: None,
     },
     Motor {
         nombre: "lev-js",
@@ -145,6 +160,7 @@ pub static MOTORES: &[Motor] = &[
         reconocer: &lev_js::reconocer,
         juntar: &[lev_js::GUION, lev_js::MAPA],
         decompilar: &lev_js::decompilar,
+        renombrar: None,
     },
 ];
 
@@ -176,6 +192,7 @@ pub static PLUGINS: std::sync::LazyLock<Plugins> = std::sync::LazyLock::new(|| {
                 s.notas.insert(0, format!("Lo ha recuperado el plugin «{}», ajeno a Leviathan", p.ficha.nombre));
                 Ok(s)
             })),
+            renombrar: None,
         }
     }).collect();
     Plugins { carpeta, motores, rechazados }
@@ -201,9 +218,22 @@ pub fn reconocer(b: &[u8]) -> Option<(&'static Motor, &'static str)> {
 
 /// Decompila varias unidades del mismo lenguaje y escribe el resultado en `destino`.
 /// Una unidad ilegible se anota y no impide recuperar las demás.
-pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path) -> Result<Salida> {
-    let hechas: Vec<_> = unidades.par_iter().map(|(n, b)| (n, (m.decompilar)(b))).collect();
-    let mut t = Salida { lenguaje: "", archivos: 0, notas: vec![], unidad: None, grafo: None };
+///
+/// `nombres`: los que ha puesto el usuario, por la huella del contenido.
+pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path, nombres: &BTreeMap<String, Pedidos>) -> Result<Salida> {
+    let hs: Vec<String> = unidades.par_iter().map(|(_, b)| crate::analisis::sha256(b)).collect();
+    let huella = if let [h] = &hs[..] { h.clone() } else { crate::analisis::sha256(hs.join(" ").as_bytes()) };
+    let vacio = Pedidos::new();
+    let pedidos = nombres.get(&huella).unwrap_or(&vacio);
+    // Un motor que pone los nombres él mismo necesita ver el programa entero.
+    let suyo = m.renombrar.filter(|_| unidades.len() == 1 && !pedidos.is_empty());
+    let rechazos = std::sync::Mutex::new(Rechazos::new());
+    let hechas: Vec<_> = unidades.par_iter().map(|(n, b)| (n, match suyo {
+        Some(f) => f(b, pedidos).map(|(s, no)| { rechazos.lock().unwrap_or_else(|e| e.into_inner()).extend(no); s }),
+        None => (m.decompilar)(b),
+    })).collect();
+    let mut t = Salida { lenguaje: "", archivos: 0, notas: vec![], unidad: None, grafo: None, huella, rechazos: rechazos.into_inner().unwrap_or_else(|e| e.into_inner()) };
+    let mut sitios: Vec<String> = vec![];
     let mut todos: Vec<ArchivoFuente> = vec![];
     let mut usadas: HashSet<String> = HashSet::new();
     let mut fallos = vec![];
@@ -238,6 +268,7 @@ pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path) -> 
                 base.unwrap_or(a.ruta)
             };
             let d = escribir(destino, &ruta, a.texto.as_bytes(), &mut usadas)?;
+            sitios.push(desde(&d, destino));
             puestas.push((vieja, desde(&d, destino)));
             todos.push(ArchivoFuente { ruta, texto: a.texto });
             t.archivos += 1;
@@ -249,11 +280,43 @@ pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path) -> 
         bail!("no se recuperó código: {}", fallos.first().map_or("el archivo no contiene código", |f| f));
     }
     t.notas.extend(fallos);
+    if suyo.is_none() && !pedidos.is_empty() {
+        // Las clases sueltas se leen una a una: el nombre que cambia en una lo usan otras.
+        let (ahora, luego): (Pedidos, Pedidos) = pedidos.clone().into_iter().partition(|p| m.renombrar.is_none() || p.0.starts_with("v@"));
+        t.rechazos.extend(luego.into_keys().map(|i| (i, "estas clases se han abierto sueltas: ábrelas dentro de un .jar para cambiar nombres que usan varias".into())));
+        t.rechazos.extend(renombrar(&mut todos, &sitios, &mut obra, &ahora, destino, &mut t.notas)?);
+    }
     t.grafo = Some(Box::new(obra));
     t.unidad = Some(Box::new(Unidad { lenguaje: t.lenguaje.to_lowercase(), archivos: todos, ..Default::default() }));
     Ok(t)
 }
 
+/// Cambia nombres en código ya escrito en `destino`. `sitios`: dónde está cada archivo, como lo cita el grafo.
+pub(crate) fn renombrar(v: &mut [ArchivoFuente], sitios: &[String], o: &mut Obra, pedidos: &Pedidos, destino: &Path, notas: &mut Vec<String>) -> Result<Rechazos> {
+    let archivo = |id: &str| o.hay(de_local(id).map_or(id, |x| x.0)).and_then(|n| o.ver(o.ver(n)?.archivo)).map(|a| a.nombre.clone());
+    let (js, otros): (Pedidos, Pedidos) = pedidos.clone().into_iter().partition(|p| archivo(&p.0).is_some_and(|a| dinamico(&a) && !guiones::sabe(&a)));
+    let antes: Vec<String> = v.iter().map(|a| a.texto.clone()).collect();
+    let mut no = Rechazos::new();
+    if !js.is_empty() {
+        let suyos: Vec<usize> = (0..v.len()).filter(|k| dinamico(&sitios[*k]) && !guiones::sabe(&sitios[*k])).collect();
+        let mut a: Vec<lev_comun::Archivo> = suyos.iter().map(|k| lev_comun::Archivo { ruta: sitios[*k].clone(), texto: std::mem::take(&mut v[*k].texto) }).collect();
+        let (n, x) = lev_js::renombrar(&mut a, o, &js);
+        for (k, a) in suyos.into_iter().zip(a) { v[k].texto = a.texto }
+        no.extend(n);
+        notas.extend(x);
+    }
+    if !otros.is_empty() {
+        let mut t: Vec<(&str, &mut String)> = sitios.iter().map(|s| &s[..]).zip(v.iter_mut().map(|a| &mut a.texto)).collect();
+        let (n, x) = lev_comun::grafo::escrito::renombrar(&mut t, o, &otros);
+        no.extend(n);
+        notas.extend(x);
+    }
+    for k in (0..v.len()).filter(|k| antes[*k] != v[*k].texto) {
+        let d = destino.join(&sitios[k]);
+        std::fs::write(&d, &v[k].texto).with_context(|| format!("no se pudo escribir {}", d.display()))?;
+    }
+    Ok(no)
+}
 /// Lo que se puede saber leyendo el código entregado, si el motor no lo dice él mismo.
 pub(crate) fn del_texto<'a>(v: impl Iterator<Item = (&'a str, &'a str)>) -> Obra {
     let (js, otros): (Vec<_>, Vec<_>) = v.partition(|a| dinamico(a.0) && !guiones::sabe(a.0));
@@ -306,14 +369,14 @@ pub(crate) mod guardar {
     use super::Salida;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     pub fn serialize<S: Serializer>(x: &Salida, s: S) -> Result<S::Ok, S::Error> {
-        (x.lenguaje, x.archivos, &x.notas).serialize(s)
+        (x.lenguaje, x.archivos, &x.notas, &x.huella, &x.rechazos).serialize(s)
     }
     pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Salida, D::Error> {
-        let (l, archivos, notas) = <(String, usize, Vec<String>)>::deserialize(d)?;
+        let (l, archivos, notas, huella, rechazos) = <(String, usize, Vec<String>, String, super::Rechazos)>::deserialize(d)?;
         // Los nombres de los lenguajes son pocos y viven tanto como el programa.
         static VISTOS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(vec![]);
         let mut v = VISTOS.lock().unwrap_or_else(|e| e.into_inner());
         let lenguaje = v.iter().find(|x| **x == l).copied().unwrap_or_else(|| { let l: &'static str = l.leak(); v.push(l); l });
-        Ok(Salida { lenguaje, archivos, notas, unidad: None, grafo: None })
+        Ok(Salida { lenguaje, archivos, notas, unidad: None, grafo: None, huella, rechazos })
     }
 }

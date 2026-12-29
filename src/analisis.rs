@@ -399,7 +399,7 @@ fn documento(g: Vec<Unidad>, ruta: &Path, paquete: &str, dir: &Path, op: &Opcion
     let r = if let Some(m) = u.motor {
         ctl.fijar(format!("Decompilando {nombre} ({})", u.formato), 0)?;
         let us: Vec<_> = g.into_iter().map(|u| (u.ruta, u.datos)).collect();
-        motores::decompilar(&us, m, &dir.join("fuentes")).map(Contenido::Fuentes)
+        motores::decompilar(&us, m, &dir.join("fuentes"), &ctl.sesion().correcciones.gestionados).map(Contenido::Fuentes)
     } else {
         nativo(&u.datos, &nombre, dir, op, ctl)
     };

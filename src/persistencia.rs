@@ -27,7 +27,7 @@ pub const ANALISIS: &str = "analisis.lev";
 pub const MEMORIA: &str = "memoria.lev";
 const MAGIA: [u8; 8] = *b"LEVIATAN";
 /// Cambia con el formato de los archivos. Lo que cambie dentro del motor ya lo dice su huella.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const CABECERA: usize = 8 + 4 + 32 + 8 + 32;
 /// Los trozos se comprimen en paralelo.
 const TROZO: usize = 2 << 20;
@@ -163,13 +163,14 @@ pub fn clave(ruta: &Path, op: &Opciones) -> Result<Clave> {
 #[derive(Serialize)]
 struct PorGuardar<'a> {
     de: Lugar,
-    correcciones: Clave,
+    /// Tal como se pidieron, y sin lo que no se pudo poner.
+    correcciones: [Clave; 2],
     docs: &'a [Documento],
 }
 #[derive(Deserialize)]
 struct Guardado {
     de: Lugar,
-    correcciones: Clave,
+    correcciones: [Clave; 2],
     docs: Vec<Documento>,
 }
 /// Dónde estaba todo: se puede haber movido.
@@ -181,7 +182,15 @@ struct Lugar {
     archivos: Vec<(PathBuf, Clave)>,
 }
 fn huella_correcciones(c: &Correcciones) -> Clave {
-    Sha256::digest(serde_json::to_vec(&c.programas).unwrap_or_default()).into()
+    Sha256::digest(serde_json::to_vec(&(&c.programas, &c.gestionados)).unwrap_or_default()).into()
+}
+/// Las mismas correcciones sin lo que no se ha podido poner: el resultado es el mismo.
+fn sin_rechazos(mut c: Correcciones, docs: &[Documento]) -> Correcciones {
+    for d in docs {
+        if let Contenido::Fuentes(s) = &d.contenido && let Some(m) = c.gestionados.get_mut(&s.huella) { for (i, _) in &s.rechazos { m.remove(i); } }
+    }
+    c.gestionados.retain(|_, m| !m.is_empty());
+    c
 }
 /// Los archivos que ha dejado un análisis.
 fn entregados(docs: &[Documento], salida: &Path) -> Vec<(PathBuf, Clave)> {
@@ -259,7 +268,7 @@ pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Con
     let mut avisos: Vec<String> = aviso.into_iter().collect();
     let hc = huella_correcciones(&cor);
     let viejo = salida.join(ANALISIS);
-    if !repetir && let Some(mut g) = leer(&viejo, Some(&clave), de_postcard::<Guardado>).filter(|g| g.correcciones == hc && intactos(&g.de.archivos, salida))
+    if !repetir && let Some(mut g) = leer(&viejo, Some(&clave), de_postcard::<Guardado>).filter(|g| g.correcciones.contains(&hc) && intactos(&g.de.archivos, salida))
         && g.docs.iter_mut().all(|d| if let Contenido::Proyecto { grafo, .. } = &mut d.contenido { grafo.indexar() } else { true }) {
         ctl.comprobar()?;
         mudar(&mut g, ruta, salida);
@@ -273,7 +282,7 @@ pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Con
     quitar_viejos(&antes, &archivos, salida);
     // Sin poder guardar, el análisis sigue valiendo.
     ctl.fijar("Guardando el análisis", 0)?;
-    let por = PorGuardar { de: Lugar { ruta: ruta.into(), salida: salida.into(), archivos }, correcciones: hc, docs: &docs };
+    let por = PorGuardar { de: Lugar { ruta: ruta.into(), salida: salida.into(), archivos }, correcciones: [hc, huella_correcciones(&sin_rechazos(ctl.sesion().correcciones.clone(), &docs))], docs: &docs };
     let r = postcard::to_allocvec(&por).map_err(anyhow::Error::from).and_then(|b| escribir_entero(&viejo, &empaquetar(&clave, &b)))
         .and_then(|_| guardar_memoria(&ctl.sesion().memoria)).and_then(|b| escribir_entero(&salida.join(MEMORIA), &empaquetar(&clave, &b)));
     avisos.extend(r.err().map(|e| format!("el análisis no se ha podido guardar y habrá que repetirlo: {e:#}")));
