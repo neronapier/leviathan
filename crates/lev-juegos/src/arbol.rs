@@ -1,10 +1,15 @@
 //! Conjunto de archivos del juego.
+use lev_paquetes::Clave;
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub trait Arbol: Sync {
+    /// La clave que ha dado el usuario para lo cifrado.
+    fn clave(&self) -> Option<&Clave> {
+        None
+    }
     /// Archivos que no son del conjunto, pero están al lado y se pueden consultar.
     fn vecinos(&self) -> &[String] {
         &[]
@@ -17,6 +22,29 @@ pub trait Arbol: Sync {
     fn trozo(&self, ruta: &str, pos: u64, n: usize) -> Vec<u8> {
         let i = pos as usize;
         self.leer(ruta).map_or(vec![], |b| b.get(i..).map_or(vec![], |b| b[..n.min(b.len())].to_vec()))
+    }
+}
+
+/// Los mismos archivos, con la clave del usuario.
+pub struct ConClave<'a>(pub &'a dyn Arbol, pub Option<Clave>);
+impl Arbol for ConClave<'_> {
+    fn clave(&self) -> Option<&Clave> {
+        self.1.as_ref()
+    }
+    fn vecinos(&self) -> &[String] {
+        self.0.vecinos()
+    }
+    fn rutas(&self) -> &[String] {
+        self.0.rutas()
+    }
+    fn largo(&self, ruta: &str) -> u64 {
+        self.0.largo(ruta)
+    }
+    fn leer(&self, ruta: &str) -> Option<Arc<Vec<u8>>> {
+        self.0.leer(ruta)
+    }
+    fn trozo(&self, ruta: &str, pos: u64, n: usize) -> Vec<u8> {
+        self.0.trozo(ruta, pos, n)
     }
 }
 

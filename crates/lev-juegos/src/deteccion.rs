@@ -95,7 +95,7 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
         if let Some(i) = godot::localizar(a, r) {
             firme(&mut p, Godot, if i == 0 { "paquete PCK" } else { "paquete PCK dentro del ejecutable" });
             let g = p.entry(Godot).or_default();
-            match godot::indice(&|i, n| a.trozo(r, i, n), i, a.largo(r)) {
+            match godot::indice(&|i, n| a.trozo(r, i, n), i, a.largo(r), None) {
                 Ok(x) => {
                     g.version(format!("{}.{}.{}", x.version.0, x.version.1, x.version.2));
                     let n = x.entradas.iter().filter(|e| e.cifrada).count();

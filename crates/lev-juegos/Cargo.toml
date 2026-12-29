@@ -20,8 +20,14 @@ lev-paquetes = { path = "../lev-paquetes" }
 lev-recursos = { path = "../lev-recursos" }
 lz4_flex = { version = "1.0.1", default-features = false, features = ["std"] }
 lzma-rust2 = { version = "0.27.0", default-features = false, features = ["std", "xz"] }
+md-5 = "0.11.0"
 memchr = "2.8.4"
 object = { version = "0.41.1", default-features = false, features = ["read", "std"] }
 rayon = "1.12.0"
 ruzstd = "0.9.1"
+sha1 = "0.11.0"
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+
+[dev-dependencies]
+# Otra implementación, para contrastar la que se usa.
+xxtea = "0.2.0"

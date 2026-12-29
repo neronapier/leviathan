@@ -8,6 +8,8 @@ use sha2::Digest;
 use std::sync::Arc;
 use zeroize::{Zeroize, Zeroizing};
 
+/// Clave AES de 256 bits, que se borra al soltarla.
+pub type Aes = Zeroizing<[u8; 32]>;
 #[derive(Clone)]
 pub struct Clave { secreto: Arc<Zeroizing<Vec<u8>>>, openssl: Option<OpenSsl> }
 impl std::fmt::Debug for Clave {
@@ -23,7 +25,7 @@ impl Clave {
     pub fn texto(&self) -> &str { std::str::from_utf8(&self.secreto).unwrap_or_default() }
     /// Una clave AES de 256 bits escrita como la dan los juegos: 64 cifras hexadecimales, con «0x» o sin él; Base64, o
     /// 32 letras tal cual.
-    pub fn aes256(&self) -> Option<Zeroizing<[u8; 32]>> {
+    pub fn aes256(&self) -> Option<Aes> {
         let t = self.texto().trim();
         let mut k = Zeroizing::new([0; 32]);
         let h = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")).unwrap_or(t).as_bytes();
@@ -53,11 +55,12 @@ pub enum Pega {
 }
 pub const FALTA: &str = "está cifrado: hace falta su clave";
 pub const NO_ES: &str = "la clave no es esa";
+pub const MAL_ESCRITA: &str = "la clave tiene que ser de AES de 256 bits: 64 cifras hexadecimales, 44 letras en Base64 o 32 letras";
 pub const NO_SE_SABE: &str = "la clave no es esa o el archivo está dañado; este cifrado no permite distinguirlo";
 pub const NO_OPENSSL: &str = "la clave no es esa, se cifró con otras opciones o está dañado; este cifrado no permite distinguirlo";
 impl Pega {
     pub fn de(texto: &str) -> Option<Self> {
-        [(FALTA, Self::Falta), (NO_ES, Self::NoEs), (NO_SE_SABE, Self::NoSeSabe), (NO_OPENSSL, Self::NoSeSabe)].into_iter().find(|x| x.0 == texto).map(|x| x.1)
+        [(FALTA, Self::Falta), (NO_ES, Self::NoEs), (MAL_ESCRITA, Self::NoEs), (NO_SE_SABE, Self::NoSeSabe), (NO_OPENSSL, Self::NoSeSabe)].into_iter().find(|x| x.0 == texto).map(|x| x.1)
     }
 }
 
