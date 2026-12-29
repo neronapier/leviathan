@@ -67,6 +67,14 @@ pub struct Enlace {
     pub entorno: Vec<(&'static str, String)>,
 }
 
+/// Lo que se instala: la aplicación y, junto a ella, el programa que lleva la IA, que es un proyecto de cargo aparte.
+#[derive(Clone, Copy)]
+pub enum Programa { Leviathan, Ia }
+impl Programa {
+    fn carpeta(self) -> &'static str { match self { Self::Leviathan => ".", Self::Ia => "crates/lev-ia" } }
+    fn nombre(self) -> &'static str { match self { Self::Leviathan => "leviathan", Self::Ia => "leviathan-ia" } }
+}
+
 impl Obra {
     /// Un archivo de `xtask/datos`, con la versión y el commit en su sitio.
     pub fn dato(&self, n: &str) -> Result<String> {
@@ -84,7 +92,7 @@ impl Obra {
         let e = if self.libre { "libre" } else { "normal" };
         let propias = self.dato("LICENCIAS.txt")?.replace("@DATOS@", &self.dato(&format!("LICENCIAS-{e}.txt"))?);
         let d = self.fuente.join("xtask/datos/licencias");
-        licencias::lista(cargo, &self.fuente, destino, &propias, &[&d, &d.join(e)])
+        licencias::lista(cargo, &[Programa::Leviathan, Programa::Ia].map(|p| self.fuente.join(p.carpeta())), destino, &propias, &[&d, &d.join(e)])
     }
     /// Carpeta nueva para montar un instalable.
     pub fn montaje(&self, n: &str) -> Result<PathBuf> {
@@ -92,9 +100,9 @@ impl Obra {
         std::fs::create_dir_all(&d)?;
         Ok(d)
     }
-    /// Compila la aplicación para un destino y devuelve el programa.
-    pub fn compila(&self, cargo: &Path, destino: &str, e: Enlace) -> Result<PathBuf> {
-        println!("Compilando para {destino}");
+    /// Compila uno de los programas para un destino y devuelve dónde queda.
+    pub fn compila(&self, que: Programa, cargo: &Path, destino: &str, e: Enlace) -> Result<PathBuf> {
+        println!("Compilando {} para {destino}", que.nombre());
         let papeles = self.trabajo.join("papeles");
         std::fs::create_dir_all(&papeles)?;
         let yo = std::env::current_exe()?;
@@ -116,7 +124,7 @@ impl Obra {
         }
         let bin = cargo.parent().context("cargo sin carpeta")?;
         let camino = std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())))?;
-        c.current_dir(&self.fuente)
+        c.current_dir(self.fuente.join(que.carpeta()))
             .env("PATH", camino)
             .env("RUSTC", bin.join("rustc"))
             .env("CARGO_TARGET_DIR", &objetos)
@@ -131,11 +139,11 @@ impl Obra {
             c.env(envoltorio::ZIG, herramientas::zig(&self.trabajo)?);
             c.env("ZIG_GLOBAL_CACHE_DIR", self.trabajo.join("zig-cache")).env("ZIG_LOCAL_CACHE_DIR", self.trabajo.join("zig-cache"));
         }
-        c.args(["rustc", "--release", "--locked", "--bin", "leviathan", "--target", destino, "-j", &self.hilos]);
-        if self.libre { c.args(["--features", "libre"]); }
+        c.args(["rustc", "--release", "--locked", "--bin", que.nombre(), "--target", destino, "-j", &self.hilos]);
+        if self.libre && matches!(que, Programa::Leviathan) { c.args(["--features", "libre"]); }
         c.arg("--");
         ejecuta(c.args(e.extra))?;
-        let p = objetos.join(destino).join("release").join(if destino.contains("windows") { "leviathan.exe" } else { "leviathan" });
+        let p = objetos.join(destino).join("release").join(format!("{}{}", que.nombre(), if destino.contains("windows") { ".exe" } else { "" }));
         let b = std::fs::read(&p)?;
         for (d, _) in rutas {
             let d = d.to_string_lossy();

@@ -240,6 +240,11 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
         if nativos > 0 {
             avisos.push(format!("{nativos} programas nativos de la carpeta no se decompilan porque suelen ser el motor del juego; se pueden abrir sueltos"));
         }
+    } else if op.bruto.is_none() && let Some(c) = lev_juegos::unreal::suelto::reconocer(ruta) {
+        // Pueden ocupar más que la memoria: se leen del disco según hacen falta.
+        let entrada = c.entrada.map_err(|e| anyhow!("{nombre}: {e}"))?;
+        std::fs::create_dir_all(salida)?;
+        juego = abrir_juego(&Suelto::en_disco(&entrada), ruta, salida, ctl, &mut ms)?;
     } else {
         let b = std::fs::read(ruta).with_context(|| format!("no se pudo leer {}", ruta.display()))?;
         let raro = if op.bruto.is_none() && identificar_bytes(&b).clase == Clase::Desconocido { crate::identificar::parece(&b) } else { None };

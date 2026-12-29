@@ -8,3 +8,12 @@ que lo permitas en Ajustes del Sistema, Privacidad y seguridad. Comprueba antes 
 
 Para abrir un programa, usa el menú de la ventana o arrástralo a ella; abrirlo desde el Finder aún no funciona.
 Los análisis y los plugins se guardan en ~/Library/Application Support/leviathan.
+
+Propuestas de la IA (opcional). Una IA que funciona en tu equipo puede proponer nombres y resúmenes. Leviathan trae el
+programa que habla con ella, leviathan-ia, pero no la IA. Hacen falta dos cosas, que se descargan aparte:
+- llama-server, de llama.cpp: https://github.com/ggml-org/llama.cpp, apartado Releases.
+- Un modelo en formato .gguf que admita llama.cpp; los hay en https://huggingface.co. Va rápido si cabe en la memoria
+  libre de la tarjeta gráfica; si no, funciona, pero puede tardar minutos por función.
+En la ventana, abre el panel «Propuestas de la IA» y elige los dos: se recuerdan. En la consola:
+  Leviathan.app/Contents/MacOS/leviathan proponer PROGRAMA -o CARPETA --todas --servidor RUTA/llama-server --modelo ARCHIVO.gguf
+Nada de lo que analizas sale de tu equipo. Sin esto, todo lo demás funciona igual.

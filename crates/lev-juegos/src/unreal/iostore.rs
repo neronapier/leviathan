@@ -120,6 +120,11 @@ impl Almacen {
         let ruta = r.rsplit_once('.').map_or(r, |x| x.0).to_string();
         Ok(Almacen { ruta, version, cifrado, bloque, parte: if parte == 0 { u64::MAX } else { parte }, bloques, metodos, trozos })
     }
+    /// Bytes que ocupan los bloques en una de las partes de los datos.
+    pub fn ocupa(&self, parte: u64) -> u64 {
+        let n = |b: &[u8]| b.iter().rev().fold(0u64, |n, x| n << 8 | *x as u64);
+        self.bloques.iter().map(|b| (n(&b[..5]), n(&b[5..8]))).filter(|x| x.0 / self.parte == parte).map(|x| x.0 % self.parte + x.1).max().unwrap_or(0)
+    }
     pub fn leer(&self, a: &dyn Arbol, t: &Trozo) -> Res<Vec<u8>> {
         if t.largo > TOPE as u64 {
             return Err("archivo demasiado grande".into());

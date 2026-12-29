@@ -1,5 +1,5 @@
 //! Linux: `tar.gz` para cualquier distribución y `.deb`, en x86-64 y ARM64.
-use crate::{Enlace, Obra, Pieza, herramientas, icono, tar_gz};
+use crate::{Enlace, Obra, Pieza, Programa, herramientas, icono, tar_gz};
 use anyhow::{Result, ensure};
 
 /// glibc más antigua que se admite: la mínima de Rust. zig enlaza contra ella tenga lo que tenga este equipo.
@@ -14,9 +14,12 @@ pub fn hacer(o: &Obra) -> Result<Vec<String>> {
     let cargo = herramientas::rust(&o.trabajo, &DESTINOS.map(|d| d.0))?;
     let mut hechos = Vec::new();
     for (destino, zig, arq, deb) in DESTINOS {
-        let b = std::fs::read(o.compila(&cargo, destino, Enlace { zig, ..Default::default() })?)?;
-        portable(&b)?;
-        let mut comun = vec![Pieza("bin/leviathan".into(), b, true)];
+        let mut comun = vec![];
+        for (que, ruta) in [(Programa::Leviathan, "bin/leviathan"), (Programa::Ia, "bin/leviathan-ia")] {
+            let b = std::fs::read(o.compila(que, &cargo, destino, Enlace { zig, ..Default::default() })?)?;
+            portable(&b)?;
+            comun.push(Pieza(ruta.into(), b, true));
+        }
         comun.push(Pieza("share/applications/leviathan.desktop".into(), o.dato("leviathan.desktop")?.into(), false));
         comun.push(Pieza("share/mime/packages/leviathan.xml".into(), o.dato("leviathan.xml")?.into(), false));
         for n in TAMANOS { comun.push(Pieza(format!("share/icons/hicolor/{n}x{n}/apps/leviathan.png"), icono::png(n)?, false)) }

@@ -18,8 +18,12 @@ pub struct Textura<'a> {
     pub ancho: usize,
     pub alto: usize,
     pub formato: i32,
+    /// Para qué se usa: `NORMALES` o cualquier otra cosa.
+    pub uso: i32,
     pub datos: Datos<'a>,
 }
+/// Mapa de normales con dos componentes: x en el rojo por el alfa e y en el verde, como dice la guía de sombreadores de Unity.
+const NORMALES: [i32; 2] = [3, 10];
 #[derive(Debug)]
 pub struct Sonido<'a> {
     pub nombre: String,
@@ -160,7 +164,8 @@ fn textura_de<'a>(mut l: Lector<'a>, v: Version, china: bool) -> Res<Textura<'a>
     }
     l.alinea(4);
     // Imágenes, dimensión, filtro, anisotropía, sesgo, modos de repetición (tres desde 2017) y uso como mapa de luz.
-    l.bytes(4 * if v >= (2017, 1) { 9 } else { 7 })?;
+    l.bytes(4 * if v >= (2017, 1) { 8 } else { 6 })?;
+    let uso = l.i32()?;
     if v >= (3, 5) {
         l.i32()?;
     }
@@ -181,7 +186,7 @@ fn textura_de<'a>(mut l: Lector<'a>, v: Version, china: bool) -> Res<Textura<'a>
     if china && l.queda() == 24 {
         l.bytes(24)?;
     }
-    todo(&l, Textura { nombre, ancho, alto, formato, datos })
+    todo(&l, Textura { nombre, ancho, alto, formato, uso, datos })
 }
 
 // ------------------------------------------------------------------ con descripción de campos
@@ -212,7 +217,7 @@ impl<'a> Campos<'a, '_> {
     pub fn textura(&self) -> Res<Textura<'a>> {
         let d = self.crudo(&self.v["image data"]).unwrap_or_default();
         let datos = if d.is_empty() { self.fuera("m_StreamData", ["path", "offset", "size"]).unwrap_or(Datos::Aqui(d)) } else { Datos::Aqui(d) };
-        Ok(Textura { nombre: self.txt("m_Name"), ancho: us(self.num("m_Width")?)?, alto: us(self.num("m_Height")?)?, formato: self.num("m_TextureFormat").or_else(|_| self.num("m_Format"))? as i32, datos })
+        Ok(Textura { nombre: self.txt("m_Name"), ancho: us(self.num("m_Width")?)?, alto: us(self.num("m_Height")?)?, formato: self.num("m_TextureFormat").or_else(|_| self.num("m_Format"))? as i32, uso: self.num("m_LightmapFormat").unwrap_or(0) as i32, datos })
     }
     pub fn sonido(&self) -> Res<Sonido<'a>> {
         let datos = self.fuera("m_Resource", ["m_Source", "m_Offset", "m_Size"]).or_else(|| self.crudo(&self.v["m_AudioData"]).map(Datos::Aqui)).ok_or("sonido sin datos")?;
@@ -339,6 +344,10 @@ pub fn decodificar(x: &Textura, d: &[u8]) -> Res<Vec<u8>> {
     let sobra = if x.alto % 2 == 1 { fila } else { 0 };
     for (p, q) in a.chunks_mut(fila).zip(b[sobra..].chunks_mut(fila).rev()) {
         p.swap_with_slice(q);
+    }
+    if NORMALES.contains(&x.uso) {
+        for p in v.as_chunks_mut::<4>().0 { (p[0], p[3]) = ((p[0] as u16 * p[3] as u16 / 255) as u8, 255) }
+        normales(&mut v);
     }
     Ok(v)
 }

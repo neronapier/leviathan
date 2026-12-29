@@ -45,7 +45,10 @@ fn serie(objetos: &[(i64, i32, Vec<u8>)], externos: &[&str]) -> Vec<u8> {
 }
 /// Textura RGBA. `pixeles` empieza por la fila de abajo, como en Unity; con `fuera`, están en otro archivo.
 fn textura(nombre: &str, w: i64, h: i64, pixeles: &[u8], fuera: Option<(&str, i64)>) -> Vec<u8> {
-    let o = O::default().b(nombre.as_bytes()).i(&[0]).c(&[0, 0]).a().i(&[w, h, w * h * 4, 0, 4, 1]).c(&[1, 0, 0, 0]).a().i(&[0, 1, 2, 0, 1, 0, 0, 0, 0, 0, 0]).b(&[]);
+    textura_de(nombre, w, h, pixeles, fuera, 0)
+}
+fn textura_de(nombre: &str, w: i64, h: i64, pixeles: &[u8], fuera: Option<(&str, i64)>, uso: i64) -> Vec<u8> {
+    let o = O::default().b(nombre.as_bytes()).i(&[0]).c(&[0, 0]).a().i(&[w, h, w * h * 4, 0, 4, 1]).c(&[1, 0, 0, 0]).a().i(&[0, 1, 2, 0, 1, 0, 0, 0, 0, uso, 0]).b(&[]);
     match fuera {
         None => o.b(pixeles).l(0).i(&[0]).b(b"").0,
         Some((r, p)) => o.b(&[]).l(p).i(&[w * h * 4]).b(r.as_bytes()).0,
@@ -83,6 +86,20 @@ fn atlas(v: &[(i64, i64, [f32; 4], [f32; 2], i64)]) -> Vec<u8> {
         o = o.i(&[1, 2, 3, 4]).l(*clave).r(0, *textura).r(0, 0).f(rect).f(d).f(&[0.0; 6]).f(&[1.0]).i(&[*ajustes, 0]);
     }
     o.b(b"").c(&[0]).a().0
+}
+/// Los mapas de normales guardan x repartida entre el rojo y la transparencia: se rehace el vector entero.
+#[cfg(not(feature = "libre"))]
+#[test]
+fn mapa_de_normales() {
+    // Plano, inclinado del todo a la derecha en la forma de DXT5 (x en la transparencia) y en la de BC5 (x en el rojo).
+    let pixeles = [[255u8, 128, 7, 128], [255, 128, 7, 255], [255, 128, 7, 255], [128, 128, 7, 255]].concat();
+    let color = |uso| {
+        let (v, _) = abre(vec![("a.assets".into(), serie(&[(1, 28, textura_de("n", 2, 2, &pixeles, None, uso))], &[]))]);
+        let i = image::load_from_memory(dato(&v, "a.assets/Texture2D/n.png")).unwrap().to_rgba8();
+        [(0, 1), (1, 1), (1, 0)].map(|(x, y)| i.get_pixel(x, y).0)
+    };
+    assert_eq!(color(3), [[128, 128, 255, 255], [255, 128, 128, 255], [128, 128, 255, 255]]);
+    assert_eq!(color(0), [[255, 128, 7, 128], [255, 128, 7, 255], [128, 128, 7, 255]]);
 }
 /// Las capas de un cubo, una lista y un volumen con dos niveles salen cada una en su imagen, y en su orden.
 #[cfg(not(feature = "libre"))]

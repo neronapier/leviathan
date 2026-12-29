@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 /// Lo que ocupa como mucho una respuesta.
 const RESPUESTA: u64 = 1 << 20;
 const ARRANQUE: Duration = Duration::from_secs(300);
-/// Un modelo grande en el procesador puede tardar minutos. El proceso tiene su propio plazo, más corto.
-const PREGUNTA: Duration = Duration::from_secs(1300);
+/// Lo que puede estar sin decir cómo va. El proceso tiene su propio plazo, más corto.
+const CALLADO: Duration = Duration::from_secs(330);
+const VISTAZO: Duration = Duration::from_secs(30);
 pub const CIERRE: Duration = Duration::from_secs(4);
 
 fn orden(motor: &Path) -> Command {
@@ -61,6 +62,14 @@ struct Respuesta {
     error: Option<String>,
     leidos: u64,
     escritos: u64,
+    avance: Option<Avance>,
+}
+/// Qué parte de la pregunta ha leído, de 0 a 1, y cuántos trozos de palabra lleva escritos.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Avance {
+    pub leido: f32,
+    pub escritos: u64,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -68,7 +77,18 @@ pub struct Listo {
     pub listo: bool,
     pub modelo: String,
     pub donde: String,
+    pub lento: bool,
 }
+/// Dónde iría el modelo ahora mismo, sin cargarlo, y por qué va a ir lento si va a ir.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Vistazo {
+    pub lento: bool,
+    pub porque: String,
+}
+/// Algo que hace falta para usar la IA y no está.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pieza { Servidor, Modelo }
 
 /// Quién lleva el modelo: un `llama-server` que se arranca para esto, o uno que ya está abierto en este equipo.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -85,9 +105,11 @@ impl Con {
     pub fn elegida(&self) -> bool { if self.abierto { !self.direccion.is_empty() } else { self.servidor.is_some() && self.modelo.is_some() } }
     pub fn comprobar(&self) -> Result<(), String> {
         if self.abierto { return direccion(&self.direccion) }
-        let s = self.servidor.as_ref().ok_or("falta decir dónde está llama-server")?;
-        if !s.is_file() { return Err(format!("no está {}", s.display())) }
-        comprobar_modelo(self.modelo.as_ref().ok_or("falta elegir el modelo")?)
+        match self.piezas().into_iter().find_map(|(_, r)| r.err()) { Some(e) => Err(e), None => Ok(()) }
+    }
+    /// Lo que hace falta para arrancar uno, y qué le pasa a cada cosa.
+    pub fn piezas(&self) -> [(Pieza, Result<(), String>); 2] {
+        [(Pieza::Servidor, comprobar_servidor(self.servidor.as_deref())), (Pieza::Modelo, self.modelo.as_deref().ok_or_else(|| "falta elegir el modelo".into()).and_then(comprobar_modelo))]
     }
     /// Para enseñarlo.
     pub fn corto(&self) -> String {
@@ -153,10 +175,17 @@ impl Drop for Proceso {
 }
 impl Proceso {
     pub fn arrancar(a: &Ajustes, cancelar: &AtomicBool) -> Result<Self, Fallo> {
+        a.con.comprobar().map_err(Fallo::Proceso)?;
+        let mut p = Self::lanzar(a, "servir")?;
+        let l = p.linea(ARRANQUE, cancelar)?;
+        p.listo = serde_json::from_slice(&l).ok().filter(|l: &Listo| l.listo).ok_or_else(|| Fallo::Proceso("el proceso de la IA no contesta como se espera".into()))?;
+        (p.listo.modelo, p.listo.donde) = (super::una_linea(&p.listo.modelo, 80), super::una_linea(&p.listo.donde, 160));
+        Ok(p)
+    }
+    fn lanzar(a: &Ajustes, que: &str) -> Result<Self, Fallo> {
         let mal = |e: String| Fallo::Proceso(e);
-        a.con.comprobar().map_err(mal)?;
         let mut o = orden(&a.motor);
-        o.arg("servir");
+        o.arg(que);
         if a.con.abierto {
             o.arg("--direccion").arg(a.con.direccion.trim());
             if !a.con.nombre.trim().is_empty() { o.arg("--nombre").arg(a.con.nombre.trim()); }
@@ -191,11 +220,16 @@ impl Proceso {
                 q.drain(..sobra);
             }
         });
-        let mut p = Self { hijo, entrada: Some(entrada), vez: 0, roto: false, cuenta: (0, 0), lineas, quejas, listo: Listo::default(), de: a.clone() };
-        let l = p.linea(ARRANQUE, cancelar)?;
-        p.listo = serde_json::from_slice(&l).ok().filter(|l: &Listo| l.listo).ok_or_else(|| mal("el proceso de la IA no contesta como se espera".into()))?;
-        (p.listo.modelo, p.listo.donde) = (super::una_linea(&p.listo.modelo, 80), super::una_linea(&p.listo.donde, 160));
-        Ok(p)
+        Ok(Self { hijo, entrada: Some(entrada), vez: 0, roto: false, cuenta: (0, 0), lineas, quejas, listo: Listo::default(), de: a.clone() })
+    }
+    /// Dónde iría el modelo ahora.
+    pub fn mirar(a: &Ajustes, cancelar: &AtomicBool) -> Result<Vistazo, Fallo> {
+        if a.con.abierto { return Ok(Vistazo::default()) }
+        a.con.comprobar().map_err(Fallo::Proceso)?;
+        let mut p = Self::lanzar(a, "mirar")?;
+        let l = p.linea(VISTAZO, cancelar)?;
+        let v: Vistazo = serde_json::from_slice(&l).map_err(|_| Fallo::Proceso("el proceso de la IA no contesta como se espera".into()))?;
+        Ok(Vistazo { porque: super::una_linea(&v.porque, 300), ..v })
     }
     fn linea(&mut self, plazo: Duration, cancelar: &AtomicBool) -> Result<Vec<u8>, Fallo> {
         let fin = Instant::now() + plazo;
@@ -223,20 +257,27 @@ impl Proceso {
         // Si ya no está, lo dice al esperar su respuesta, con el motivo.
         if let Some(e) = &mut self.entrada { let _ = e.write_all(&b).and_then(|()| e.flush()); }
     }
-    pub fn pedir(&mut self, p: &Peticion, cancelar: &AtomicBool) -> Result<Vec<Relleno>, Fallo> {
+    /// Espera la respuesta a `id`; mientras, da lo que diga de cómo va.
+    fn respuesta(&mut self, id: u64, plazo: Duration, cancelar: &AtomicBool, di: &mut dyn FnMut(Avance)) -> Result<Respuesta, Fallo> {
+        loop {
+            let l = self.linea(plazo, cancelar)?;
+            let r: Respuesta = serde_json::from_slice(&l).map_err(|_| Fallo::Proceso("la IA ha contestado algo que no se entiende".into()))?;
+            match r.avance { Some(a) if r.id == id => di(a), _ => return Ok(r) }
+        }
+    }
+    pub fn pedir(&mut self, p: &Peticion, cancelar: &AtomicBool, di: &mut dyn FnMut(Avance)) -> Result<Vec<Relleno>, Fallo> {
         self.vez += 1;
         let id = self.vez;
         self.decir(&Peticion { id, ..p.clone() });
-        let l = match self.linea(PREGUNTA, cancelar) {
+        let r = match self.respuesta(id, CALLADO, cancelar, di) {
             Err(Fallo::Cancelado) => {
                 // Que lo deje y siga con el modelo cargado, por si se le pregunta otra cosa.
                 self.decir(&serde_json::json!({ "cancelar": id }));
-                self.roto = self.linea(Duration::from_secs(3), &AtomicBool::new(false)).is_err();
+                self.roto = self.respuesta(id, Duration::from_secs(3), &AtomicBool::new(false), &mut |_| ()).is_err();
                 return Err(Fallo::Cancelado);
             }
             r => r?,
         };
-        let r: Respuesta = serde_json::from_slice(&l).map_err(|_| Fallo::Proceso("la IA ha contestado algo que no se entiende".into()))?;
         if let Some(e) = r.error { return Err(Fallo::Pregunta(super::una_linea(&e, 300))) }
         if r.id != id || r.huecos.len() != p.huecos.len() { return Err(Fallo::Proceso("la IA ha contestado a otra cosa".into())) }
         self.cuenta = (self.cuenta.0 + r.leidos, self.cuenta.1 + r.escritos);
@@ -244,12 +285,21 @@ impl Proceso {
     }
 }
 
+fn comprobar_servidor(p: Option<&Path>) -> Result<(), String> {
+    let p = p.ok_or("falta decir dónde está llama-server")?;
+    if !p.is_file() { return Err(format!("no está {}", p.display())) }
+    // Vienen varios en la misma carpeta, y es fácil elegir otro.
+    let n = p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    if n.starts_with("llama-") && !n.starts_with("llama-server") { return Err(format!("{n} es otro programa de llama.cpp: hace falta llama-server, que está en la misma carpeta")) }
+    Ok(())
+}
 /// Un modelo es un archivo GGUF.
 pub fn comprobar_modelo(p: &Path) -> Result<(), String> {
     let mut b = [0; 4];
     let r = std::fs::File::open(p).and_then(|mut f| f.read_exact(&mut b));
     match r {
         Ok(()) if &b == b"GGUF" => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!("no está {}", p.display())),
         Err(e) if e.kind() != std::io::ErrorKind::UnexpectedEof => Err(format!("no se puede leer el modelo {}: {e}", p.display())),
         _ => Err(format!("{} no es un modelo en formato GGUF", p.display())),
     }
@@ -258,6 +308,18 @@ pub fn comprobar_modelo(p: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn se_dice_que_pieza_falta() {
+        let d = tempfile::tempdir().unwrap();
+        let hay = |n: &str, t: &str| { let p = d.path().join(n); std::fs::write(&p, t).unwrap(); Some(p) };
+        let dice = |servidor, modelo| Con { servidor, modelo, ..Default::default() }.piezas().map(|(_, r)| r.err().unwrap_or_default());
+        assert_eq!(dice(None, None), ["falta decir dónde está llama-server", "falta elegir el modelo"]);
+        assert_eq!(dice(hay("llama-server.exe", ""), hay("m.gguf", "GGUF y lo demás")), ["", ""]);
+        let v = dice(hay("llama-cli", ""), hay("m.txt", "hola"));
+        assert!(v[0].contains("hace falta llama-server") && v[1].contains("no es un modelo"), "{v:?}");
+        let v = dice(Some(d.path().join("ya_no")), Some(d.path().join("tampoco.gguf")));
+        assert!(v.iter().all(|x| x.starts_with("no está ")), "{v:?}");
+    }
     #[test]
     fn solo_direcciones_de_este_equipo() {
         for t in ["http://127.0.0.1:8080", "http://[::1]:9/v1/"] { assert!(direccion(t).is_ok(), "{t}") }
