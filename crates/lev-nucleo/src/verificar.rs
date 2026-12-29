@@ -218,6 +218,9 @@ struct Origen {
     /// Nodos que aún se pueden recalcular: en total y tras esta ejecución.
     queda: u64,
     queda_ahora: u64,
+    /// Nodos visitados en el despeje en curso. Bajar por los dos lados de cada condición, con nodos compartidos, crece
+    /// exponencialmente.
+    visitas: std::cell::Cell<u32>,
 }
 impl Origen {
     fn vaciar(&mut self) {
@@ -422,6 +425,7 @@ impl Origen {
             let (q, v) = if falta && (rotas.is_empty() || az.sig() % 3 != 0) { (k, t) } else { let r = az.uno(&rotas); (r.0, r.1 as u64) };
             out.clear();
             let mut var = if i == 0 { 0 } else { az.sig() as u32 };
+            self.visitas.set(0);
             if !self.resolver(q, v, &mut var, &mut out, 0) {
                 fallos += 1;
                 if fallos > 3 {
@@ -448,7 +452,8 @@ impl Origen {
 
     /// Propone valores de entrada con los que el nodo `k` valdría `t`. `var` elige entre alternativas.
     fn resolver(&self, k: u32, t: u64, var: &mut u32, out: &mut Vec<(Celda, u64)>, prof: u32) -> bool {
-        if k == 0 || prof > 120 {
+        self.visitas.set(self.visitas.get() + 1);
+        if k == 0 || prof > 120 || self.visitas.get() > 50_000 {
             return false;
         }
         let mut n = self.n[k as usize];
@@ -1625,6 +1630,8 @@ impl<'c, 'a> Original<'c, 'a> {
             let x = z.sig();
             let ant = m.lee(*d, 8);
             *v = m.en.fijas.iter().find(|x| x.0 == c).map_or_else(|| match x % 5 { 0 => 0, 1 => x >> 8 & 0xff, 2 => ant.wrapping_add(1), 3 => mapa.puntero(x >> 8), _ => mez(x) }, |x| x.1);
+            // Lo constante de una palabra a medias tampoco lo cambia la función llamada.
+            if let Base::Global(ini, _, fija) = self.cx.base(*d) { *v = *v & !fija | ini & fija }
             let s = self.or.celda(c, *v);
             self.escribir(m, *d, 8, *v, s);
         }
