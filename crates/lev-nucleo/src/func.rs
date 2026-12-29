@@ -2795,7 +2795,11 @@ impl Func {
                 return igual.then(|| (self.g.k(v, 64), 0));
             }
             match (self.g.n(m), self.g.n(se)) {
-                (Nodo::Real80(o @ (X::DeF32 | X::DeF64), 0, x), Nodo::Real80(p, 1, y)) if o == p && x[0] == y[0] => return Some((x[0], self.g.w(x[0]))),
+                (Nodo::Real80(o @ (X::DeF32 | X::DeF64), 0, x), Nodo::Real80(p, 1, y)) if o == p && x[0] == y[0] => {
+                    // El operando viene en una palabra de 64 bits: el ancho lo dice la conversión.
+                    let w = if o == X::DeF32 { 32 } else { 64 };
+                    return Some((self.g.un(U::Trunc, x[0], w), w));
+                }
                 (Nodo::Phi(p), Nodo::Phi(q)) if fases && self.phis[&p].b == self.phis[&q].b => {
                     let (b, ps, qs) = (self.phis[&p].b, self.phis[&p].args.clone(), self.phis[&q].args.clone());
                     let v: Vec<_> = ps.into_iter().zip(qs).map(|(x, y)| self.estrecha(x, y, false)).collect::<Option<_>>()?;

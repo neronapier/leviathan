@@ -261,3 +261,26 @@ fn lo_que_no_es_suyo_no_se_devuelve_aunque_lo_pidan() {
     let (f, c) = texto(&p, 0);
     assert!(f.ret == Ret::Nada && f.parametros().iter().all(|x| !matches!(x.0, Lugar::Flotante(_))), "{:?} {c}", f.ret);
 }
+
+/// Funciones de x86 de 32 bits, una tras otra; `dir` es la de cada una.
+fn x86(funs: &[&dyn Fn(&mut CodeAssembler, &[CodeLabel])]) -> Prog {
+    let mut a = CodeAssembler::new(32).unwrap();
+    let mut ets: Vec<CodeLabel> = funs.iter().map(|_| a.create_label()).collect();
+    for (k, f) in funs.iter().enumerate() {
+        let copia = ets.clone();
+        a.set_label(&mut ets[k]).unwrap();
+        f(&mut a, &copia);
+    }
+    let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
+    let dirs = ets.iter().map(|f| r.label_ip(f).unwrap()).collect();
+    let p = Prog { cod: r.inner.code_buffer, dirs, firmas: Default::default(), exigidos: Default::default(), conv: &X86, exportada: None };
+    estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    p
+}
+#[test]
+#[cfg(feature = "ampliado")]
+fn un_float_en_la_x87_no_es_un_double() {
+    let p = x86(&[&|a, _| { a.fld(dword_ptr(esp + 4)).unwrap(); a.ret().unwrap() }]);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+}
