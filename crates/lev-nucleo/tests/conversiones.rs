@@ -1,0 +1,115 @@
+//! El verificador no puede dar por bueno un C que solo coincide mirando los bits del árbol: manda lo que haría un
+//! compilador con el texto. Cada caso se aceptaba antes de que la máquina de C aplicase las conversiones.
+use iced_x86::code_asm::*;
+use lev_nucleo::{c::*, convenio::*, func::*, generar::*, ir::{B, U}, verificar::*};
+
+const BASE: u64 = 0x40_0000;
+const RANURA: u64 = 0x40_4000;
+/// El código y la firma de la función importada.
+struct Prog(Vec<u8>, Vec<(Lugar, u8)>);
+impl Entorno for Prog {
+    fn codigo(&self, d: u64) -> Option<&[u8]> { self.0.get(d.checked_sub(BASE)? as usize..).filter(|c| !c.is_empty()) }
+    fn es_funcion(&self, d: u64) -> bool { d == BASE }
+    fn firma(&self, _: u64) -> Option<Firma> { None }
+    fn importada(&self, d: u64) -> Option<Firma> {
+        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0 })
+    }
+    fn constante(&self, _: u64, _: u8) -> Option<u64> { None }
+    fn convenio(&self) -> &'static Convenio { &SYSV }
+}
+impl Imagen for Prog {
+    fn byte(&self, d: u64) -> Option<u8> { self.codigo(d).map(|c| c[0]) }
+    fn es_ranura(&self, d: u64) -> bool { d == RANURA }
+}
+impl Nombres for Prog {
+    fn funcion(&self, d: u64) -> String { format!("fun_{d:x}") }
+    fn importada(&self, _: u64) -> String { "guarda".into() }
+}
+fn monta(params: Vec<(Lugar, u8)>, f: impl FnOnce(&mut CodeAssembler)) -> (Prog, Func, FuncionC) {
+    let mut a = CodeAssembler::new(64).unwrap();
+    f(&mut a);
+    let p = Prog(a.assemble(BASE).unwrap(), params);
+    let f = construir(&p, BASE).unwrap();
+    let c = generar(&f, &p).unwrap();
+    (p, f, c)
+}
+fn n2(p: &Prog, f: &Func, c: &FuncionC) -> bool {
+    let r = comparar(p, BASE, f, c, 200);
+    r.dif.is_none() && limitaciones(&r, 30, 1.0).is_empty()
+}
+fn x(c: &FuncionC) -> E { E::Var(c.params[0].0.clone(), c.params[0].1) }
+fn bx(e: E) -> Box<E> { Box::new(e) }
+
+#[test]
+fn un_double_pasado_a_un_parametro_entero_no_es_n2() {
+    let (p, f, c) = monta(vec![(Lugar::Entero(0), 64)], |a| {
+        a.sub(rsp, 8).unwrap();
+        a.movq(rdi, xmm0).unwrap();
+        a.call(qword_ptr(RANURA)).unwrap();
+        a.add(rsp, 8).unwrap();
+        a.ret().unwrap();
+    });
+    assert!(n2(&p, &f, &c), "{}", c.escribir());
+    let mut m = c.clone();
+    let S::Llama { args, .. } = m.cuerpo.iter_mut().find(|s| matches!(s, S::Llama { .. })).unwrap() else { unreachable!() };
+    assert_eq!(c.params[0].1, Ty::F(64));
+    // `guarda(param_1)` en vez de `guarda(double_bits(param_1))`: C pasa el número, no sus bits.
+    args[0] = x(&c);
+    assert!(!n2(&p, &f, &m), "{}", m.escribir());
+}
+#[test]
+fn double_bits_no_tiene_signo() {
+    // movq rax, xmm0; shr rax, 63; ret: el signo.
+    let (p, f, c) = monta(vec![], |a| { a.movq(rax, xmm0).unwrap(); a.shr(rax, 63).unwrap(); a.ret().unwrap(); });
+    assert!(n2(&p, &f, &c), "{}", c.escribir());
+    let mut m = c.clone();
+    // `double_bits(x) < 0` es siempre falso aunque el árbol diga que compara con signo.
+    let i = Ty::I(64);
+    let con = |e: E| vec![S::Retorna(Some(E::Bin(B::Slt, i, bx(e), bx(E::Num(0, i)))))];
+    m.cuerpo = con(E::Bits(i, bx(x(&c))));
+    assert!(!n2(&p, &f, &m), "{}", m.escribir());
+    m.cuerpo = con(E::Cast(i, bx(E::Bits(Ty::N(64), bx(x(&c))))));
+    assert!(n2(&p, &f, &m), "{}", m.escribir());
+}
+#[test]
+fn manda_la_declaracion_de_la_variable() {
+    // movsxd rax, edi; ret
+    let (p, f, c) = monta(vec![], |a| { a.movsxd(rax, edi).unwrap(); a.ret().unwrap(); });
+    assert!(n2(&p, &f, &c), "{}", c.escribir());
+    for (declara, vale) in [(Ty::I(32), true), (Ty::N(32), false)] {
+        let mut m = c.clone();
+        m.ret = Some(Ty::I(64));
+        m.vars = vec![("v".into(), declara)];
+        m.cuerpo = vec![S::Asigna("v".into(), Ty::I(32), x(&c), 0), S::Retorna(Some(E::Var("v".into(), Ty::I(32))))];
+        assert_eq!(n2(&p, &f, &m), vale, "{}", m.escribir());
+    }
+}
+#[test]
+fn el_tipo_de_una_ayuda_es_el_del_preludio() {
+    // popcnt eax, edi; not eax; movsxd rax, eax; ret: `~popcount32(x)` es unsigned, y al ensanchar no se extiende el signo.
+    let (p, f, c) = monta(vec![], |a| { a.popcnt(eax, edi).unwrap(); a.not(eax).unwrap(); a.movsxd(rax, eax).unwrap(); a.ret().unwrap(); });
+    assert!(n2(&p, &f, &c), "{}", c.escribir());
+    let mut m = c.clone();
+    let i = Ty::I(32);
+    m.cuerpo = vec![S::Retorna(Some(E::Un(U::Not, i, bx(E::Un(U::Popcnt, i, bx(x(&c)))))))];
+    m.ret = Some(Ty::I(64));
+    assert!(!n2(&p, &f, &m), "{}", m.escribir());
+}
+#[test]
+fn las_etiquetas_de_un_natural_estrecho_no_llevan_signo() {
+    let e = E::Mem(Ty::N(8), bx(E::Var("p".into(), Ty::N(64))));
+    let c = FuncionC { nombre: "f".into(), ret: None, par: false, largo: false, variadica: false, params: vec![("p".into(), Ty::N(64))], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Conmuta(e, vec![(vec![158], vec![S::Rompe])], vec![])] };
+    assert!(c.escribir().contains("case 158:"), "{}", c.escribir());
+}
+#[test]
+fn lo_que_c_no_define_no_equivale_a_detenerse() {
+    // ud2 frente a una división entre cero.
+    let (p, f, c) = monta(vec![], |a| a.ud2().unwrap());
+    let r = comparar(&p, BASE, &f, &c, 200);
+    assert!(r.dif.is_none(), "{r:?}\n{}", c.escribir());
+    let mut m = c.clone();
+    m.vars = vec![("v".into(), Ty::I(32))];
+    let i = Ty::I(32);
+    m.cuerpo = vec![S::Asigna("v".into(), i, E::Div { resto: false, t: i, a: bx(E::Num(1, i)), b: bx(E::Num(0, i)) }, 0), S::Trampa];
+    assert!(comparar(&p, BASE, &f, &m, 200).dif.is_some(), "{}", m.escribir());
+}

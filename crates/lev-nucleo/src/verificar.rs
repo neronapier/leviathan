@@ -1514,7 +1514,11 @@ impl Copia<'_, '_, '_> {
             } else if va {
                 (convierte(*v, *t, Ty::F(*w)), masc(*w))
             } else if es {
-                (convierte(*v, *t, Ty::N((*w).max(8))), masc(*w))
+                let a = Ty::N((*w).max(8));
+                if *w != 0 && !definida(*v, *t, a) {
+                    return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}): un {} que no cabe en {}", t.nombre(), a.nombre()));
+                }
+                (convierte(*v, *t, a), masc(*w))
             } else {
                 (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits())))
             };
@@ -1816,6 +1820,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
                 (Fin1::Vuelve, FinC::RetornaPar(a, b)) if (*a, *b) == observable(f, conv, &regs) => None,
                 (Fin1::Vuelve, FinC::RetornaPar(a, b)) => Some(format!("devuelve {a:x}:{b:x} y era {:x?}", observable(f, conv, &regs))),
                 (Fin1::NoVuelve | Fin1::Trampa, FinC::Trampa) => None,
+                (_, FinC::Indefinido) => Some("el C hace algo que el lenguaje no define (una conversión que no cabe, una división o un desplazamiento)".into()),
                 (_, FinC::Trampa) => Some("el C se detiene en una trampa y el original sigue".into()),
                 _ => Some(format!("termina de otra forma: {fin2:?}")),
             };

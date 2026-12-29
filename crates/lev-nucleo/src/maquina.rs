@@ -108,6 +108,20 @@ pub fn tipo_de(e: &E, var: &dyn Fn(&str) -> Option<Ty>) -> Ty {
 
 // ---- Conversiones ----
 
+/// Lo que da una conversión de flotante a entero que no cabe.
+const FUERA: u64 = 0xbad0_bad0_bad0_bad0;
+/// ¿Tiene valor en C esta conversión? La de un flotante a un entero en el que no cabe no lo tiene.
+pub fn definida(v: u64, de: Ty, a: Ty) -> bool {
+    // Solo las que caben vuelven al mismo número entero.
+    match (de, a) {
+        (Ty::F(w), Ty::I(x) | Ty::N(x)) => {
+            let r = if w == 32 { f32::from_bits(v as u32) as f64 } else { f64::from_bits(v) }.trunc();
+            let n = convierte(v, de, a);
+            r == if matches!(a, Ty::I(_)) { signo(n, x) as f64 } else { n as f64 }
+        }
+        _ => true,
+    }
+}
 pub fn convierte(v: u64, de: Ty, a: Ty) -> u64 {
     match (de, a) {
         // Sin cambio de tipo no hay conversión: hasta un NaN señalizador conserva sus bits.
@@ -118,7 +132,7 @@ pub fn convierte(v: u64, de: Ty, a: Ty) -> u64 {
             // Hacia cero. Lo que no cabe no está definido en C: se da un valor que no se confunde con otro.
             let r = if w == 32 { f32::from_bits(v as u32) as f64 } else { f64::from_bits(v) }.trunc();
             let (min, max) = if matches!(a, Ty::I(_)) { (-((1u64 << (x - 1)) as f64), (1u64 << (x - 1)) as f64) } else { (0.0, (1u128 << x) as f64) };
-            if r >= min && r < max { r as i128 as u64 & masc(x) } else { 0xbad0_bad0_bad0_bad0 & masc(x) }
+            if r >= min && r < max { r as i128 as u64 & masc(x) } else { FUERA & masc(x) }
         }
         (Ty::I(w), Ty::F(y)) => emular::un(U::DeInt, v, w, y),
         (Ty::Bool | Ty::N(_), Ty::F(y)) => if y == 32 { (v as f32).to_bits() as u64 } else { (v as f64).to_bits() },
@@ -145,6 +159,8 @@ pub enum FinC {
     RetornaPar(u64, u64),
     /// El original también debe detenerse aquí.
     Trampa,
+    /// El C hace algo que el lenguaje no define: vale cualquier cosa, así que nunca equivale a nada.
+    Indefinido,
     Limite,
 }
 enum Sale {
@@ -161,10 +177,11 @@ pub struct Maquina<'a, M: Mundo> {
     pasos: u64,
     marco: i64,
     ret: Option<Ty>,
+    indefinido: bool,
 }
 
 pub fn ejecutar<'a, M: Mundo>(f: &'a FuncionC, args: &[u64], registros: &dyn Fn(crate::ir::Reg) -> u64, m: &'a mut M, limite: u64) -> FinC {
-    let mut q = Maquina { m, vars: FxHashMap::default(), pasos: limite, marco: f.marco.map_or(0, |x| x.0), ret: f.ret };
+    let mut q = Maquina { m, vars: FxHashMap::default(), pasos: limite, marco: f.marco.map_or(0, |x| x.0), ret: f.ret, indefinido: false };
     for (n, t) in &f.vars {
         // Sin asignar, contiene basura.
         let t = declarada(n, *t);
@@ -179,14 +196,22 @@ pub fn ejecutar<'a, M: Mundo>(f: &'a FuncionC, args: &[u64], registros: &dyn Fn(
     match q.lista(&f.cuerpo) {
         Some(Sale::Fin(x)) => x,
         Some(_) => FinC::Retorna(None),
-        None => if q.pasos == 0 { FinC::Limite } else { FinC::Trampa },
+        None => if q.indefinido { FinC::Indefinido } else if q.pasos == 0 { FinC::Limite } else { FinC::Trampa },
     }
 }
 
 impl<'a, M: Mundo> Maquina<'a, M> {
     fn exp_a(&mut self, e: &'a E, t: Ty) -> Option<u64> {
         let (v, de) = self.exp(e)?;
-        Some(convierte(v, de, t))
+        self.pasa(v, de, t)
+    }
+    /// Conversión con la comprobación de que C la define.
+    fn pasa(&mut self, v: u64, de: Ty, a: Ty) -> Option<u64> {
+        if definida(v, de, a) { Some(convierte(v, de, a)) } else { self.nada() }
+    }
+    fn nada<T>(&mut self) -> Option<T> {
+        self.indefinido = true;
+        None
     }
     fn si(&mut self, e: &'a E) -> Option<bool> {
         let (v, t) = self.exp(e)?;
@@ -213,12 +238,12 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 let v = convierte(v, t, p);
                 match (op, p) {
                     (U::Neg, Ty::F(w)) => (v ^ 1 << (w - 1), p),
-                    (_, Ty::F(_)) => return None,
+                    (_, Ty::F(_)) => return self.nada(),
                     _ => (emular::un(*op, v, p.bits(), p.bits()), p),
                 }
             }
             E::Un(op, t, a) => {
-                let (de, r) = ayuda(*op, *t)?;
+                let Some((de, r)) = ayuda(*op, *t) else { return self.nada() };
                 let v = self.exp_a(a, de)?;
                 (emular::un(*op, v, de.bits(), r.bits()), r)
             }
@@ -234,12 +259,12 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 let (y, ty) = self.exp(b)?;
                 let (p, q) = (promueve(tx), promueve(ty));
                 if flota(p) || flota(q) {
-                    return None;
+                    return self.nada();
                 }
                 let (x, y) = (convierte(x, tx, p), convierte(y, ty, q));
                 // Más que el ancho, o negativo: no está definido.
                 if y >= p.bits() as u64 {
-                    return None;
+                    return self.nada();
                 }
                 let real = match (op, p) { (B::Shl, _) => B::Shl, (_, Ty::I(_)) => B::Sar, _ => B::Shr };
                 (emular::bin(real, x, y, p.bits()), p)
@@ -260,23 +285,23 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                     B::FDiv | B::FMin | B::FMax if fl => (emular::bin(op, x, y, w), c),
                     B::And | B::Or | B::Xor if !fl => (emular::bin(op, x, y, w), c),
                     // No compila, o hace otra cosa.
-                    _ => return None,
+                    _ => return self.nada(),
                 }
             }
             E::Div { resto, a, b, .. } => {
                 let ((x, tx), (y, ty)) = (self.exp(a)?, self.exp(b)?);
                 let c = comun(tx, ty);
                 if flota(c) {
-                    return None;
+                    return self.nada();
                 }
                 let (x, y, w, s) = (convierte(x, tx, c), convierte(y, ty, c), c.bits(), matches!(c, Ty::I(_)));
                 let hi = if s && signo(x, w) < 0 { masc(w) } else { 0 };
-                let (q, r) = emular::dividir(hi, x, y, w, s)?;
+                let Some((q, r)) = emular::dividir(hi, x, y, w, s) else { return self.nada() };
                 (if *resto { r } else { q }, c)
             }
             E::DivLarga { resto, t, hi, lo, b } => {
                 let (h, l, b) = (self.exp_a(hi, *t)?, self.exp_a(lo, Ty::N(t.bits()))?, self.exp_a(b, *t)?);
-                let (q, r) = emular::dividir(h, l, b, t.bits(), matches!(t, Ty::I(_)))?;
+                let Some((q, r)) = emular::dividir(h, l, b, t.bits(), matches!(t, Ty::I(_))) else { return self.nada() };
                 (if *resto { r } else { q }, *t)
             }
             E::Si(c, a, b) => {
@@ -294,7 +319,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 let b = self.exp_a(base, Ty::N(64))?;
                 let (i, ti) = self.exp(i)?;
                 if flota(ti) {
-                    return None;
+                    return self.nada();
                 }
                 (b.wrapping_add(convierte(i, ti, Ty::N(64)).wrapping_mul(t.bits() as u64 / 8)), Ty::N(64))
             }
@@ -310,7 +335,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                             Ty::F(32) => (X::DeF32, a),
                             Ty::F(_) => (X::DeF64, a),
                             // De un natural de 64 bits que no cabe en un entero no se escribe la conversión.
-                            Ty::N(64) if a >> 63 == 1 => return None,
+                            Ty::N(64) if a >> 63 == 1 => return self.nada(),
                             t => (X::DeEntero, convierte(a, t, Ty::I(64))),
                         };
                         crate::f80::opera(op, *parte, [a, 0, 0, 0], 64)
@@ -333,7 +358,8 @@ impl<'a, M: Mundo> Maquina<'a, M> {
             match self.uno(&v[i])? {
                 Sale::Sigue => i += 1,
                 Sale::Ve(l) => match busca(v, l) {
-                    Some(k) => i = self.entra(v, k, l, &mut i)?,
+                    // Las etiquetas se emiten siempre en la lista donde están: basta con seguir desde ahí.
+                    Some(k) => i = k,
                     None => return Some(Sale::Ve(l)),
                 },
                 s => return Some(s),
@@ -341,13 +367,11 @@ impl<'a, M: Mundo> Maquina<'a, M> {
         }
         Some(Sale::Sigue)
     }
-    /// Las etiquetas se emiten siempre en la lista donde están: basta con seguir desde ahí.
-    fn entra(&mut self, _: &'a [S], k: usize, _: usize, _: &mut usize) -> Option<usize> {
-        Some(k)
-    }
-    fn guarda(&mut self, n: &'a str, v: u64, de: Ty, t: Ty) {
+    fn guarda(&mut self, n: &'a str, v: u64, de: Ty, t: Ty) -> Option<()> {
         let t = self.vars.get(n).map_or(t, |x| x.1);
-        self.vars.insert(n, (convierte(v, de, t), t));
+        let v = self.pasa(v, de, t)?;
+        self.vars.insert(n, (v, t));
+        Some(())
     }
     fn uno(&mut self, s: &'a S) -> Option<Sale> {
         if self.pasos == 0 {
@@ -357,7 +381,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
         Some(match s {
             S::Asigna(n, t, e, _) => {
                 let (v, de) = self.exp(e)?;
-                self.guarda(n, v, de, *t);
+                self.guarda(n, v, de, *t)?;
                 Sale::Sigue
             }
             S::Guarda(t, d, e, _) => {
@@ -380,7 +404,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                         let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
                         let (en, sg) = if largo { [0, 1].map(|p| crate::f80::opera(X::DeF64, p, [fl, 0, 0, 0], 64)).into() } else { (en, sg) };
                         if let Some(n) = r2 {
-                            self.guarda(n, sg, Ty::N(64), Ty::N(64));
+                            self.guarda(n, sg, Ty::N(64), Ty::N(64))?;
                         }
                         if let Some((n, t)) = r {
                             // El resultado tiene el tipo que declara la función; con un puntero, el que se escribe en su conversión.
@@ -391,7 +415,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                                 Dest::Puntero(_) => Ty::N(64),
                                 _ => tipo_ret(*ret),
                             };
-                            self.guarda(n, if flota(de) { fl } else { en } & masc(de.bits()), de, *t);
+                            self.guarda(n, if flota(de) { fl } else { en } & masc(de.bits()), de, *t)?;
                         }
                     }
                 }
@@ -451,7 +475,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 let (v, t) = self.exp(e)?;
                 let p = promueve(t);
                 if flota(p) {
-                    return None;
+                    return self.nada();
                 }
                 let v = convierte(v, t, p);
                 let w = tipo_caso(e);
@@ -470,7 +494,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
             S::Ve(l) => Sale::Ve(*l),
             S::Etiqueta(_) => Sale::Sigue,
             S::Retorna(e) => Sale::Fin(FinC::Retorna(match e {
-                Some(e) => { let (v, t) = self.exp(e)?; Some(convierte(v, t, self.ret.unwrap_or(t))) }
+                Some(e) => { let (v, t) = self.exp(e)?; Some(self.pasa(v, t, self.ret.unwrap_or(t))?) }
                 None => None,
             })),
             S::RetornaPar(a, b) => {
