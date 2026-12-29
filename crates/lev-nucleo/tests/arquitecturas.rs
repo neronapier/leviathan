@@ -1,0 +1,88 @@
+//! Cada arquitectura de punta a punta: un programa propio, compilado aquí con clang, se carga, se
+//! decompila y se verifica. Luego se altera el C a propósito y las alteraciones tienen que perder N2. N2 es
+//! evidencia, no demostración: las que solo distingue un presupuesto mucho mayor se cuentan, y han de ser menos del 1 %.
+mod comun;
+use comun::{muta::mutante, Prog};
+use lev_nucleo::{convenio::Convenio, func::*, generar::generar, programa::*, verificar::*};
+use rayon::prelude::*;
+use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
+
+const FUENTE: &str = include_str!("comun/propio.c");
+/// Mutantes que se prueban por función.
+const MUTANTES: usize = 12;
+const CASOS: u64 = 200;
+
+fn compilar(destino: &[&str], optimiza: &str) -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("p.c"), FUENTE).unwrap();
+    let r = std::process::Command::new("clang").current_dir(d.path()).args(destino)
+        .args([optimiza, "-nostdlib", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-vectorize", "-fno-slp-vectorize", "-fuse-ld=lld", "-o", "p", "p.c"]).output().expect("hace falta clang");
+    assert!(r.status.success(), "{destino:?}: {}", String::from_utf8_lossy(&r.stderr));
+    d
+}
+
+/// `exentas`: funciones que con razón se quedan en N1.
+fn comprueba(destino: &[&str], exentas: &[&str]) {
+    for optimiza in ["-O2", "-O0"] {
+        let dir = compilar(destino, optimiza);
+        let p = Prog::abrir(dir.path().join("p").to_str().unwrap());
+        let dirs: Vec<u64> = p.func.keys().copied().filter(|d| p.codigo(*d).is_some()).collect();
+        estabilizar(&p, &dirs, |d| p.func[&d].clone(), &p.firmas, &p.exigidos);
+        let c: &Convenio = p.convenio();
+        let que = format!("{:?} {optimiza}", c.arq);
+        let escapan = AtomicUsize::new(0);
+        let r: Vec<(String, Option<String>, usize)> = dirs.par_iter().map(|d| {
+            let nombre = p.func[d].clone();
+            let f = construir_seguro(&p, *d).unwrap_or_else(|e| panic!("{que} {nombre}: {e:?}"));
+            let c = generar(&f, &p).unwrap_or_else(|e| panic!("{que} {nombre}: {e:?}"));
+            let r = comparar(&p, *d, &f, &c, CASOS);
+            assert!(r.dif.is_none(), "{que} {nombre}: INCORRECTA {:?}\n{}", r.dif, c.escribir());
+            let l = limitaciones(&r, 30, 1.0);
+            if !l.is_empty() {
+                return (nombre, Some(l.join("; ")), 0);
+            }
+            let n = (0..).take_while(|n| mutante(&c, *n).is_some()).count();
+            let mut cazados = 0;
+            for k in (0..n.min(MUTANTES)).map(|k| k * n / n.min(MUTANTES)) {
+                let (g, cambio) = mutante(&c, k as i64).unwrap();
+                let r = comparar(&p, *d, &f, &g, CASOS);
+                if r.dif.is_some() {
+                    cazados += 1;
+                } else if limitaciones(&r, 30, 1.0).is_empty() {
+                    // O equivale al original, o el verificador ha dado por bueno un C distinto.
+                    let mas = Esfuerzo { casos: 4000, trabajo: 20_000_000, semilla: 77 };
+                    if let Some(x) = comparar_con(&p, *d, &f, &g, mas).dif {
+                        escapan.fetch_add(1, Relaxed);
+                        println!("{que} {nombre}: ESCAPA {cambio}: {x}");
+                    }
+                }
+            }
+            (nombre, None, cazados)
+        }).collect();
+        let n2 = r.iter().filter(|x| x.1.is_none()).count();
+        let cazados: usize = r.iter().map(|x| x.2).sum();
+        let escapan = escapan.into_inner();
+        println!("{que}: {} funciones, {n2} en N2, {cazados} mutantes detectados, {escapan} escapan", r.len());
+        let faltan: Vec<_> = r.iter().filter(|x| x.1.is_some()).inspect(|x| println!("  N1 {}: {}", x.0, x.1.as_ref().unwrap())).map(|x| x.0.as_str()).collect();
+        let nombres: BTreeSet<&str> = r.iter().map(|x| x.0.as_str()).collect();
+        for n in FUENTE.lines().filter_map(|l| l.strip_prefix("N ")).filter_map(|l| l.split('(').next()?.split([' ', '*']).next_back()) {
+            assert!(nombres.contains(n), "{que}: no se ha encontrado {n}");
+        }
+        let sobran: Vec<_> = faltan.iter().filter(|n| !exentas.contains(n)).collect();
+        assert!(sobran.is_empty(), "{que}: no llegan a N2 {sobran:?}");
+        assert!(escapan * 100 < cazados, "{que}: escapan {escapan} mutantes de {cazados}");
+        assert!(cazados > n2 * 3, "{que}: solo {cazados} mutantes detectados");
+    }
+}
+
+/// Llama a un puntero cualquiera; `_start` no termina; y en `-O0` un real que vuelve también en un entero es ambiguo.
+const COMUNES: [&str; 2] = ["llama", "_start"];
+
+#[test]
+fn riscv64() {
+    comprueba(&["--target=riscv64-linux-gnu", "-march=rv64gc", "-mabi=lp64d"], &[&COMUNES[..], &["mezclaf", "fbucle", "real", "muchosf"]].concat());
+}
+#[test]
+fn riscv32() {
+    comprueba(&["--target=riscv32-linux-gnu", "-march=rv32gc", "-mabi=ilp32d"], &[&COMUNES[..], &["mezclaf", "fbucle", "real", "muchosf"]].concat());
+}

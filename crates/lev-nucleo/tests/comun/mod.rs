@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use rustc_hash::FxHashMap;
 use std::sync::RwLock;
 
-
 mod abi;
+pub mod muta;
 
 pub struct Prog {
     secc: Vec<(u64, Vec<u8>, bool, bool)>, // dirección, datos, ejecutable, constante
