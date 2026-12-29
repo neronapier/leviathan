@@ -299,6 +299,24 @@ fn otra_disposicion() {
     }
 }
 
+/// La caché de módulos de Node lleva otra cabecera delante; las versiones más nuevas, un resumen del fuente en la suya.
+#[test]
+fn otras_cabeceras() {
+    let b = std::fs::read(datos().join("v8/13.6/clases.jsc")).unwrap();
+    let envuelta = |b: &[u8]| [[0x8adf_dbb2u32, 1234, b.len() as u32, 5, 6].map(u32::to_le_bytes).concat(), b.to_vec()].concat();
+    assert_eq!(reconocer(&envuelta(&b)), Some(V8));
+    assert_eq!(decompilar(&envuelta(&b)), decompilar(&b));
+    // Con la forma de la 15.6 de Electron, que además calcula de otra manera el hash de su versión.
+    let datos = [&[1u8, 0x30][..], &[0; 62]].concat();
+    let c = [&0xc0de_06d6u32.to_le_bytes()[..], &0xa8f9_71f4u32.to_le_bytes(), &[7; 32], &[1; 8], &(datos.len() as u32).to_le_bytes(), &[0; 4], &datos].concat();
+    for c in [envuelta(&c), c] {
+        assert_eq!(reconocer(&c), Some(V8));
+        let e = decompilar(&c).unwrap_err();
+        assert!(e.contains("a8f971f4") && e.contains("no se ha podido deducir") && e.contains("no se decompila") && !e.contains("dañado") && !e.contains("caracteres"), "{e}");
+    }
+    for n in 0..60 { let _ = decompilar(&envuelta(&b)[..n]); }
+}
+
 /// El hash que V8 calculaba de su versión hasta la 11, escrito aparte del que se prueba.
 fn hash_antiguo(v: [u32; 4]) -> u32 {
     const M: u64 = 0xc6a4_a793_5bd1_e995;

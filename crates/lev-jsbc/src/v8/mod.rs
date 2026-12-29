@@ -19,9 +19,11 @@ use std::sync::Mutex;
 pub struct Cache {
     pub magia: u32,
     pub hash_version: u32,
-    /// Longitud del fuente en unidades UTF-16; el bit alto indica un módulo.
-    pub fuente: u32,
+    /// Longitud del fuente en unidades UTF-16; el bit alto indica un módulo. En las más nuevas hay en su lugar un resumen de 32 bytes.
+    pub fuente: Option<u32>,
     pub hash_opciones: u32,
+    /// Suma del montón de solo lectura del motor.
+    suma: Option<u32>,
     /// Dónde empiezan los datos, si la longitud que declara la cabecera encaja con el archivo.
     pub datos: Option<usize>,
 }
@@ -31,11 +33,19 @@ fn u32e(b: &[u8], p: usize) -> Option<u32> { Some(u32::from_le_bytes(b.get(p..p 
 /// La parte alta del número mágico es fija; la baja depende del tamaño de una tabla interna de cada versión.
 fn magia(b: &[u8]) -> bool { b.len() >= 24 && b[2..4] == [0xde, 0xc0] && b[1] < 0x20 }
 
+/// Node guarda la de cada módulo (`NODE_COMPILE_CACHE`, desde la 22) tras una cabecera suya: marca, longitud del fuente,
+/// longitud de la caché y las sumas de ambos.
+fn sin_envoltura(b: &[u8]) -> &[u8] {
+    if u32e(b, 0) == Some(0x8adf_dbb2) && u32e(b, 8).is_some_and(|n| n as usize == b.len() - 20) { &b[20..] } else { b }
+}
+
 fn cache(b: &[u8]) -> Option<Cache> {
     if !magia(b) { return None }
     // Desde V8 11 aproximadamente hay un campo más (suma de comprobación del montón de solo lectura).
-    let datos = [(20, 32), (16, 24), (16, 32)].into_iter().find(|&(p, ini)| u32e(b, p).is_some_and(|n| n > 0 && (ini as u64 + n as u64..ini as u64 + n as u64 + 8).contains(&(b.len() as u64)))).map(|x| x.1);
-    Some(Cache { magia: u32e(b, 0)?, hash_version: u32e(b, 4)?, fuente: u32e(b, 8)?, hash_opciones: u32e(b, 12)?, datos })
+    // Con el resumen del fuente (visto en la 15.6) todo lo demás va 28 bytes después.
+    let forma = [(20, 32), (16, 24), (16, 32), (48, 56)].into_iter().find(|&(p, ini)| u32e(b, p).is_some_and(|n| n > 0 && (ini as u64 + n as u64..ini as u64 + n as u64 + 8).contains(&(b.len() as u64))));
+    let resumen = forma == Some((48, 56));
+    Some(Cache { magia: u32e(b, 0)?, hash_version: u32e(b, 4)?, fuente: if resumen { None } else { u32e(b, 8) }, hash_opciones: u32e(b, if resumen { 40 } else { 12 })?, suma: u32e(b, if resumen { 44 } else { 16 }), datos: forma.map(|x| x.1) })
 }
 
 /// Hash que V8 calcula de su número de versión (en compilaciones de 64 bits).
@@ -104,17 +114,20 @@ fn instantanea(b: &[u8]) -> Option<&str> {
 }
 
 pub fn es(b: &[u8]) -> bool {
+    let b = sin_envoltura(b);
     instantanea(b).is_some() || cache(b).is_some_and(|c| c.datos.is_some() || !versiones(c.hash_version).is_empty())
 }
 
 /// «V8» y su versión, si se sabe con certeza.
 pub fn nombre(b: &[u8]) -> String {
+    let b = sin_envoltura(b);
     if let Some(v) = instantanea(b) { return format!("V8 {v}") }
     match cache(b).map(|c| versiones(c.hash_version)).as_deref() { Some([v]) => format!("V8 {}", v.map(|x| x.to_string()).join(".")), _ => "V8".into() }
 }
 
 /// Lo que se sabe del archivo, y por qué no se decompila.
 pub fn explicar(b: &[u8]) -> String {
+    let b = sin_envoltura(b);
     if let Some(v) = instantanea(b) {
         return format!("instantánea de arranque de V8 {v}: contiene el estado de la memoria del motor, no un programa; no se decompila");
     }
@@ -125,13 +138,12 @@ pub fn explicar(b: &[u8]) -> String {
         [v] => format!("de la versión {v}, deducida de su hash"),
         l => format!("de una de estas versiones, deducidas de su hash: {}", l.join(", ")),
     };
-    let largo = c.fuente & 0x7fff_ffff;
-    let clase = if c.fuente >> 31 == 1 { "módulo" } else { "guion" };
+    let de = c.fuente.map_or(String::new(), |f| format!("; {} original de {} caracteres", if f >> 31 == 1 { "módulo" } else { "guion" }, f & 0x7fff_ffff));
     let no = if let Some((n, m)) = admitida(&c).and_then(|a| otra_disposicion(b, &c, a.1)) {
         return format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}). Su primer objeto ocupa {n} palabras y no {m}: la escribió una compilación con otra disposición de la memoria (lo habitual, con punteros comprimidos, como Electron en 64 bits desde su versión 14), que no se ha contrastado: no se decompila, para no inventar código", c.hash_version, c.hash_opciones);
     } else if admitida(&c).is_some() { "La versión se admite, pero sin los datos completos no se decompila" } else { "El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código" };
     let mal = if c.datos.is_none() { ". Además, el archivo está cortado o dañado: su tamaño no es el que declara" } else { "" };
-    format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}, número mágico {:08x}; {clase} original de {largo} caracteres){mal}. {no}", c.hash_version, c.hash_opciones, c.magia)
+    format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}, número mágico {:08x}{de}){mal}. {no}", c.hash_version, c.hash_opciones, c.magia)
 }
 
 /// Versión de la caché y su tabla, si está entre las admitidas.
@@ -148,16 +160,17 @@ fn otra_disposicion(b: &[u8], c: &Cache, t: &tabla::Tabla) -> Option<(usize, usi
 }
 
 /// ¿Se puede intentar decompilar?
-pub fn legible(b: &[u8]) -> bool { instantanea(b).is_none() && cache(b).is_some_and(|c| c.datos.is_some() && admitida(&c).is_some_and(|a| otra_disposicion(b, &c, a.1).is_none())) }
+pub fn legible(b: &[u8]) -> bool { let b = sin_envoltura(b); instantanea(b).is_none() && cache(b).is_some_and(|c| c.datos.is_some() && admitida(&c).is_some_and(|a| otra_disposicion(b, &c, a.1).is_none())) }
 
 /// Los objetos de una caché, si su versión tiene tabla.
 fn objetos(b: &[u8]) -> Result<memoria::Memoria, String> {
     let c = cache(b).ok_or("no es una caché")?;
     let (v, t) = admitida(&c).ok_or("versión sin tabla")?;
-    memoria::Memoria::leer(t, b.get(c.datos.unwrap_or(b.len())..).unwrap_or(&[]), v, u32e(b, 16))
+    memoria::Memoria::leer(t, b.get(c.datos.unwrap_or(b.len())..).unwrap_or(&[]), v, c.suma)
 }
 
 pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
+    let b = sin_envoltura(b);
     if !legible(b) { return Err(explicar(b)) }
     let ar = funciones::leer(objetos(b).map_err(|e| format!("{}: {e}", nombre(b)))?)?;
     let total = ar.funciones.len();
