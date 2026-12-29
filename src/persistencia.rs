@@ -338,7 +338,7 @@ mod pruebas {
     #[test]
     fn un_archivo_danado_se_descarta() {
         let (clave, otra) = ([7; 32], [8; 32]);
-        let b: Vec<u8> = (0..5_000_000u32).map(|k| (k * k >> 7) as u8).collect();
+        let b: Vec<u8> = (0..5_000_000u32).map(|k| (k.wrapping_mul(k) >> 7) as u8).collect();
         let a = empaquetar(&clave, &b);
         assert_eq!(desempaquetar(&a, Some(&clave)).as_ref(), Some(&b));
         assert!(desempaquetar(&a, Some(&otra)).is_none());
