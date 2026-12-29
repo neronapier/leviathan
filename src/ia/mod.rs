@@ -26,7 +26,7 @@ const CODIGO: usize = 12_000;
 /// Nombres que se piden de una vez: con más, los últimos ya salen sin ver el código.
 const NOMBRES: usize = 24;
 /// Lo que acierta, medido con programas de nombres conocidos.
-pub const ACIERTO: &str = "acierta unos 4 de cada 10 nombres";
+pub const ACIERTO: &str = "acierta cerca de la mitad de los nombres";
 /// Delante de cada resumen, allí donde se lea.
 pub const SIN_COMPROBAR: &str = "Resumen de la IA, sin comprobar";
 

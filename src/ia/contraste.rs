@@ -391,7 +391,8 @@ impl Propio {
         if dice(&["close", "cerrar"]) && !llega(&["close", "shutdown", "free"]) { return Some(("cierra", "no cierra nada".into())) }
         let ademas = dice(&["and", "or", "y", "update", "set", "copy", "merge", "store", "write"]);
         if !ademas && empieza(&["is", "has", "are", "can", "compare", "count", "es", "tiene", "comparar", "contar"]) && suyo.cambia { return Some(("consulta", "su nombre dice que solo mira, y escribe en memoria".into())) }
-        if empieza(&["get", "find", "search", "lookup", "obtener", "buscar"]) && !ademas && suyo.cambia { return Some(("obtiene", "su nombre dice que solo mira, y escribe en memoria".into())) }
+        // Quien busca puede dejar apuntado lo que encuentra.
+        if empieza(&["get", "obtener"]) && !ademas && suyo.cambia { return Some(("obtiene", "su nombre dice que solo mira, y escribe en memoria".into())) }
         if empieza(&["is", "has", "get", "find", "count", "calculate", "compute", "compare", "search", "lookup", "es", "tiene", "obtener", "buscar", "contar", "calcular", "comparar"]) && self.sin_valor { return Some(("sin_valor", "no devuelve nada".into())) }
         if empieza(&["set", "write", "store", "update", "append", "insert", "initialize", "init", "reset", "clear", "swap", "push", "copy", "remove", "delete", "escribir", "guardar", "actualizar", "insertar", "inicializar", "copiar", "borrar", "eliminar"]) && !todo.escribe && !todo.a_ciegas && todo.externas.is_empty() { return Some(("cambia", "no cambia nada".into())) }
         None
@@ -401,7 +402,8 @@ impl Propio {
         let usado = self.hechos.hace.get(&self.dir).is_some_and(|h| h.punteros.contains(antes));
         if cuenta(v) && if t.ends_with('*') { t.contains("struct ") || t.contains("char") } else { usado } { return Some(("es_puntero", "su nombre es de un número y se usa como puntero".into())) }
         let corto = palabras(t).any(|w| matches!(w, "char" | "int8_t" | "uint8_t" | "int16_t" | "uint16_t" | "short" | "float" | "double" | "bool") || self.hechos.largo && matches!(w, "int" | "unsigned" | "int32_t" | "uint32_t")) && !t.contains('*');
-        if apunta(v) && corto { return Some(("es_numero", format!("su nombre es de un puntero y es un número ({t})"))) }
+        // `using_stack_buffer` es un sí o un no.
+        if apunta(v) && corto && t != "bool" { return Some(("es_numero", format!("su nombre es de un puntero y es un número ({t})"))) }
         if antes.starts_with("param_") && t.contains('*') {
             let dice = |l: &[&str]| v.first().is_some_and(|w| l.contains(&&w[..]));
             let (escrita, pasada) = (self.escritas.contains(antes), self.pasadas.contains(antes));
@@ -439,7 +441,7 @@ fn cuenta(v: &[String]) -> bool {
 /// ¿Es nombre de algo a lo que se apunta?
 fn apunta(v: &[String]) -> bool {
     // `is_root_node` es un sí o un no, y `first_byte_of_string`, un byte.
-    !v.iter().any(|w| matches!(&w[..], "is" | "has" | "in" | "of" | "es" | "de" | "en")) && v.last().is_some_and(|w| matches!(&w[..], "string" | "str" | "buffer" | "ptr" | "pointer" | "list" | "array" | "structure" | "struct" | "node" | "callback" | "path" | "filename" | "cadena" | "puntero" | "lista" | "estructura" | "nodo" | "ruta"))
+    !v.iter().any(|w| matches!(&w[..], "is" | "has" | "in" | "of" | "bit" | "bits" | "es" | "de" | "en")) && v.last().is_some_and(|w| matches!(&w[..], "string" | "str" | "buffer" | "ptr" | "pointer" | "list" | "array" | "structure" | "struct" | "node" | "callback" | "path" | "filename" | "cadena" | "puntero" | "lista" | "estructura" | "nodo" | "ruta"))
 }
 
 #[cfg(test)]
@@ -457,11 +459,11 @@ mod tests {
 
     #[test]
     fn lo_que_hace_una_funcion_desmiente_su_nombre() {
-        let mira = propio("int fun_1(struct estructura_1 *param_1, int param_2)\n{\n    int v1;\n    uint8_t marco[16];\n\n    *(int *)((uint64_t)&marco[8]) = 3;\n    v1 = param_1->campo_8;\n    return v1 == param_2;\n}", &[]);
+        let mira = propio("int fun_1(struct estructura_1 *param_1, int param_2)\n{\n    int v1;\n    bool v2;\n    uint8_t marco[16];\n\n    *(int *)((uint64_t)&marco[8]) = 3;\n    v1 = param_1->campo_8;\n    return v1 == param_2;\n}", &[]);
         for (n, r) in [("free_node", "libera"), ("allocate_buffer", "reserva"), ("print_total", "imprime"), ("set_total", "cambia"), ("leer_linea", "repetido"), ("get_total", ""), ("is_equal", ""), ("freeze", "")] { assert_eq!(regla(&mira, "f", "fun_1", n), r, "{n}") }
-        for (de, n, r) in [("param_1", "string_length", "es_puntero"), ("param_1", "account", ""), ("param_2", "file_path", "es_numero"), ("param_2", "total", ""), ("param_1", "output_buffer", "destino")] { assert_eq!(regla(&mira, "v", de, n), r, "{n}") }
+        for (de, n, r) in [("param_1", "string_length", "es_puntero"), ("param_1", "account", ""), ("param_2", "file_path", "es_numero"), ("param_2", "total", ""), ("param_2", "bit_buffer", ""), ("v2", "using_stack_buffer", ""), ("param_1", "output_buffer", "destino")] { assert_eq!(regla(&mira, "v", de, n), r, "{n}") }
         let cambia = propio("void fun_1(struct estructura_1 *param_1, char *param_2)\n{\n    int v1;\n\n    v1 = 0;\n    param_1->campo_8 = v1;\n    free(param_2);\n}", &["free"]);
-        for (n, r) in [("free_node", ""), ("is_empty", "consulta"), ("get_total", "obtiene"), ("calculate_sum", "sin_valor"), ("reset_total", "")] { assert_eq!(regla(&cambia, "f", "fun_1", n), r, "{n}") }
+        for (n, r) in [("free_node", ""), ("is_empty", "consulta"), ("get_total", "obtiene"), ("find_total", "sin_valor"), ("calculate_sum", "sin_valor"), ("reset_total", "")] { assert_eq!(regla(&cambia, "f", "fun_1", n), r, "{n}") }
         assert_eq!(regla(&cambia, "v", "param_1", "source_account"), "origen");
     }
     #[test]
