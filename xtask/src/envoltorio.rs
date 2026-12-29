@@ -1,7 +1,8 @@
 //! El propio programa hace de `rustc` y de enlazador, según el nombre con el que se le llame: así no hacen falta guiones
 //! ni opciones que cambien con el equipo.
 use anyhow::{Context, Result};
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const RUSTC: &str = "lev-rustc";
@@ -28,7 +29,7 @@ pub fn papel() -> Option<i32> {
             return Some(con_a53(&destino).unwrap_or_else(|e| { eprintln!("{e:#}"); 1 }));
         }
         let mut c = Command::new(std::env::var_os(ZIG)?);
-        c.args(["cc", "-target", &destino]).args(args.filter_map(|a| filtra(a, destino.contains("windows"))));
+        c.args(["cc", "-target", &destino]).args(if destino.contains("windows") { con_rutas(args.collect()) } else { args.filter_map(|a| filtra(a, false)).collect() });
         c
     };
     match c.status() {
@@ -56,8 +57,17 @@ fn con_a53(destino: &str) -> Result<i32> {
     let s = Command::new(&zig).args(orden.split(' ')).arg(&A53[4..]).status()?;
     Ok(s.code().unwrap_or(1))
 }
+/// En Windows zig solo busca `.dll` y `.dll.a`: a las bibliotecas de importación que traen los paquetes se les da la ruta.
+fn con_rutas(args: Vec<OsString>) -> Vec<OsString> {
+    let dirs: Vec<PathBuf> = args.windows(2).filter(|w| w[0] == "-L").map(|w| w[1].clone().into()).collect();
+    let ruta = |a: &OsString| {
+        let n = format!("lib{}.a", a.to_str()?.strip_prefix("-l")?);
+        dirs.iter().map(|d| d.join(&n)).find(|p| p.is_file()).map(OsString::from)
+    };
+    args.into_iter().filter_map(|a| ruta(&a).or_else(|| filtra(a, true))).collect()
+}
 /// Lo que rustc pide al enlazador de GNU y zig resuelve por su cuenta o no admite.
-fn filtra(a: std::ffi::OsString, windows: bool) -> Option<std::ffi::OsString> {
+fn filtra(a: OsString, windows: bool) -> Option<OsString> {
     let Some(t) = a.to_str() else { return Some(a) };
     match t {
         "-lgcc_s" | "-lgcc_eh" => Some("-lunwind".into()),
