@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
-use leviathan::{analisis::*, bruto, correcciones, exportar, ficha, persistencia, verificar::*};
+use leviathan::{analisis::*, bruto, consultar, correcciones, exportar, ficha, persistencia, verificar::*};
 use std::path::{Path, PathBuf};
 
 /// Leviathan: decompilador multiplataforma con evidencia graduada de equivalencia.
@@ -28,7 +28,8 @@ enum Orden {
         /// Hacerlo todo de nuevo, sin usar lo guardado.
         #[arg(long)]
         repetir: bool,
-        /// Escribir además, junto al C, las funciones en JSON, la evidencia en CSV y el grafo de llamadas en DOT.
+        /// Escribir además, junto al C, las funciones en JSON, la evidencia en CSV y el grafo de llamadas en DOT; y en la
+        /// carpeta de resultados, el grafo de todo lo que se sabe en JSON, DOT y GraphML.
         #[arg(long)]
         exportar: bool,
     },
@@ -52,9 +53,27 @@ enum Orden {
         /// Nombre nuevo; vacío, el que tenía.
         #[arg(long, requires = "objeto")]
         nombre: Option<String>,
+        /// Define una estructura, o la cambia si ya existe: «struct cuenta { int id; char nombre[24]; struct cuenta *otra; }».
+        /// Para usarla, ponla después en una firma o en un dato.
+        #[arg(long, group = "objeto", conflicts_with = "nombre")]
+        definir: Option<String>,
+        /// Quita una estructura definida con «--definir».
+        #[arg(long, group = "objeto", conflicts_with = "nombre")]
+        quitar: Option<String>,
+        /// Lo que hay en el dato: «struct cuenta», o «struct cuenta *» si apunta a una; vacío, lo que se deduzca.
+        #[arg(long, requires = "dato", value_name = "TIPO")]
+        es: Option<String>,
         /// Prototipo de C, como «int suma(struct cuenta *c, uint64_t n)»; vacío, el deducido.
         #[arg(long, requires = "funcion")]
         firma: Option<String>,
+    },
+    /// Pregunta por lo que se sabe del programa: quién llama, quién usa, cómo se llega. Sin pregunta, un resumen.
+    /// Si no está analizado con las mismas opciones, se analiza antes.
+    Consultar {
+        #[command(flatten)]
+        que: Que,
+        #[command(flatten)]
+        pregunta: consultar::Pregunta,
     },
 }
 #[derive(clap::Args)]
@@ -130,10 +149,10 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Orden::Corregir { que, funcion, dato, tipo, campo, nombre, firma }) => {
+        Some(Orden::Corregir { que, funcion, dato, tipo, campo, nombre, definir, quitar, es, firma }) => {
             let docs = que.abrir(false)?.docs;
             let ps: Vec<_> = docs.iter().filter_map(|d| if let Contenido::Nativo { programa, .. } = &d.contenido { Some(&**programa) } else { None }).collect();
-            if nombre.is_none() && firma.is_none() {
+            if nombre.is_none() && firma.is_none() && definir.is_none() && quitar.is_none() && es.is_none() {
                 let (c, aviso) = correcciones::Correcciones::cargar(&que.salida);
                 if let Some(a) = aviso { bail!(a) }
                 println!("{}", serde_json::to_string_pretty(&c.programas)?);
@@ -151,7 +170,16 @@ fn main() -> Result<()> {
                     n.map_or(Ok(()), |n| c.nombrar(p, d, n))
                 } else if let Some(t) = &dato {
                     let (p, d) = ps.iter().find_map(|p| Some((*p, de_dato(p, t)?))).ok_or_else(|| format!("No hay ningún dato {t}."))?;
-                    c.nombrar_dato(p, d, n.unwrap_or_default())
+                    if let Some(t) = &es { c.tipar_dato(p, d, t)? }
+                    n.map_or(Ok(()), |n| c.nombrar_dato(p, d, n))
+                } else if let Some(t) = &definir {
+                    // Con varios programas, el que ya tiene ese tipo; si no, el primero.
+                    let n = t.split('{').next().unwrap_or_default().trim().trim_start_matches("struct").trim();
+                    let p = ps.iter().find(|p| p.tipos.iter().any(|x| x.nombre == n)).or(ps.first()).ok_or("No hay ningún programa nativo.")?;
+                    c.definir(p, t).map(|_| ())
+                } else if let Some(t) = &quitar {
+                    let p = ps.iter().find(|p| p.tipos.iter().any(|x| x.nombre == *t)).ok_or_else(|| format!("No hay ninguna estructura que se llame {t}."))?;
+                    c.quitar_estructura(p, t)
                 } else {
                     let t = tipo.as_deref().unwrap_or_default();
                     let p = ps.iter().find(|p| p.tipos.iter().any(|x| x.nombre == t)).ok_or_else(|| format!("No hay ningún tipo que se llame {t}."))?;
@@ -162,6 +190,9 @@ fn main() -> Result<()> {
             for d in &docs {
                 let Contenido::Nativo { programa, informes: Some(inf), .. } = &d.contenido else { continue };
                 resumir(Some(inf), None, &d.dir);
+                if let Some(t) = definir.as_ref().and_then(|t| programa.tipos.iter().find(|x| x.nombre == t.split('{').next().unwrap_or_default().trim().trim_start_matches("struct").trim())) {
+                    println!("{}", correcciones::definicion(t, &programa.tipos));
+                }
                 let suya = funcion.as_ref().and_then(|t| correcciones::buscar(programa, n.filter(|n| !n.is_empty()).unwrap_or(t)).or_else(|| correcciones::buscar(programa, t)));
                 if let Some(i) = suya.and_then(|d| programa.funciones.iter().position(|f| f.dir == d)) {
                     println!("  {} ({:?}): {}", programa.funciones[i].id, inf[i].nivel, inf[i].correcciones.join("; "));
@@ -169,8 +200,15 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some(Orden::Consultar { que, pregunta }) => {
+            let a = que.abrir(false)?;
+            let g = a.grafo().ok_or_else(|| anyhow::anyhow!("no se recuperó ningún programa: no hay nada que consultar"))?;
+            print!("{}", consultar::consultar(g, &pregunta).map_err(|e| anyhow::anyhow!(e))?);
+            Ok(())
+        }
         Some(Orden::Decompilar { que, repetir, exportar }) => {
-            let docs = que.abrir(repetir)?.docs;
+            let a = que.abrir(repetir)?;
+            let docs = &a.docs;
             let salida = &que.salida;
             let programas = docs.iter().filter(|d| !matches!(d.contenido, Contenido::Proyecto { .. })).count();
             let mut fallos = 0;
@@ -205,6 +243,9 @@ fn main() -> Result<()> {
             if let Some(p) = docs.iter().find_map(|d| if let Contenido::Proyecto { proyecto, .. } = &d.contenido { Some(proyecto) } else { None }) {
                 println!("Proyecto reconstruido: {} módulos, {} archivos en {}", p.modulos.len(), p.archivos.len(), salida.join(PROYECTO).display());
                 notas(&p.notas);
+            }
+            if let Some(g) = a.grafo().filter(|_| exportar) {
+                for f in lev_comun::grafo::Formato::TODOS { std::fs::write(salida.join(format!("grafo.{}", f.extension())), lev_comun::grafo::exportar(g, f))? }
             }
             if fallos > 0 {
                 bail!("{fallos} de {programas} programas no se pudieron decompilar");

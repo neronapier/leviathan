@@ -98,7 +98,16 @@ checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 name = "lev-comun"
 version = "0.1.0"
 dependencies = [
+ "lev-grafo",
  "rayon",
+]
+
+[[package]]
+name = "lev-grafo"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "serde",
 ]
 
 [[package]]
@@ -161,6 +170,12 @@ dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
 ]
+
+[[package]]
+name = "rustc-hash"
+version = "2.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "semver"

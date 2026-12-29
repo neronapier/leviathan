@@ -356,7 +356,7 @@ impl<'a> Modulo<'a> {
     }
 
     /// Texto terminado en cero que empieza en una dirección de los datos iniciales.
-    pub fn cadena(&self, dir: u32) -> Option<String> {
+    pub fn texto(&self, dir: u32) -> Option<&str> {
         if dir < 256 {
             return None;
         }
@@ -369,9 +369,11 @@ impl<'a> Modulo<'a> {
             let v = &d.bytes[i..];
             let n = v.iter().take(400).position(|&c| c == 0)?;
             let s = std::str::from_utf8(&v[..n]).ok()?;
-            if n < 2 || s.chars().any(|c| c.is_control() && !"\n\t\r".contains(c)) {
-                return None;
-            }
+            (n >= 2 && !s.chars().any(|c| c.is_control() && !"\n\t\r".contains(c))).then_some(s)
+    }
+    /// Ese texto, recortado para una nota.
+    pub fn cadena(&self, dir: u32) -> Option<String> {
+            let s = self.texto(dir)?;
             let mut r: String = s.chars().take(60).collect::<String>().escape_debug().to_string();
             if s.chars().count() > 60 {
                 r.push('…');

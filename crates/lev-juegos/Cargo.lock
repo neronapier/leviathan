@@ -664,7 +664,16 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 name = "lev-comun"
 version = "0.1.0"
 dependencies = [
+ "lev-grafo",
  "rayon",
+]
+
+[[package]]
+name = "lev-grafo"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash 2.1.5",
+ "serde",
 ]
 
 [[package]]

@@ -99,6 +99,11 @@ const ABRE_ASINC: &[&str] = &[
     "GetNamedProperty o :async_iterator_symbol _;JumpIfUndefinedOrNull @a;Star f;CallProperty0 f _ _;JumpIfJSReceiver @b;CallRuntime %ThrowSymbolAsyncIteratorInvalid _ _;a> GetNamedProperty _ :iterator_symbol _;Star f;CallProperty0 f _ _;Star f;InvokeIntrinsic %CreateAsyncFromSyncIterator f _;b> Star it;GetNamedProperty it 'next _;Star n",
     "GetNamedProperty o :async_iterator_symbol _;JumpIfUndefinedOrNull @a;Star f;CallProperty0 f _ _;JumpIfJSReceiver @b;CallRuntime %ThrowSymbolAsyncIteratorInvalid _ _;a> GetNamedProperty _ :iterator_symbol _;Star f;CallProperty0 f _ _;JumpIfJSReceiver @c;CallRuntime %ThrowSymbolIteratorInvalid _ _;c> Star f;InvokeIntrinsic %CreateAsyncFromSyncIterator f _;b> Star it;GetNamedProperty it 'next _;Star n",
 ];
+/// Principio y final de `yield*`. Las formas de reanudar se numeran desde el `return`, que en la 15 dejó de ser la 1.
+const DELEGA: [(&str, &str); 2] = [
+    ("LdaUndefined;Star i;LdaZero;Star m;l> Ldar m;SwitchOnSmiNoFeedback _ #2 #1;CallProperty1 n it i _", "GetNamedProperty _ 'value _;Star s;LdaSmi #1;TestReferenceEqual m;JumpIfFalse @z"),
+    ("LdaUndefined;Star i;LdaZero;Star m;l> Ldar m;SwitchOnSmiNoFeedback _ #2 #2;CallProperty1 n it i _", "GetNamedProperty _ 'value _;Star s;LdaSmi #2;TestReferenceEqual m;JumpIfFalse @z"),
+];
 const LLAMA: &str = "CallProperty0 n it _;Star r;JumpIfJSReceiver @a;CallRuntime %ThrowIteratorResultNotAnObject r _;a> GetNamedProperty r 'done _;JumpIfToBooleanTrue @x";
 const LLAMA_ASINC: &[&str] = &[
     "CallProperty0 n it _;Star v;Mov _ _;InvokeIntrinsic %Async* _ _;SuspendGenerator _ _ _ _;ResumeGenerator _ _ _;Star w;InvokeIntrinsic %GeneratorGetResumeMode _ _;Star m;LdaZero;TestReferenceEqual m;JumpIfTrue @k;Ldar w;ReThrow;k> Ldar w;Mov w r;JumpIfJSReceiver @a;CallRuntime %ThrowIteratorResultNotAnObject r _;a> GetNamedProperty r 'done _;JumpIfToBooleanTrue @x",
@@ -127,6 +132,7 @@ impl B<'_> {
         // Iteradores abiertos: registros del patrón, y si es asíncrono.
         let mut abiertos: Vec<(Casado, bool)> = vec![];
         let mut k = 0;
+        let delega = DELEGA[(self.ar.m.t.valor("ResumeMode", "kReturn") == Some(2)) as usize];
         let par = |c: &Casado| c.copias.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>();
         while k < ins.len() {
             let op = ins[k].op;
@@ -135,9 +141,9 @@ impl B<'_> {
             if op == "GetIterator" || asinc && self.ar.m.raiz_de(self.con(ins[k].a[1])) == "async_iterator_symbol" {
                 let a = self.pide(k, 1, (if asinc { ABRE_ASINC } else { ABRE }).iter().find_map(|p| self.casa(k, p, None)))?;
                 // `yield*`: lo que sigue es siempre igual.
-                if let Some(q) = self.casa(a.sigue, "LdaUndefined;Star i;LdaZero;Star m;l> Ldar m;SwitchOnSmiNoFeedback _ #2 #1;CallProperty1 n it i _", Some(&a)) {
+                if let Some(q) = self.casa(a.sigue, delega.0, Some(&a)) {
                     let j = self.pide(k, 2, (q.sigue..ins.len()).find(|j| ins[*j].op == "JumpLoop" && ins[*j].salto(&self.c.constantes) == Some(Ok(q.a("l")))))?;
-                    let z = self.pide(k, 3, self.casa(j + 1, "GetNamedProperty _ 'value _;Star s;LdaSmi #1;TestReferenceEqual m;JumpIfFalse @z", Some(&q)))?;
+                    let z = self.pide(k, 3, self.casa(j + 1, delega.1, Some(&q)))?;
                     let h = self.pide(k, 4, ins.iter().position(|i| i.pos == z.a("z")))?;
                     k = pon(Plantilla::Delega { o: a.r("o"), v: z.r("s") }, par(&a).into_iter().chain(par(&q)).collect(), par(&z), z.a("z"), h);
                     continue;
@@ -220,7 +226,7 @@ impl B<'_> {
             let n = m.raiz_de(v);
             match n {
                 "undefined_value" => return Ok(Ex::Indef), "null_value" => return Ok(Ex::Nulo), "true_value" => return Ok(Ex::Bool(true)), "false_value" => return Ok(Ex::Bool(false)),
-                "the_hole_value" => return Ok(Ex::Vacio), "nan_value" => return Ok(Ex::num(f64::NAN)), "minus_zero_value" => return Ok(Ex::num(-0.0)), "infinity_value" => return Ok(Ex::num(f64::INFINITY)), "minus_infinity_value" => return Ok(Ex::num(f64::NEG_INFINITY)),
+                "the_hole_value" | "tdz_hole_value" => return Ok(Ex::Vacio), "nan_value" => return Ok(Ex::num(f64::NAN)), "minus_zero_value" => return Ok(Ex::num(-0.0)), "infinity_value" => return Ok(Ex::num(f64::INFINITY)), "minus_infinity_value" => return Ok(Ex::num(f64::NEG_INFINITY)),
                 "class_fields_symbol" => return Ok(CAMPOS),
                 _ => {}
             }
@@ -231,7 +237,7 @@ impl B<'_> {
         if let Some(s) = m.cadena(v) { return Ok(Ex::Str(s)) }
         if let Val::Obj(o) = v {
             match m.clase(v) {
-                "heap_number" => if let Some(n) = m.numero(o, 8, 8) { return Ok(Ex::num(f64::from_bits(n))) },
+                "heap_number" => if let Some(n) = m.numero(o, m.t.w, 8) { return Ok(Ex::num(f64::from_bits(n))) },
                 "bigint" => return entero_grande(m, o),
                 _ => {}
             }
@@ -303,10 +309,10 @@ impl B<'_> {
             if e.len() % 2 == 1 { e.pop(); }
             (fl, e)
         } else {
-            let n = Memoria::smi(m.en(o, 8)).ok_or("plantilla de objeto dañada")? as usize;
+            let n = m.largo(o).ok_or("plantilla de objeto dañada")?;
             if n > m.palabras(o) { return Err("plantilla de objeto dañada".into()) }
             // La longitud cuenta elementos sueltos, no parejas.
-            (Memoria::smi(m.en(o, 24)).ok_or("plantilla de objeto dañada")?, (0..n / 2 * 2).map(|i| m.en(o, 32 + i * 8)).collect())
+            (Memoria::smi(m.pal(o, 3)).ok_or("plantilla de objeto dañada")?, (0..n / 2 * 2).map(|i| m.pal(o, 4 + i)).collect())
         };
         let mut r = vec![];
         for c in e.chunks_exact(2) { r.push((self.constante(c[0])?, self.valor(c[1], ctx, 0)?)) }
@@ -336,12 +342,12 @@ impl B<'_> {
     fn matriz(&self, v: Val, ctx: Ambito, prof: u32) -> Result<Ex, String> {
         let m = &self.ar.m;
         let Val::Obj(o) = v else { return Ok(Ex::Matriz(vec![])) };
-        let e = m.en(o, 16);
+        let e = m.pal(o, 2);
         if m.clase(e) == "fixed_double_array" {
             let Val::Obj(d) = e else { return Err("matriz dañada".into()) };
-            let n = Memoria::smi(m.en(d, 8)).ok_or("matriz dañada")? as usize;
+            let n = m.largo(d).ok_or("matriz dañada")?;
             if n > m.palabras(d) { return Err("matriz dañada".into()) }
-            return Ok(Ex::Matriz((0..n).map(|i| m.numero(d, 16 + i * 8, 8).map(|x| if x == 0xfff7_ffff_fff7_ffff { Ex::Vacio } else { Ex::num(f64::from_bits(x)) }).ok_or("matriz dañada")).collect::<Result<_, _>>()?));
+            return Ok(Ex::Matriz((0..n).map(|i| m.numero(d, 2 * m.t.w + i * 8, 8).map(|x| if x == 0xfff7_ffff_fff7_ffff { Ex::Vacio } else { Ex::num(f64::from_bits(x)) }).ok_or("matriz dañada")).collect::<Result<_, _>>()?));
         }
         Ok(Ex::Matriz(m.matriz(e).ok_or("matriz literal dañada")?.into_iter().map(|x| self.valor(x, ctx, prof + 1)).collect::<Result<_, _>>()?))
     }
@@ -358,12 +364,12 @@ fn texto(t: &str, arg: Option<Ex>) -> Ex {
 }
 
 fn entero_grande(m: &Memoria, o: u32) -> Result<Ex, String> {
-    let b = m.numero(o, 8, 4).ok_or("entero grande dañado")? as u32;
-    let n = (b >> 1) as usize & 0x3fff_ffff;
+    let b = m.numero(o, m.t.w, 4).ok_or("entero grande dañado")? as u32;
+    let n = m.t.bits("BigInt", "length", b) as usize;
     if n > m.palabras(o) { return Err("entero grande dañado".into()) }
     // De dígitos de 64 bits a decimal.
     let mut d: Vec<u32> = vec![];
-    for i in 0..n { let x = m.numero(o, 16 + i * 8, 8).ok_or("entero grande dañado")?; d.extend([x as u32, (x >> 32) as u32]) }
+    for i in 0..n { let x = m.numero(o, 2 * m.t.w + i * 8, 8).ok_or("entero grande dañado")?; d.extend([x as u32, (x >> 32) as u32]) }
     if d.len() > 20_000 { return Err("entero grande desmedido".into()) }
     let mut s: Vec<String> = vec![];
     while d.last() == Some(&0) { d.pop(); }
@@ -707,10 +713,15 @@ impl B<'_> {
                     let falta = || format!("operación interna {n} incompleta");
                     match n {
                         "AsyncFunctionEnter" | "CreateJSGeneratorObject" => pon = Some(Ex::Interna("%gen")),
-                        "GeneratorGetResumeMode" => pon = Some(Ex::num(0.0)),
+                        "GeneratorGetResumeMode" => {
+                            // Aquí siempre se sigue: `return` y `throw` los pone quien llama. `yield*` guarda el modo para su vuelta siguiente.
+                            let v: Vec<&str> = c.ins[k..].iter().filter(|i| i.op != "Mov").take(3).map(|i| i.op).collect();
+                            if !matches!(v[..], ["SwitchOnSmiNoFeedback", ..] | ["Star", "LdaZero", "TestReferenceEqual"]) { return Err("`yield*` en una forma desconocida".into()) }
+                            pon = Some(Ex::num(0.0));
+                        }
                         "GeneratorClose" => {}
                         "AsyncFunctionResolve" | "AsyncGeneratorResolve" | "AsyncFunctionReject" | "AsyncGeneratorReject" => pon = Some(a.get(1).cloned().ok_or_else(falta)?),
-                        "CreateIterResultObject" => { let v = a.first().cloned().ok_or_else(falta)?; ops.push(Op::Pon(CEDE, v)); pon = Some(Ex::Indef) }
+                        "CreateIterResultObject" | "GeneratorYieldResult" => { let v = a.first().cloned().ok_or_else(falta)?; ops.push(Op::Pon(CEDE, v)); pon = Some(Ex::Indef) }
                         n if n.contains("Await") || n.starts_with("AsyncGeneratorYield") => { let v = a.get(1).cloned().ok_or_else(falta)?; ops.push(Op::Pon(CEDE, v)); pon = Some(Ex::Indef) }
                         "CopyDataProperties" => { let o = a.first().cloned().ok_or_else(falta)?; ops.push(Op::Haz(ay(Ay::CopiaProps, a))); pon = Some(o) }
                         "CopyDataPropertiesWithExcludedPropertiesOnStack" => {
@@ -737,8 +748,8 @@ impl B<'_> {
                 "GetTemplateObject" => {
                     let Val::Obj(o) = self.con(i.a[0]) else { return Err("plantilla de texto dañada".into()) };
                     let m = &ar.m;
-                    let lee = |p: usize| m.matriz(m.en(o, p)).ok_or("plantilla de texto dañada");
-                    let (cr, co) = (lee(8)?, lee(16)?);
+                    let lee = |p: usize| m.matriz(m.pal(o, p)).ok_or("plantilla de texto dañada");
+                    let (cr, co) = (lee(1)?, lee(2)?);
                     let mut a = vec![Ex::num(((self.f.obj as u64) << 20 | i.pos as u64) as f64), Ex::Bool(cr == co)];
                     for v in &cr { a.push(self.constante(*v)?) }
                     if cr != co { for v in &co { a.push(self.constante(*v)?) } }
@@ -776,7 +787,8 @@ impl B<'_> {
                 "Abort" => return Ok((ops, Fin::Nada)),
                 "SuspendGenerator" => {
                     // Lo que se entrega sin envolver es el resultado de otro iterador.
-                    if let Some(Some(false)) = self.reanuda.get(&i.fin) && !matches!(previa.map(|p| p.op), Some("InvokeIntrinsic")) && !previa.is_some_and(|p| p.op == "Mov") { return Err("`yield*` en una forma desconocida".into()) }
+                    let da = c.ins[..k - 1].iter().rev().find(|p| p.op != "Mov").filter(|p| p.op == "InvokeIntrinsic").map_or("", |p| ar_intr(ar, p));
+                    if matches!(self.reanuda.get(&i.fin), Some(Some(_))) && !matches!(da, "CreateIterResultObject" | "GeneratorYieldResult") && !da.contains("Await") && !da.starts_with("AsyncGeneratorYield") { return Err("`yield*` en una forma desconocida".into()) }
                     return Ok((ops, sigue));
                 }
                 "ResumeGenerator" => pon = Some(match self.reanuda.get(&i.pos) { Some(Some(true)) => Ex::Await(Ex::Var(CEDE).b()), Some(Some(false)) => Ex::Yield(Ex::Var(CEDE).b()), Some(None) => Ex::Indef, None => return Err("reanudación sin suspensión".into()) }),

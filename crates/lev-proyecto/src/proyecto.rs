@@ -154,6 +154,8 @@ pub struct Campo {
     pub nombre: String,
     /// Se vio también con otros anchos.
     pub otros_anchos: Vec<u8>,
+    /// Más de uno en las listas que declara el usuario.
+    pub elementos: u32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -162,6 +164,8 @@ pub enum ClaseTipo {
     /// Con tabla virtual.
     Clase { tablas: Vec<u64> },
     Enumeracion { valores: Vec<u64> },
+    /// La ha definido el usuario; puede tener además tablas virtuales.
+    Propia { id: u32, tablas: Vec<u64> },
 }
 
 /// Lugar donde se ve el tipo.
@@ -237,6 +241,9 @@ pub struct Proyecto {
     pub archivos: Vec<ArchivoSalida>,
     /// Ordenados por función.
     pub sitios: Vec<Sitio>,
+    /// Lo que se sabe de cada unidad nativa, en su orden; lo retira quien lo reúne.
+    #[serde(skip)]
+    pub grafos: Vec<lev_comun::grafo::Obra>,
     /// Lo que no se pudo hacer, dicho con claridad.
     pub notas: Vec<String>,
 }

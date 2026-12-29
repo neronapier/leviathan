@@ -1535,8 +1535,56 @@ TypedArrayCopyElements
 TypedArrayGetBuffer
 TypedArraySet
 TypedArraySortFast
-FOR_EACH_INTRINSIC_WASM
-FOR_EACH_INTRINSIC_WASM_TEST
+ThrowWasmError
+ThrowWasmStackOverflow
+WasmI32AtomicWait
+WasmI64AtomicWait
+WasmAtomicNotify
+WasmMemoryGrow
+WasmStackGuard
+WasmThrow
+WasmReThrow
+WasmThrowJSTypeError
+WasmRefFunc
+WasmFunctionTableGet
+WasmFunctionTableSet
+WasmTableInit
+WasmTableCopy
+WasmTableGrow
+WasmTableFill
+WasmIsValidRefValue
+WasmCompileLazy
+WasmCompileWrapper
+WasmTriggerTierUp
+WasmDebugBreak
+WasmArrayCopy
+WasmArrayInitFromData
+WasmAllocateContinuation
+WasmSyncStackLimit
+WasmCreateResumePromise
+DeserializeWasmModule
+DisallowWasmCodegen
+FreezeWasmLazyCompilation
+GetWasmExceptionTagId
+GetWasmExceptionValues
+GetWasmRecoveredTrapCount
+IsAsmWasmCode
+IsLiftoffFunction
+IsTurboFanFunction
+IsThreadInWasm
+IsWasmCode
+IsWasmTrapHandlerEnabled
+SerializeWasmModule
+SetWasmCompileControls
+SetWasmInstantiateControls
+WasmGetNumberOfInstances
+WasmNumCodeSpaces
+WasmTierDown
+WasmTierUp
+WasmTierUpFunction
+WasmTraceEnter
+WasmTraceExit
+WasmTraceMemory
 JSFinalizationRegistryRegisterWeakCellWithUnregisterToken
 JSWeakRefAddToKeptObjects
 ShrinkFinalizationRegistryUnregisterTokenMap
@@ -2320,6 +2368,7 @@ Script	120	8	host_defined_options
 ClassPositions	8	8	start
 ClassPositions	16	8	end
 [bits]
+BigInt	length	1	30
 ScopeFlags	scope_type	0	4
 ScopeFlags	sloppy_eval_can_extend_vars	4	1
 ScopeFlags	language_mode	5	1
@@ -2427,6 +2476,9 @@ FunctionKind	kClassMembersInitializerFunction	24
 FunctionKind	kClassStaticInitializerFunction	25
 FunctionKind	kInvalid	26
 FunctionKind	kLastFunctionKind	25
+ResumeMode	kNext	0
+ResumeMode	kReturn	1
+ResumeMode	kThrow	2
 TypeOf	Number
 TypeOf	String
 TypeOf	Symbol

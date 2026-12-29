@@ -419,6 +419,7 @@ pub fn generar(datos: &[u8]) -> Result<(Salida, Estadistica), String> {
         let v: Vec<String> = sueltas.iter().map(|p| m.meta.texto(t::PROPERTY, *p, 1).escape_debug().to_string()).collect::<BTreeSet<_>>().into_iter().collect();
         notas.push(format!("propiedades `init` declaradas `set`, porque el código las asigna donde C# no lo admite: {}", v.join(", ")));
     }
+    let de_archivo: HashMap<String, u32> = abiertos.iter().map(|x| (x.2.clone(), x.0)).collect();
     archivos.par_extend(abiertos.into_par_iter().map(|(d, arch, ruta, texto)| {
         let s = cerrar(&esp, &n, &arch, &texto, &m.nom_def(d).ns, &tapados(&m, &n, d), false);
         Archivo { ruta, texto: resolver_modos(resolver_init(s, &sueltas, &rotas), &fuera) }
@@ -436,7 +437,9 @@ pub fn generar(datos: &[u8]) -> Result<(Salida, Estadistica), String> {
     let p = csproj(&m, inseguro, &mut notas);
     let asm = sanear_archivo(m.meta.texto(t::ASSEMBLY, 1, 7));
     archivos.push(Archivo { ruta: format!("{asm}.csproj"), texto: p });
-    Ok((Salida { lenguaje: "C#", archivos, notas }, est))
+    let (mut grafo, buscados) = crate::relaciones::grafo(&m, &n);
+    crate::relaciones::situar(&mut grafo, &archivos, &buscados, &de_archivo);
+    Ok((Salida { lenguaje: "C#", archivos, notas, grafo }, est))
 }
 
 /// Las propiedades que se redefinen o implementan entre sí llevan el mismo accesor.

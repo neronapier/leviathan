@@ -872,6 +872,24 @@ fn lanza(op: u8) -> bool {
 }
 
 impl CodigoDex {
+    /// Lo que nombran sus instrucciones; de un código ilegible, hasta donde se lee.
+    pub fn citas(&self) -> Vec<crate::relaciones::Cita> {
+        use crate::relaciones::Cita;
+        let (c, d, mut v, mut p) = (self.unidades(), &self.dex, vec![], 0);
+        while p < c.len() && let Ok(i) = decodificar(&c, p) {
+            let x = match i.op {
+                0x1a | 0x1b => d.textos.get(i.idx as usize).map(|t| Cita::Texto(String::from_utf16_lossy(&t.crudo))),
+                0x1c | 0x1f | 0x20 | 0x22..=0x25 => d.tipo(i.idx).ok().map(Cita::Tipo),
+                0x52..=0x6d => d.campo(i.idx).ok().map(|c| Cita::Campo { c, escribe: matches!(i.op, 0x59..=0x5f | 0x67..) }),
+                0x6e..=0x72 | 0x74..=0x78 | 0xfa | 0xfb => d.metodo(i.idx, matches!(i.op, 0x72 | 0x78)).ok().map(|m| Cita::Llama { m, fija: matches!(i.op, 0x6f..=0x71 | 0x75..=0x77) }),
+                0xfc | 0xfd => d.dinamica(i.idx).ok().map(Cita::Din),
+                _ => None,
+            };
+            v.extend(x);
+            p += i.largo.max(1);
+        }
+        v
+    }
     fn unidades(&self) -> Vec<u16> {
         self.dex.b.get(self.ini..self.ini + 2 * self.tam).unwrap_or(&[]).chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
     }

@@ -23,9 +23,10 @@ pub struct Resumen {
     pub llama: Vec<u64>,
     pub retornos_usados: Vec<(u64, Ret)>,
     pub real: (Real, Vec<u64>),
-    pub quiza: (u8, bool),
+    pub quiza: u8,
     pub puestos: Vec<(u64, u8, bool)>,
     pub fija_segundo: bool,
+    pub pisa_real: bool,
     pub niega: Vec<(u8, Option<Vec<(u64, u8)>>)>,
 }
 /// `None` si no se puede construir.
@@ -35,7 +36,7 @@ pub fn resumir(e: &dyn Entorno, d: u64, nombre: String) -> Option<Resumen> {
         Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
         _ => None,
     }).collect();
-    Some(Resumen { firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, real: f.real, quiza: f.quiza, puestos: f.puestos, fija_segundo: f.fija_segundo, niega: f.niega })
+    Some(Resumen { firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, real: f.real, quiza: f.quiza, puestos: f.puestos, fija_segundo: f.fija_segundo, pisa_real: f.pisa_real, niega: f.niega })
 }
 
 /// Deduce las firmas de todas las funciones hasta que dejan de cambiar. Devuelve las rondas.
@@ -53,16 +54,18 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
     }));
     let mut llamadores: FxHashMap<u64, FxHashSet<u64>> = FxHashMap::default();
     let mut votos: FxHashMap<u64, Vec<(u64, Ret)>> = FxHashMap::default();
-    // Funciones cuyo retorno ya se decidió por votación.
-    let mut votadas: FxHashSet<u64> = FxHashSet::default();
+    // Funciones cuyo retorno ya se decidió por votación, y con cuántos votos.
+    let mut votadas: FxHashMap<u64, usize> = FxHashMap::default();
     // Funciones que en todas sus salidas dejan un valor propio en el segundo registro.
     let mut fijan: FxHashSet<u64> = FxHashSet::default();
     // Lo que cada función deja en el registro de los reales: `Func::real`.
     let mut reales: FxHashMap<u64, (Real, Vec<u64>)> = FxHashMap::default();
     // Funciones que pasan a otra registros que no tocan, hasta cuál; lo que cada una deja puesto al llamar, y a quién llama.
-    let mut quizas: FxHashMap<u64, (u8, bool)> = FxHashMap::default();
+    let mut quizas: FxHashMap<u64, u8> = FxHashMap::default();
     let mut puestos: FxHashMap<u64, Vec<(u64, u8, bool)>> = FxHashMap::default();
     let mut llamadas: FxHashMap<u64, Vec<u64>> = FxHashMap::default();
+    // Funciones que no pueden devolver un real, por mucho que lo pida quien las llama.
+    let mut pisan: FxHashSet<u64> = FxHashSet::default();
     // Go: registros que cada función no puede devolver, y los que ya se sabe que no devuelve.
     let mut niegan: FxHashMap<u64, Vec<(u8, Option<Vec<(u64, u8)>>)>> = FxHashMap::default();
     let mut negados: FxHashSet<(u64, u8)> = FxHashSet::default();
@@ -74,13 +77,14 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         let mut cambian: Vec<u64> = vec![];
         let mut fs = firmas.write().unwrap();
         for (d, r) in res {
-            let nueva = r.map(|Resumen { firma: mut f, llama, retornos_usados: ret, real, quiza, puestos: pone, fija_segundo: segundo, niega: no }| {
+            let nueva = r.map(|Resumen { firma: mut f, llama, retornos_usados: ret, real, quiza, puestos: pone, fija_segundo: segundo, pisa_real: pisa, niega: no }| {
                 reales.insert(d, real);
-                if quiza.0 > 0 { quizas.insert(d, quiza); }
+                if quiza > 0 { quizas.insert(d, quiza); }
                 if pone.is_empty() { puestos.remove(&d); } else { puestos.insert(d, pone); }
                 llamadas.insert(d, llama.clone());
                 if no.is_empty() { niegan.remove(&d); } else { niegan.insert(d, no); }
                 if segundo { fijan.insert(d); } else { fijan.remove(&d); }
+                if pisa { pisan.insert(d); } else { pisan.remove(&d); }
                 llama.into_iter().for_each(|x| { llamadores.entry(x).or_default().insert(d); });
                 votos.insert(d, ret);
                 // Tras muchas rondas solo se admite crecer, para que siempre termine.
@@ -139,8 +143,8 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                 if mas.is_empty() { break }
                 pasan.extend(mas);
             }
-            let cabe = |x: &u64, r: &Ret| !matches!(r, Ret::Flotante(_) | Ret::ParFlot) || reales.get(x).is_none_or(|r| r.0 != Real::Ajeno) || pasan.contains(x);
-            for (x, r) in votos.values().flatten().filter(|(x, r)| cabe(x, r)).filter(|(x, r)| e.convenio_de(*x).go.is_none() && (*r != Ret::Desconocido || fijan.contains(x))) {
+            let da_real = |x: &u64| pasan.contains(x) || !pisan.contains(x) && reales.get(x).is_none_or(|r| r.0 != Real::Ajeno);
+            for (x, r) in votos.values().flatten().filter(|(x, r)| e.convenio_de(*x).go.is_none() && match r { Ret::Desconocido => fijan.contains(x), Ret::Flotante(_) | Ret::ParFlot => da_real(x), _ => true }) {
                 let c = cuenta.entry(*x).or_default();
                 match r { Ret::Flotante(_) => c.0 += 1, Ret::Par | Ret::Desconocido => c.2 += 1, Ret::Real80 => c.3 += 1, Ret::ParFlot => c.4 += 1, _ => c.1 += 1 }
             }
@@ -157,7 +161,7 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                 llamadas.values().flatten().filter(|d| quizas.contains_key(d)).for_each(|d| *veces.entry(*d).or_default() += 1);
                 let mut sitios: FxHashMap<(u64, u8), Vec<Option<u64>>> = FxHashMap::default();
                 for (de, v) in &puestos {
-                    v.iter().filter(|x| quizas.get(&x.0).is_some_and(|q| x.1 <= q.0)).for_each(|(d, n, pasa)| sitios.entry((*d, *n)).or_default().push(pasa.then_some(*de)));
+                    v.iter().filter(|x| quizas.get(&x.0).is_some_and(|q| x.1 <= *q)).for_each(|(d, n, pasa)| sitios.entry((*d, *n)).or_default().push(pasa.then_some(*de)));
                 }
                 let mut orden: Vec<u64> = quizas.keys().copied().collect();
                 orden.sort_unstable();
@@ -168,12 +172,10 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                         let suyos = fs.get(d).map_or(0, |f| f.params.iter().filter(|p| matches!(p.0, Lugar::Entero(_))).count()) as u8;
                         let vale = |n: u8| n <= suyos || sitios.get(&(*d, n)).is_some_and(|v| {
                             let (ponen, todas) = (v.iter().filter(|x| x.is_none_or(|g| fs.get(&(g | PUESTOS)).is_some_and(|f| f.params.len() >= n as usize))).count(), veces.get(d).copied().unwrap_or(0).max(1));
-                            // Sin firma no se sabe si la otra lo espera: basta una que no lo ponga para que sea un resto.
-                            if quizas[d].1 { ponen >= todas } else { 2 * ponen >= todas }
+                            2 * ponen >= todas
                         });
-                        let n = (1..=quizas[d].0).take_while(|n| *n <= ya || vale(*n)).last().unwrap_or(0);
+                        let n = (1..=quizas[d]).take_while(|n| *n <= ya || vale(*n)).last().unwrap_or(0);
                         if n > ya {
-                            if std::env::var("LEV_DEPURA").is_ok() { eprintln!("puestos {ronda} {}: {n} de {:?}, veces {:?} sitios {:?}", nombre(*d), quizas[d], veces.get(d), sitios.get(&(*d, n)).map(|v| v.len())); }
                             fs.insert(d | PUESTOS, Firma { nombre: String::new(), params: (0..n).map(|k| (Lugar::Entero(k), 64)).collect(), ret: Ret::Desconocido, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false });
                             sig.insert(*d);
                             cambia = true;
@@ -182,6 +184,11 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                     if !cambia { break }
                 }
             }
+            // Donde todos están conformes no hay nada que decidir.
+            let fs = firmas.read().unwrap();
+            let discutidas: FxHashSet<u64> = votos.values().flatten().filter(|(x, r)| !matches!((fs.get(x).map(|f| f.ret), r), (Some(Ret::Entero(_)), Ret::Entero(_)) | (Some(Ret::Flotante(_)), Ret::Flotante(_)))).map(|x| x.0).collect();
+            drop(fs);
+            cuenta.retain(|d, _| discutidas.contains(d));
             let mut ex = exigidos.write().unwrap();
             // En Go cada función devuelve lo que más pida quien la llama, hasta el primer registro que no puede devolver.
             loop {
@@ -222,8 +229,13 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
             for (d, (f, n, p, s, pf)) in cuenta {
                 let r = if pf > 0 && pf + f >= n.max(p).max(s) { Ret::ParFlot } else if s > 0 && s >= f.max(n).max(p) { Ret::Real80 } else if p > 0 && p >= f { Ret::Par } else if f >= n { Ret::Flotante(64) } else { Ret::Entero(64) };
                 // Se puede pasar de un registro a dos, nunca al revés. Lo fijado antes de votar era lo que se creía
-                // entonces: el uso que hacen quienes llaman manda sobre ello.
-                if votadas.insert(d) && ex.get(&d) != Some(&r) || !ex.contains_key(&d) || matches!(r, Ret::Par | Ret::ParFlot) && !matches!(ex[&d], Ret::Par | Ret::ParFlot) {
+                // entonces: el uso que hacen quienes llaman manda sobre ello. Y lo votado solo cede ante más votos: así se
+                // cuentan también los que llegan después, y siempre termina.
+                let a_favor = match r { Ret::ParFlot => pf + f, Ret::Real80 => s, Ret::Par => p, Ret::Flotante(_) => f, _ => n };
+                let gana = votadas.get(&d).is_none_or(|k| a_favor > *k);
+                if gana { votadas.insert(d, a_favor); }
+                let doble = matches!(ex.get(&d), Some(Ret::Par | Ret::ParFlot));
+                if gana && !doble && ex.get(&d) != Some(&r) || !ex.contains_key(&d) || matches!(r, Ret::Par | Ret::ParFlot) && !matches!(ex[&d], Ret::Par | Ret::ParFlot) {
                     ex.insert(d, r);
                     sig.insert(d);
                 }

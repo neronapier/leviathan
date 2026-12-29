@@ -146,7 +146,7 @@ impl Plugin {
         if let Some(x) = r.error {
             return Err(x);
         }
-        Ok(Salida { lenguaje: "", archivos: r.archivos.into_iter().map(|a| Archivo { ruta: a.ruta, texto: a.texto }).collect(), notas: r.notas })
+        Ok(Salida { lenguaje: "", archivos: r.archivos.into_iter().map(|a| Archivo { ruta: a.ruta, texto: a.texto }).collect(), notas: r.notas, ..Default::default() })
     }
 }
 

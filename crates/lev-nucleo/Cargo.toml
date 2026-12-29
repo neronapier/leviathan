@@ -45,11 +45,15 @@ required-features = ["ampliado"]
 name = "oraculo_riscv"
 required-features = ["ampliado"]
 
+[[test]]
+name = "oraculo_sparc"
+required-features = ["ampliado"]
+
 [dev-dependencies]
 # Cargador de la aplicación: con él la prueba de ida y vuelta admite PE, Mach-O y las demás arquitecturas.
 lev-binario = { path = "../lev-binario" }
 # Solo como oráculo independiente en las pruebas; el programa no lo usa.
-unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_x86", "arch_aarch64", "arch_arm", "arch_riscv", "arch_mips", "arch_ppc"] }
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_x86", "arch_aarch64", "arch_arm", "arch_riscv", "arch_mips", "arch_ppc", "arch_sparc", "arch_m68k"] }
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 # Para la prueba contra el propio procesador, que monta instrucciones sueltas (nunca código ajeno).
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "encoder", "code_asm", "op_code_info", "intel", "instr_info"] }
