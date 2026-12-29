@@ -33,8 +33,15 @@ pub struct Motor {
 fn en(b: &[u8], i: usize, m: &[u8]) -> bool {
     b.get(i..i + m.len()) == Some(m)
 }
+/// Busca solo en el índice del ZIP: un paquete puede llevar dentro otro sin comprimir, con sus propios nombres.
 fn zip_con(b: &[u8], m: &[u8]) -> bool {
-    en(b, 0, b"PK\x03\x04") && memchr::memmem::find(b, m).is_some()
+    let indice = || {
+        let fin = memchr::memmem::rfind(b, b"PK\x05\x06")?;
+        let n = u32::from_le_bytes(b.get(fin + 12..fin + 16)?.try_into().ok()?);
+        b.get(fin.checked_sub(n as usize)?..fin).filter(|x| x.starts_with(b"PK\x01\x02"))
+    };
+    // Sin índice legible (cortado o ZIP64) vale cualquier aparición.
+    en(b, 0, b"PK\x03\x04") && memchr::memmem::find(indice().unwrap_or(b), m).is_some()
 }
 
 /// Se prueban en orden: manda el primero que reconoce el contenido.
