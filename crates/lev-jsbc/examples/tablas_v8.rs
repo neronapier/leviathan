@@ -232,6 +232,12 @@ fn main() {
     for l in m.m.keys().filter(|k| k.contains("SYMBOL") && k.ends_with("_LIST_GENERATOR")).cloned().collect::<Vec<_>>() {
         for (_, a) in m.lista(&format!("{l}(ENTRADA, _)")) { if let Some(t) = a.last() && a.len() > 2 { textos.insert(a[1].clone(), une(t)); } }
     }
+    // Operando del registro r0 y desplazamiento del destino en la tabla de manejadores.
+    let marcos = std::fs::read_to_string(src.join("execution/frame-constants.h")).unwrap();
+    let r0: i32 = marcos.split("kBytecodeArrayExpressionIndex = ").nth(1).and_then(|x| x.split(';').next()).and_then(|x| x.parse().ok()).expect("registros");
+    let man = std::fs::read_to_string(src.join("codegen/handler-table.h")).unwrap();
+    let ancho = man.split("HandlerOffsetField =").nth(1).and_then(|x| x.split(';').next()).and_then(|x| x.trim_end_matches('>').rsplit(',').next()).and_then(|x| x.trim().parse::<u32>().ok()).expect("manejadores");
+    let _ = writeln!(s, "[constantes]\nregistro0\t{}\nmanejador\t{}", r0 - 4, 32 - ancho);
     let _ = writeln!(s, "[raices]");
     let lista = std::fs::read_to_string(src.join("roots/roots.h")).unwrap();
     let lista = sin_comentarios(&lista[lista.find("define STRONG_READ_ONLY_ROOT_LIST(V)").expect("lista de raíces")..]);

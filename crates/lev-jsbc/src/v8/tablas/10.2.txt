@@ -37,6 +37,9 @@ kRootArrayConstants	64
 kFixedRawData	96
 kFixedRepeat	128
 kHotObject	144
+[constantes]
+registro0	-6
+manejador	3
 [raices]
 free_space_map
 one_pointer_filler_map

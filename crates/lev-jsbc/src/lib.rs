@@ -10,7 +10,7 @@ pub const HERMES: &str = "JavaScript (Hermes)";
 pub const V8: &str = "JavaScript (V8)";
 
 #[cfg(feature = "traza")]
-pub use v8::{lecturas, volcar};
+pub use v8::{instrucciones, lecturas, volcar};
 
 static HILOS: Hilos = Hilos::con_pila(256 << 20);
 

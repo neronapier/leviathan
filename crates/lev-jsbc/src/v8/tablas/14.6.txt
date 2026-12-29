@@ -41,6 +41,9 @@ kRootArrayConstants	64
 kFixedRawData	96
 kFixedRepeatRoot	128
 kHotObject	144
+[constantes]
+registro0	-7
+manejador	4
 [raices]
 undefined_value
 the_hole_value

@@ -2,6 +2,7 @@
 //!
 //! La caché no dice su versión: solo lleva un hash de ella, que se compara con el de las versiones posibles.
 
+mod funciones;
 mod memoria;
 mod tabla;
 
@@ -118,12 +119,25 @@ pub fn explicar(b: &[u8]) -> String {
 fn objetos(b: &[u8]) -> Result<memoria::Memoria, String> {
     let c = cache(b).ok_or("no es una caché")?;
     let t = versiones(c.hash_version).into_iter().find_map(tabla::Tabla::de).ok_or("versión sin tabla")?;
-    memoria::Memoria::leer(t, &b[c.datos.unwrap_or(b.len())..])
+    let v = versiones(c.hash_version).into_iter().find(|v| tabla::Tabla::de(*v).is_some()).unwrap_or_default();
+    memoria::Memoria::leer(t, &b[c.datos.unwrap_or(b.len())..], v, u32e(b, 16))
 }
 
 /// Volcado de los objetos de una caché, para contrastar.
 #[cfg(feature = "traza")]
 pub fn volcar(b: &[u8]) { match objetos(b) { Ok(m) => m.vuelca(), Err(e) => eprintln!("{e}") } }
+
+/// Desensamblado de cada función, para contrastar con `node --print-bytecode`.
+#[cfg(feature = "traza")]
+pub fn instrucciones(b: &[u8]) -> Result<String, String> {
+    let ar = funciones::leer(objetos(b)?)?;
+    let mut s = String::new();
+    for f in &ar.funciones {
+        s.push_str(&format!("== {} {} {} {} {:?}\n", String::from_utf16_lossy(&f.nombre), f.largo, f.formales, f.clase, (f.ini, f.fin)));
+        match &f.codigo { Ok(Some(c)) => s.push_str(&funciones::desensamblar(&ar, c)), Ok(None) => s.push_str("sin compilar\n"), Err(e) => s.push_str(&format!("mal: {e}\n")) }
+    }
+    Ok(s)
+}
 
 /// Para `examples/lectura_v8.rs`: elementos de la matriz literal más larga que están en el montón de solo lectura (índice, página, desplazamiento).
 #[cfg(feature = "traza")]

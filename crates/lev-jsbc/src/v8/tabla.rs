@@ -29,6 +29,10 @@ pub struct Tabla {
     pub serie: FxHashMap<&'static str, u32>,
     /// Raíces en orden: nombre y, si es una cadena, su texto.
     pub raices: Vec<(&'static str, Option<Arc<[u16]>>)>,
+    /// Operando del registro `r0`.
+    pub registro0: i32,
+    /// Bits que preceden al destino en la tabla de manejadores.
+    pub manejador: u32,
     pub formas: Vec<Forma>,
     pub internas: Vec<&'static str>,
     pub intrinsecas: Vec<&'static str>,
@@ -55,7 +59,7 @@ fn escapes(t: &str) -> Arc<[u16]> {
     while let Some(x) = c.next() {
         if x != '\\' { r.push(x); continue }
         r.push(match c.next() {
-            Some('x') => { let mut n = 0; while let Some(d) = c.peek().and_then(|d| d.to_digit(16)) { n = n * 16 + d; c.next(); } char::from_u32(n).unwrap_or('\u{fffd}') }
+            Some('x') => { let mut n = 0; for _ in 0..2 { if let Some(d) = c.peek().and_then(|d| d.to_digit(16)) { n = n * 16 + d; c.next(); } } char::from_u32(n).unwrap_or('\u{fffd}') }
             Some('n') => '\n', Some('t') => '\t', Some('r') => '\r', Some('a') => '\x07', Some('b') => '\x08', Some('v') => '\x0b', Some('f') => '\x0c', Some('0') => '\0',
             Some(o) => o,
             None => '\\',
@@ -66,7 +70,7 @@ fn escapes(t: &str) -> Arc<[u16]> {
 
 impl Tabla {
     fn leer(version: [u32; 2], s: &'static str) -> Tabla {
-        let mut t = Tabla { version, serie: FxHashMap::default(), raices: vec![], formas: vec![], internas: vec![], intrinsecas: vec![], mensajes: vec![], contexto: vec![], typeof_: vec![], campos: FxHashMap::default(), ambito: vec![], bits: FxHashMap::default(), enumeraciones: FxHashMap::default(), completa: vec![], suma: None, lectura: FxHashMap::default() };
+        let mut t = Tabla { version, serie: FxHashMap::default(), raices: vec![], registro0: 0, manejador: 0, formas: vec![], internas: vec![], intrinsecas: vec![], mensajes: vec![], contexto: vec![], typeof_: vec![], campos: FxHashMap::default(), ambito: vec![], bits: FxHashMap::default(), enumeraciones: FxHashMap::default(), completa: vec![], suma: None, lectura: FxHashMap::default() };
         let mut clase = "";
         let mut seccion = "";
         let mut tipos: FxHashMap<&str, &str> = FxHashMap::default();
@@ -79,6 +83,7 @@ impl Tabla {
             match seccion {
                 "version" => t.completa = a.split('.').filter_map(|x| x.parse().ok()).collect(),
                 "lectura" => if a == "suma" { t.suma = n(1) } else if let (Some(p), Some(d), Some(x)) = (n(0), n(1), c.get(2).and_then(|x| x.strip_prefix('"'))) { t.lectura.insert((p, d), escapes(x)); },
+                "constantes" => match a { "registro0" => t.registro0 = c.get(1).and_then(|x| x.parse().ok()).unwrap_or(0), _ => t.manejador = n(1).unwrap_or(0) },
                 "serie" => { t.serie.insert(a, n(1).unwrap_or(u32::MAX)); }
                 "raices" => t.raices.push((a, c.get(1).and_then(|x| x.strip_prefix('"')).map(escapes))),
                 "operandos" => { tipos.insert(a, c.get(1).copied().unwrap_or("")); }
@@ -133,12 +138,12 @@ mod pruebas {
     fn se_leen() {
         for (v, _) in TEXTOS {
             let t = Tabla::de([v[0], v[1], 0, 0]).unwrap();
-            assert!(t.raices.len() > 700 && t.formas.len() < 256 && t.internas.len() > 400 && t.intrinsecas.len() > 10 && t.mensajes.len() > 300, "{v:?}");
+            assert!(t.registro0 < -5 && t.manejador >= 3 && t.raices.len() > 700 && t.formas.len() < 256 && t.internas.len() > 400 && t.intrinsecas.len() > 10 && t.mensajes.len() > 300, "{v:?}");
             assert!(t.formas.iter().any(|f| f.nombre == "Return") && t.ambito.len() > 10 && t.typeof_.len() == 9);
             t.campo("SharedFunctionInfo", "flags").unwrap();
             t.campo("BytecodeArray", "constant_pool").unwrap();
             assert_eq!(t.enumerado("FunctionKind", 0), "kNormalFunction");
         }
-        assert_eq!(*escapes("\\\"\\x1fa\\\\"), *"\"\x1fa\\".encode_utf16().collect::<Vec<_>>());
+        assert_eq!(*escapes("\\\"\\x1fz\\\\"), *"\"\x1fz\\".encode_utf16().collect::<Vec<_>>());
     }
 }

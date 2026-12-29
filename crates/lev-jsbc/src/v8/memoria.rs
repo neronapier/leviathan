@@ -1,5 +1,6 @@
 //! Objetos de una caché de código: lo que el deserializador de V8 crearía en su memoria, sin crearlo.
 use super::tabla::Tabla;
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -22,6 +23,7 @@ pub struct Memoria {
     ranuras: Vec<Val>,
     objetos: Vec<Objeto>,
     pub raiz: Val,
+    lectura: Option<&'static FxHashMap<(u32, u32), Arc<[u16]>>>,
 }
 
 /// Objeto a medio leer.
@@ -36,7 +38,7 @@ pub fn uint30(b: &[u8], p: &mut usize) -> Option<u32> {
 }
 
 impl Memoria {
-    pub fn leer(t: &'static Tabla, b: &[u8]) -> Result<Memoria, String> {
+    pub fn leer(t: &'static Tabla, b: &[u8], version: [u32; 4], suma: Option<u32>) -> Result<Memoria, String> {
         let k = |n: &str| t.serie.get(n).copied().unwrap_or(u32::MAX);
         #[derive(Clone, Copy, PartialEq)]
         enum C { Nuevo, Atras, Lectura, Fuera, Raiz, Nada, Fin, Repite, Crudos, Externa, Debil, Prefijo, Anota, Resuelve, Mala }
@@ -52,7 +54,7 @@ impl Memoria {
         let raiz_corta = k("kFixedRepeatRoot") != u32::MAX;
 
         let max = b.len().saturating_mul(16).clamp(1 << 16, 1 << 27);
-        let mut m = Memoria { t, ranuras: vec![Val::Nada], objetos: vec![], raiz: Val::Nada };
+        let mut m = Memoria { t, ranuras: vec![Val::Nada], objetos: vec![], raiz: Val::Nada, lectura: t.lectura(version, suma) };
         let mut atras: Vec<u32> = vec![];
         let mut calientes = [Val::Nada; 8];
         let mut ncal = 0usize;
@@ -175,11 +177,14 @@ impl Memoria {
     /// Nombre del mapa de un objeto, sin `_map`: dice de qué clase es.
     pub fn clase(&self, v: Val) -> &'static str { if let Val::Obj(o) = v { let n = self.raiz_de(self.en(o, 0)); n.strip_suffix("_map").unwrap_or(n) } else { "" } }
 
+    pub fn de_clase(&self, c: &str) -> Vec<u32> { (0..self.objetos.len() as u32).filter(|o| self.clase(Val::Obj(*o)) == c).collect() }
+
     pub fn bytes(&self, o: u32, pos: usize, n: usize) -> Option<Vec<u8>> {
         let x = self.objetos.get(o as usize)?;
         if pos.checked_add(n)? > x.tam as usize * 8 { return None }
-        let mut r = Vec::with_capacity(n + 8);
-        for p in (pos..pos + n).step_by(8) { let Val::Crudo(w) = self.en(o, p) else { return None }; r.extend(w.to_le_bytes()) }
+        let mut r = Vec::with_capacity(n + 16);
+        for p in (pos / 8 * 8..pos + n).step_by(8) { let Val::Crudo(w) = self.en(o, p) else { return None }; r.extend(w.to_le_bytes()) }
+        r.drain(..pos % 8);
         r.truncate(n);
         Some(r)
     }
@@ -199,6 +204,7 @@ impl Memoria {
                 if c.contains("one_byte") { return Some(self.bytes(o, 16, n)?.into_iter().map(u16::from).collect()) }
                 Some(self.bytes(o, 16, n.checked_mul(2)?)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
             }
+            Val::Lectura(p, d) => self.lectura?.get(&(p, d)).cloned(),
             _ => None,
         }
     }
