@@ -179,13 +179,15 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
             ctl.comprobar()?;
             if juego.is_some() {
                 // Del motor del juego no interesa su código, que es siempre el mismo.
-                match identificar_bytes(&a.trozo(r, 0, 1 << 20)).clase {
-                    Clase::Nativo if juegos::nativo_propio(&ms, r) => {
-                        if a.largo(r) > juegos::MAX_NATIVO {
-                            avisos.push(grande(r, a.largo(r)));
-                            continue;
-                        }
-                    }
+                let inicio = a.trozo(r, 0, 1 << 20);
+                // Un ELF cortado no se reconoce: sus tablas van al final.
+                let propio = juegos::nativo_propio(&ms, r) && (inicio.starts_with(b"\x7fELF") || identificar_bytes(&inicio).clase == Clase::Nativo);
+                if propio && a.largo(r) > juegos::MAX_NATIVO {
+                    avisos.push(grande(r, a.largo(r)));
+                    continue;
+                }
+                match identificar_bytes(&inicio).clase {
+                    _ if propio => {}
                     Clase::Nativo if a.leer(r).is_some_and(|b| identificar_bytes(&b).clase == Clase::Nativo) => { nativos += 1; continue }
                     Clase::Nativo | Clase::Bytecode if juegos::propio(r) && !a.leer(r).is_some_and(|b| juegos::entregado(&ms, &b)) => {}
                     _ => continue,

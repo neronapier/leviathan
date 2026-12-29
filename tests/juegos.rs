@@ -183,6 +183,14 @@ fn nativo_del_juego() {
         assert_eq!(nativos(docs), ["libGame.so"]);
         assert!(notas(&docs[0]).iter().any(|n| n.starts_with("1 programas nativos")), "{:?}", notas(&docs[0]));
     });
+    // Uno enorme no se decompila con el resto, pero se dice.
+    std::fs::write(&c, "char relleno[9 << 20] = {1};\nint puntos(int a) { return a * 3 + relleno[a]; }\n").unwrap();
+    let so = d.path().join("grande.so");
+    assert!(std::process::Command::new("gcc").args(["-shared", "-fPIC", "-O1", "-o"]).arg(&so).arg(&c).status().unwrap().success());
+    carpeta_y_zip(&[("Faro.cryproject", cry::PROYECTO.to_vec()), ("bin/linux_x64/libGame.so", std::fs::read(so).unwrap())], &|docs, _| {
+        assert!(nativos(docs).is_empty());
+        assert!(notas(&docs[0]).iter().any(|n| n.contains("libGame.so: contiene código propio del juego, pero ocupa 9 MB")), "{:?}", notas(&docs[0]));
+    });
     carpeta_y_zip(&[("faro/gameinfo.txt", so::FICHA.to_vec()), ("faro/bin/linux64/server.so", b.clone()), ("bin/linux64/engine.so", b)], &|docs, _| assert_eq!(nativos(docs), ["server.so"]));
 }
 #[test]

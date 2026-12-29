@@ -167,7 +167,7 @@ fn uno(a: &dyn Arbol, r: &str, b: &[u8], inf: &mut Informe, salida: &mut dyn FnM
         }
     }
     if g.nativo {
-        inf.nota(format!("{base}: el código está compilado a nativo (YYC): se analiza en el ejecutable"));
+        inf.nota(format!("{base}: el código está compilado a nativo (YYC): aquí solo quedan los recursos; el código está en el programa del juego"));
         return Ok(());
     }
     let (v, r) = guiones(&d, &g)?;
