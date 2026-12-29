@@ -11,3 +11,12 @@ La ventana necesita OpenGL 2.0 o posterior, que da el controlador de la tarjeta 
 escritorio remoto sin él puede no abrirse; la consola funciona igual.
 
 El programa no está firmado: Windows puede avisar de que no conoce a su autor. Comprueba antes la suma SHA-256.
+
+Propuestas de la IA (opcional). Una IA que funciona en tu equipo puede proponer nombres y resúmenes. Leviathan trae el
+programa que habla con ella, leviathan-ia.exe, pero no la IA. Hacen falta dos cosas, que se descargan aparte:
+- llama-server, de llama.cpp: https://github.com/ggml-org/llama.cpp, apartado Releases.
+- Un modelo en formato .gguf que admita llama.cpp; los hay en https://huggingface.co. Va rápido si cabe en la memoria
+  libre de la tarjeta gráfica; si no, funciona, pero puede tardar minutos por función.
+En la ventana, abre el panel «Propuestas de la IA» y elige los dos: se recuerdan. En la consola:
+  leviathan proponer PROGRAMA -o CARPETA --todas --servidor RUTA\llama-server.exe --modelo ARCHIVO.gguf
+Nada de lo que analizas sale de tu equipo. Sin esto, todo lo demás funciona igual.

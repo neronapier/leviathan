@@ -10,7 +10,7 @@ case $p in
 esac
 # Lo que se instala y lo único que se quita. La marca va la última.
 marca=share/leviathan/instalado.txt
-archivos="bin/leviathan share/applications/leviathan.desktop share/mime/packages/leviathan.xml"
+archivos="bin/leviathan bin/leviathan-ia share/applications/leviathan.desktop share/mime/packages/leviathan.xml"
 for n in 16 24 32 48 128 256 512; do
     archivos="$archivos share/icons/hicolor/${n}x$n/apps/leviathan.png"
 done
