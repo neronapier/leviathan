@@ -205,14 +205,19 @@ impl<'a> Vista<'a> {
             // Las direcciones se calculan siempre a partir de la de la instrucción (ADRP y ADR, o AUIPC) o de `gp`.
             rip.extend((0..f.g.tam() as u32).map(Id).filter(|i| f.g.w(*i) == 64).filter_map(|i| f.g.constante(i)).filter(|c| p.bin.region(*c).is_some()));
         }
-        let mut pend: Vec<Id> = (0..f.g.tam() as u32).map(Id).filter_map(|i| if let Nodo::Bin(B::Eq | B::Ult | B::Sub, a, b) = f.g.n(i) { Some([a, b]) } else { None }).flatten().collect();
+        let resta = |i: Id| matches!(f.g.n(i), Nodo::Un(U::Neg, _));
+        let mut pend: Vec<Id> = (0..f.g.tam() as u32).map(Id).filter_map(|i| match f.g.n(i) {
+            Nodo::Bin(B::Eq | B::Ult | B::Sub, a, b) => Some([a, b]),
+            Nodo::Bin(B::Add, a, b) if resta(a) || resta(b) => Some([a, b]),
+            _ => None,
+        }).flatten().collect();
         let (mut visto, mut comparadas) = (FxHashSet::default(), FxHashSet::default());
         while let Some(i) = pend.pop() {
             match f.g.n(i) {
                 Nodo::Const(c) if f.g.w(i) == 64 => { comparadas.insert(c); }
                 Nodo::Phi(q) if visto.insert(i) => pend.extend(f.phis.get(&q).into_iter().flat_map(|x| &x.args)),
                 // La resta de dos punteros se guarda a menudo en 32 bits.
-                Nodo::Un(U::Trunc, x) => pend.push(x),
+                Nodo::Un(U::Trunc | U::Neg, x) => pend.push(x),
                 _ => {}
             }
         }

@@ -13,6 +13,7 @@ pub mod generar;
 pub mod f80;
 pub mod fijar;
 pub mod ir;
+pub mod m68k;
 pub mod maquina;
 pub mod mips;
 pub mod ppc;

@@ -10,7 +10,7 @@ use anyhow::{anyhow, bail, Result};
 use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
 use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato, Texto};
-use lev_nucleo::convenio::{Arq, Convenio, Corto, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, PPC32, PPC64, PPC64LE, X86};
+use lev_nucleo::convenio::{Arq, Convenio, Corto, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, PPC32, PPC64, PPC64LE, SPARC32, SPARC64, M68K, X86};
 use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
 use lev_nucleo::func::{Canario, Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Pedida, Ret};
 use lev_nucleo::generar::{generar, Nombres};
@@ -40,6 +40,7 @@ pub(crate) struct Comun {
     pub(crate) importadas: Vec<String>,
     pub(crate) cadenas: FxHashMap<u64, usize>,
     canario: Option<Canario>,
+    exportadas: FxHashSet<u64>,
     /// Lo que se sabe de un programa de Go; `None` en los demás.
     pub(crate) go: Option<crate::go::Programa>,
 }
@@ -147,6 +148,9 @@ pub(crate) fn convenio(a: Abi) -> &'static Convenio {
         Abi::Aapcs32 => &AAPCS32,
         Abi::Aapcs32Suave => &AAPCS32_SUAVE,
         Abi::Ppc32 => &PPC32,
+        Abi::Sparc32 => &SPARC32,
+        Abi::Sparc64 => &SPARC64,
+        Abi::M68k => &M68K,
         Abi::Ppc64 { mayor: true } => &PPC64,
         Abi::Ppc64 { mayor: false } => &PPC64LE,
         Abi::Mips(m) => lev_nucleo::convenio::de_mips(lev_nucleo::mips::Modo { x64: m.x64, mayor: m.mayor, fr: m.fr, nan2008: m.nan2008 }, m.suave),
@@ -177,6 +181,10 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         let w = flot.or_else(|| ancho(t.clase))?;
         // Un `float` viaja como `double`: el prototipo de C ya no diría lo que hay en el registro.
         if matches!(conv.arq, Arq::Ppc(_)) && flot == Some(32) {
+            return None;
+        }
+        // En SPARC de 64 bits siguen yendo en registros reales, que no se siguen.
+        if matches!(conv.arq, Arq::Sparc(m) if m.x64) && flot.is_some() && n >= conv.fijos {
             return None;
         }
         if conv.arq == Arq::X86 {
@@ -300,6 +308,7 @@ impl Comun {
             bin.importaciones.iter().find(|i| i.original == N).and_then(|i| i.ranura).map(Canario::Ranura)
                 .or_else(|| bin.simbolos.iter().find(|s| s.original == N && !s.es_funcion).map(|s| Canario::Dato(s.dir)))
         };
+        let exportadas = bin.simbolos.iter().filter(|s| s.exportado && s.es_funcion).map(|s| s.dir).collect();
         Comun {
             ranuras: indice(|i| i.ranura),
             trampolines,
@@ -308,6 +317,7 @@ impl Comun {
             importadas,
             cadenas: bin.cadenas.iter().enumerate().filter(|c| c.1.clase == ClaseCadena::C).map(|(k, c)| (c.dir, k)).collect(),
             canario,
+            exportadas,
             bin,
             go,
         }
@@ -393,6 +403,9 @@ impl Entorno for Prog {
         self.anota(Consulta::Exigido(d), || codifica(1, &r));
         r
     }
+    fn exportada(&self, d: u64) -> bool {
+        self.exportadas.contains(&d)
+    }
     fn pedida(&self, d: u64) -> Option<Pedida> {
         if self.sin == Some(d) { return None }
         let r = self.estado.pedidas.get(&d);
@@ -445,6 +458,7 @@ fn desensamblar(a: Arquitectura, d: u64, palabra: u32) -> Texto {
         Arquitectura::Riscv64 | Arquitectura::Riscv32 => lev_binario::desensamblar_riscv(d, palabra, a == Arquitectura::Riscv64),
         Arquitectura::Ppc32 | Arquitectura::Ppc64 => lev_binario::desensamblar_ppc(d, palabra, a == Arquitectura::Ppc64),
         Arquitectura::Mips32 | Arquitectura::Mips64 => lev_binario::desensamblar_mips(d, palabra, a == Arquitectura::Mips64),
+        Arquitectura::Sparc32 | Arquitectura::Sparc64 => lev_binario::desensamblar_sparc(d, palabra, a == Arquitectura::Sparc64),
         _ => {
             let t = lev_binario::desensamblar_arm64(d, palabra);
             Texto { nemonico: t.nemonico, operandos: t.operandos, destino: t.destino, termina_bloque: t.termina_bloque }
@@ -458,13 +472,14 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
     fmt.options_mut().set_space_after_operand_separator(true);
     let mut cabezas: BTreeSet<u64> = [f.dir].into();
     let v = f.instrucciones.iter().flat_map(|(d, i)| {
-        if p.bin.arquitectura == Arquitectura::Arm32 {
-            // Un bloque IT se traduce de una vez, pero son varias instrucciones.
+        if matches!(p.bin.arquitectura, Arquitectura::Arm32 | Arquitectura::M68k) {
+            // De largo variable; y un bloque IT se traduce de una vez, pero son varias instrucciones.
+            let texto = if p.bin.arquitectura == Arquitectura::M68k { lev_binario::desensamblar_m68k } else { lev_binario::desensamblar_arm32 };
             let (mut v, mut k) = (vec![], 0);
             let b = p.codigo(*d).unwrap_or(&[]);
             while k < i.len() {
                 let resto = b.get(k..i.len().min(b.len())).unwrap_or(&[]);
-                let (t, n) = lev_binario::desensamblar_arm32(d + k as u64, resto);
+                let (t, n) = texto(d + k as u64, resto);
                 if t.termina_bloque {
                     cabezas.insert(d + (k + n) as u64);
                     cabezas.extend(t.destino);
@@ -477,18 +492,18 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
         let bytes = p.codigo(*d).map_or(String::new(), |c| c.iter().take(i.len()).map(|b| format!("{b:02x}")).collect());
         let i = match i {
             Instr::X86(i) => i,
-            Instr::Fija(_, _, 8) => {
-                // Un salto de MIPS se traduce con su ranura, pero son dos instrucciones.
-                let x64 = p.bin.arquitectura == Arquitectura::Mips64;
-                return [*d, d + 4].map(|d| {
-                    let t = lev_binario::desensamblar_mips(d, p.bin.u32(d).unwrap_or(0), x64);
+            Instr::Fija(_, _, n @ (8 | 12)) => {
+                // Un salto con su ranura de retardo se traduce de una vez, pero son dos instrucciones; en SPARC puede seguir el
+                // tamaño de una estructura.
+                return (0..u64::from(*n) / 4).map(|k| d + 4 * k).map(|d| {
+                    let t = desensamblar(p.bin.arquitectura, d, p.bin.u32(d).unwrap_or(0));
                     if t.termina_bloque {
                         cabezas.insert(i.sigue());
                         cabezas.extend(t.destino);
                     }
                     let b = p.bin.leer::<4>(d).unwrap_or_default();
                     Instruccion { dir: d, bytes: b.iter().map(|b| format!("{b:02x}")).collect(), nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) }
-                }).into();
+                }).collect();
             }
             Instr::Fija(_, palabra, _) => {
                 let t = desensamblar(p.bin.arquitectura, *d, *palabra);
@@ -695,6 +710,8 @@ struct Hecha {
     /// Datos que cita por su nombre.
     citados: BTreeSet<u64>,
     arbol: Option<FuncionC>,
+    /// No se sabe si el original devuelve algo: el C devuelve lo que deja en el registro.
+    quiza: bool,
 }
 fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let mut fun = Funcion { id: p.funcion(d), nombre: p.bin.funcion(d).and_then(|f| f.nombre.clone()).unwrap_or_else(|| p.funcion(d)), dir: d, ..Default::default() };
@@ -702,7 +719,7 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let mut proto = format!("uint64_t {}();", p.funcion(d));
     let mut mat = m::Funcion { dir: d, nombre: p.funcion(d), estado: m::EstadoTexto::Parcial, ..Default::default() };
     let mut citados = BTreeSet::new();
-    let mut arbol = None;
+    let (mut arbol, mut quiza) = (None, false);
     let r = construir_con_duda(p, d).and_then(|mut f| {
         // Va antes que todo lo demás: el C, las referencias y el verificador ven la misma función.
         if op.saturar {
@@ -711,6 +728,7 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
         (fun.instrucciones, fun.bloques_basicos) = instrucciones(p, &f);
         fun.tam = f.instrucciones.values().map(|i| i.len() as u64).sum();
         fun.refs = referencias(p, &f);
+        quiza = f.quiza && f.ret != lev_nucleo::func::Ret::Nada;
         usa = (0..f.g.tam() as u32).filter_map(|i| if let Nodo::Const(c) = f.g.n(lev_nucleo::ir::Id(i)) { Some(c) } else { None }).filter(|c| p.cadenas.contains_key(c)).collect();
         catch_unwind(AssertUnwindSafe(|| {
             let v = material::Vista::nueva(p, datos, &f);
@@ -728,7 +746,7 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let inf = Informe::nuevo(fun.nombre.clone(), d, Err(fun.error.clone().unwrap_or_default()), op);
     mat.origen_nombre = if p.bin.funcion(d).is_some_and(|f| f.nombre.is_some()) { m::OrigenNombre::Real } else { m::OrigenNombre::Inventado };
     mat.fuente = p.bin.depuracion.as_ref().and_then(|x| x.archivos.get(x.funcion(d)?.archivo? as usize).cloned());
-    Hecha { fun, inf, usa, proto, mat, citados, arbol }
+    Hecha { fun, inf, usa, proto, mat, citados, arbol, quiza }
 }
 
 /// Las firmas del usuario que el código admite.
@@ -899,7 +917,8 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         c.base_hilo = base_hilo.clone();
         let (texto, origen) = c.escribir_con_origen(&firmas);
         // Lo que Go conserva de la función va delante, en un comentario.
-        let nota = p.go.as_ref().and_then(|g| g.comentario(h.fun.dir)).unwrap_or_default();
+        let mut nota = p.go.as_ref().and_then(|g| g.comentario(h.fun.dir)).unwrap_or_default();
+        if h.quiza { nota += "/* Puede que el original no devuelva nada: este es el valor que deja en el registro de retorno. */\n" }
         let texto = p.go.as_ref().map_or_else(|| texto.clone(), |g| g.anota(&p.bin, &del_runtime, &texto));
         let salto = nota.matches('\n').count();
         (h.fun.c, h.fun.lineas) = (Some(nota + &texto), lineas(origen.into_iter().map(|(n, d)| (n + salto, d)).collect()));
@@ -938,7 +957,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let b = &p.bin;
     let mut programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
-        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Ppc32 => "PowerPC de 32 bits", Arquitectura::Ppc64 => if b.mayor { "PowerPC de 64 bits, big endian" } else { "PowerPC de 64 bits" }, Arquitectura::Mips32 | Arquitectura::Mips64 => match (b.arquitectura == Arquitectura::Mips64, b.mayor) { (true, false) => "MIPS de 64 bits", (true, true) => "MIPS de 64 bits, big endian", (false, false) => "MIPS de 32 bits", (false, true) => "MIPS de 32 bits, big endian" } }.into(),
+        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Ppc32 => "PowerPC de 32 bits", Arquitectura::Sparc32 => "SPARC de 32 bits", Arquitectura::Sparc64 => "SPARC de 64 bits", Arquitectura::M68k => "Motorola 68000", Arquitectura::Ppc64 => if b.mayor { "PowerPC de 64 bits, big endian" } else { "PowerPC de 64 bits" }, Arquitectura::Mips32 | Arquitectura::Mips64 => match (b.arquitectura == Arquitectura::Mips64, b.mayor) { (true, false) => "MIPS de 64 bits", (true, true) => "MIPS de 64 bits, big endian", (false, false) => "MIPS de 32 bits", (false, true) => "MIPS de 32 bits, big endian" } }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
         externas: b.importaciones.iter().zip(&p.importadas).map(|(i, n)| Simbolo { nombre: n.clone(), dir: i.trampolin.or(i.ranura).unwrap_or(0) }).collect(),
         cadenas: b.cadenas.iter().map(|c| Cadena { dir: c.dir, texto: c.texto.clone(), usos: usos.remove(&c.dir).unwrap_or_default() }).collect(),

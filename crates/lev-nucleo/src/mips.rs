@@ -8,7 +8,7 @@
 //! tienen a cero la mitad alta. Sin `fr` (registros reales de 32 bits) un f64 ocupa dos, y la pareja va entera en
 //! el `Reg::v` del par: el impar es su mitad alta.
 //!
-//! Supuestos: FCSR al más cercano y sin excepciones (tocarlo se rechaza), un solo hilo, direcciones alineadas
+//! Supuestos: FCSR al más cercano y sin excepciones (leerlo o cambiarlo: `ir::estado_fp`), un solo hilo, direcciones alineadas
 //! donde se exige, operandos de 32 bits con el signo extendido si los registros son de 64 (lo exige el
 //! manual), y sin fijar la carga útil ni el signo de los NaN que da la aritmética. Lo que el manual
 //! llama UNPREDICTABLE se rechaza o queda indefinido.
@@ -206,6 +206,67 @@ impl V<'_> {
         let c = self.t.g.reg(fcc(n));
         if si { c } else { self.t.g.no(c) }
     }
+    /// CFC1 y CTC1: FCSR entero o una de sus vistas. Las condiciones van en sus registros; el resto, en la palabra de
+    /// estado.
+    fn control(&mut self, rt: u32, fs: u32, pone: bool) -> R<()> {
+        /// Modo, banderas, habilitadas, causas y FS.
+        const RESTO: u64 = 0x0103_ffff;
+        // Bits de la palabra que se ven y si se ven las condiciones, juntas (FCCR) o en su sitio.
+        let (m, junta) = match fs {
+            25 => (0, true),
+            26 => (0x0003_f07c, false),
+            28 => (0x0000_0f83, false),
+            31 => (RESTO, false),
+            _ => return self.no("registro de control de coma flotante"),
+        };
+        let sitio = |i: u64| if junta { i } else if i == 0 { 23 } else { 24 + i };
+        let w = self.w;
+        let v = self.lee_estado(w);
+        let v = self.opk(B::And, v, RESTO);
+        if !pone {
+            let mut v = self.opk(B::And, v, m);
+            if fs == 28 {
+                // FS se ve en el bit 2.
+                let t = self.lee_estado(w);
+                let t = self.opk(B::Shr, t, 22);
+                let t = self.opk(B::And, t, 4);
+                v = self.op(B::Or, v, t);
+            }
+            if junta || fs == 31 {
+                for i in 0..8 {
+                    let c = self.t.g.reg(fcc(i));
+                    let c = self.un(U::Zext, c, 32);
+                    let c = self.opk(B::Shl, c, sitio(i as u64));
+                    v = self.op(B::Or, v, c);
+                }
+            }
+            if fs == 31 && self.m.nan2008 { v = self.opk(B::Or, v, 0x000c_0000) }
+            self.escribe(rt, v);
+            return Ok(());
+        }
+        let x = self.lee(rt, 32);
+        if junta || fs == 31 {
+            for i in 0..8 {
+                let c = self.opk(B::Shr, x, sitio(i as u64));
+                let c = self.un(U::Trunc, c, 1);
+                self.pon(fcc(i), c);
+            }
+        }
+        if !junta {
+            let mut n = self.opk(B::And, x, m);
+            let mut quita = m;
+            if fs == 28 {
+                let t = self.opk(B::And, x, 4);
+                let t = self.opk(B::Shl, t, 22);
+                n = self.op(B::Or, n, t);
+                quita |= 1 << 24;
+            }
+            let v = self.opk(B::And, v, RESTO & !quita);
+            let v = self.op(B::Or, v, n);
+            self.pon_estado(w, v);
+        }
+        Ok(())
+    }
     fn cop1(&mut self) -> R<()> {
         let (fmt, ft, fs, fd, fun) = (self.rs(), self.rt(), self.rd(), self.sa(), self.c(5, 0));
         if fmt < 8 {
@@ -223,7 +284,8 @@ impl V<'_> {
                     let v = self.junta(&[a, v]);
                     self.pon(Reg::v(fs as u8, false), v);
                 }
-                _ => return self.no("registro de control de coma flotante"),
+                2 | 6 => return self.control(ft, fs, fmt == 6),
+                _ => return self.no("sin asignar"),
             }
             return Ok(());
         }

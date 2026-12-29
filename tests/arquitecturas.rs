@@ -2,6 +2,9 @@
 //! Y lo mismo con la imagen de memoria del programa, sin formato que diga nada de ella.
 use leviathan::{analisis::Control, bruto::{envolver, Bruto, Maquina}, ficha, identificar::{identificar_bytes, Clase}, nativo::decompilar, verificar::{Nivel, Opciones}};
 
+#[path = "../crates/lev-nucleo/tests/comun/enlazar.rs"]
+mod enlazar;
+
 const FUENTE: &str = include_str!("../crates/lev-nucleo/tests/comun/propio.c");
 
 /// Funciones y las que no llegan a N2; ninguna puede ser incorrecta.
@@ -18,17 +21,29 @@ fn contar(que: &str, b: &[u8]) -> (Vec<String>, Vec<String>) {
 }
 
 fn compilar(destino: &[&str], extra: &[&str]) -> Vec<u8> {
+    // clang no trae m68k: los objetos están hechos (véase `a_mano.s`).
+    if destino == ["m68k"] {
+        let o: &[u8] = if extra.is_empty() { include_bytes!("../crates/lev-nucleo/tests/comun/m68k/propio-O2.o") } else { include_bytes!("../crates/lev-nucleo/tests/comun/m68k/propio-sin-tablas.o") };
+        return enlazar::enlazar(o.to_vec());
+    }
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("p.c"), FUENTE).unwrap();
+    // `lld` no enlaza SPARC de 32 bits.
+    let aparte = destino[0].starts_with("--target=sparc-");
     let r = std::process::Command::new("clang").current_dir(d.path()).args(destino).args(extra)
-        .args(["-O2", "-nostdlib", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-vectorize", "-fno-slp-vectorize", "-fuse-ld=lld", "-static", "-o", "p", "p.c"]).output().expect("hace falta clang");
+        .args(["-O2", "-nostdlib", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-vectorize", "-fno-slp-vectorize", if aparte { "-c" } else { "-fuse-ld=lld" }, "-static", "-o", "p", "p.c"]).output().expect("hace falta clang");
     assert!(r.status.success(), "{destino:?}: {}", String::from_utf8_lossy(&r.stderr));
-    std::fs::read(d.path().join("p")).unwrap()
+    let b = std::fs::read(d.path().join("p")).unwrap();
+    if aparte { enlazar::enlazar(b) } else { b }
 }
 
 /// En x86-64 LLVM desenrolla `copia` y `hash`, con más fronteras que no se notan; y el verificador deja en N1 lo que recibe
 /// un real por la pila, como `muchosf`. En PowerPC de 32 bits, `real` convierte un entero en el registro de los resultados enteros.
 const X64: [&str; 3] = ["copia", "hash", "muchosf"];
+
+/// LLVM no hace tablas de saltos para SPARC, y sus comparaciones tienen lados que no se alcanzan nunca. En 32 bits los reales
+/// llegan en registros enteros, y para compararlos `cmpf` usa el de los resultados reales; en m68k, también.
+const SPARC: [&str; 2] = ["elige", "busca"];
 
 fn comprueba(maquina: Maquina, destino: &[&str]) {
     let b = compilar(destino, &[]);
@@ -44,7 +59,7 @@ fn comprueba(maquina: Maquina, destino: &[&str]) {
     }
     // `llama` va a un puntero cualquiera, `_start` no termina, y la frontera de los bucles de `fact` y `fbucle` no se nota: una
     // vuelta más multiplica por 1, o no acaba. Todas las demás tienen que llegar a N2.
-    let sobran: Vec<_> = faltan.iter().filter(|n| !["llama", "_start", "fact", "fbucle"].contains(&n.as_str()) && !(maquina == Maquina::X86_64 && X64.contains(&n.as_str()) || maquina == Maquina::Ppc32 && *n == "real")).collect();
+    let sobran: Vec<_> = faltan.iter().filter(|n| !["llama", "_start", "fact", "fbucle"].contains(&n.as_str()) && !(maquina == Maquina::X86_64 && X64.contains(&n.as_str()) || maquina == Maquina::Ppc32 && *n == "real") && !(matches!(maquina, Maquina::Sparc32 | Maquina::Sparc64) && SPARC.contains(&n.as_str()) || matches!(maquina, Maquina::Sparc32 | Maquina::M68k) && *n == "cmpf")).collect();
     assert!(nombres.len() >= 21 && sobran.is_empty(), "{que}: no llegan a N2 {sobran:?}");
 
     // La imagen de memoria, como en un volcado. Todo en ella se puede escribir, así que una tabla de saltos no se da por
@@ -87,6 +102,12 @@ fn mips32() { comprueba(Maquina::Mips32, &[&["--target=mips-linux-gnu", "-march=
 fn mips64el() { comprueba(Maquina::Mips64el, &[&["--target=mips64el-linux-gnuabi64", "-march=mips64r2"], &SIN_GOT[..]].concat()) }
 #[test]
 fn mips64() { comprueba(Maquina::Mips64, &[&["--target=mips64-linux-gnuabi64", "-march=mips64r2"], &SIN_GOT[..]].concat()) }
+#[test]
+fn sparc32() { comprueba(Maquina::Sparc32, &["--target=sparc-linux-gnu", "-fno-pic"]) }
+#[test]
+fn sparc64() { comprueba(Maquina::Sparc64, &["--target=sparcv9-linux-gnu", "-fno-pic"]) }
+#[test]
+fn m68k() { comprueba(Maquina::M68k, &["m68k"]) }
 /// Sin esto, LLVM hace el `switch` con comparaciones, algunas imposibles de cumplir.
 const TABLAS: [&str; 2] = ["-mllvm", "-ppc-min-jump-table-entries=4"];
 #[test]

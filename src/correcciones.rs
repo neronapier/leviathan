@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 pub const ARCHIVO: &str = "correcciones.json";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -91,6 +91,10 @@ pub struct Correcciones {
     pub version: u32,
     /// Huella del contenido -> lo corregido en ese programa.
     pub programas: BTreeMap<String, DePrograma>,
+    /// Huella del contenido -> nombres en un programa de Java, .NET, Python, Lua, JavaScript o WebAssembly: la identidad en el
+    /// grafo (`t@`, `f@`, `k@`, `d@`), o `v@<función>|<variable>`, -> el nombre nuevo.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub gestionados: BTreeMap<String, lev_comun::Pedidos>,
 }
 
 pub fn id_funcion(d: u64) -> String { format!("f@{d:x}") }
@@ -149,8 +153,22 @@ impl Correcciones {
             p.tipos.retain(|_, t| t.nombre.is_some() || !t.campos.is_empty());
         }
         self.programas.retain(|_, p| *p != DePrograma::default());
+        self.gestionados.retain(|_, p| !p.is_empty());
     }
 
+    /// Nombra algo de un programa gestionado. Un nombre vacío devuelve el que tenía. Si se puede poner lo dice el motor.
+    pub fn nombrar_gestionado(&mut self, huella: &str, id: &str, n: &str) -> Result<(), String> {
+        if n.len() > 200 { return Err("El nombre es demasiado largo.".into()) }
+        let m = self.gestionados.entry(huella.into()).or_default();
+        if n.is_empty() { m.remove(id); } else { m.insert(id.into(), n.into()); }
+        self.limpiar();
+        Ok(())
+    }
+    /// La identidad de una variable que se ve con ese nombre: si ya se cambió, la que tenía.
+    pub fn id_variable(&self, huella: &str, funcion: &str, nombre: &str) -> String {
+        use lev_comun::grafo::renombrar::{de_local, local};
+        self.gestionados.get(huella).and_then(|m| m.iter().find(|(i, n)| *n == nombre && de_local(i).is_some_and(|x| x.0 == funcion))).map_or_else(|| local(funcion, nombre), |x| x.0.clone())
+    }
     /// Un nombre vacío devuelve el del archivo.
     pub fn nombrar(&mut self, p: &Programa, d: u64, n: &str) -> Result<(), String> {
         let f = p.funciones.iter().find(|f| f.dir == d).ok_or("Ahí no empieza ninguna función.")?;

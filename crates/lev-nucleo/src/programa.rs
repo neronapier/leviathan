@@ -29,6 +29,11 @@ pub struct Resumen {
     pub puestos: Vec<(u64, u8, bool)>,
     pub fija_segundo: bool,
     pub pisa_real: bool,
+    pub ambigua: bool,
+    /// Funciones cuyo resultado deja pasar al volver.
+    pub pasa: Vec<u64>,
+    /// Funciones tras las que lee un registro de retorno que ellas no tocan.
+    pub recoge: Vec<u64>,
     pub niega: Vec<(u8, Option<Vec<(u64, u8)>>)>,
 }
 /// `None` si no se puede construir.
@@ -38,7 +43,7 @@ pub fn resumir(e: &dyn Entorno, d: u64, nombre: String) -> Option<Resumen> {
         Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
         _ => None,
     }).collect();
-    Some(Resumen { zona: f.toma_zona(), firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, real: f.real, quiza: f.quiza, puestos: f.puestos, fija_segundo: f.fija_segundo, pisa_real: f.pisa_real, niega: f.niega })
+    Some(Resumen { zona: f.toma_zona(), firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, real: f.real, quiza: f.pasa_hasta, puestos: f.puestos, fija_segundo: f.fija_segundo, pisa_real: f.pisa_real, ambigua: f.ambigua, pasa: f.pasa, recoge: f.recoge, niega: f.niega })
 }
 
 /// Deduce las firmas de todas las funciones hasta que dejan de cambiar. Devuelve las rondas.
@@ -71,6 +76,8 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
     // Go: registros que cada función no puede devolver, y los que ya se sabe que no devuelve.
     let mut niegan: FxHashMap<u64, Vec<(u8, Option<Vec<(u64, u8)>>)>> = FxHashMap::default();
     let mut negados: FxHashSet<(u64, u8)> = FxHashSet::default();
+    // Funciones que quizá devuelvan un parámetro suyo, o lo que otra les deje.
+    let mut dudosas: FxHashMap<u64, Dudosa> = FxHashMap::default();
     let mut pend: Vec<u64> = dirs.to_vec();
     for ronda in 1..=RONDAS {
         let res: Vec<_> = pend.par_iter().with_max_len(1).map(|&d| (d, resumen(d))).collect();
@@ -79,13 +86,14 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         let mut cambian: Vec<u64> = vec![];
         let mut fs = firmas.write().unwrap();
         for (d, r) in res {
-            let nueva = r.map(|Resumen { firma: mut f, zona, llama, retornos_usados: ret, real, quiza, puestos: pone, fija_segundo: segundo, pisa_real: pisa, niega: no }| {
+            let nueva = r.map(|Resumen { firma: mut f, zona, llama, retornos_usados: ret, real, quiza, puestos: pone, fija_segundo: segundo, pisa_real: pisa, ambigua, pasa, recoge, niega: no }| {
                 reales.insert(d, real);
                 let marca = zona.then(|| Firma { nombre: String::new(), params: vec![], ret: Ret::Desconocido, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false });
                 if match marca { Some(m) => fs.insert(d | ZONA, m).is_none(), None => ronda <= 8 && fs.remove(&(d | ZONA)).is_some() } { cambian.push(d); }
                 if quiza > 0 { quizas.insert(d, quiza); }
                 if pone.is_empty() { puestos.remove(&d); } else { puestos.insert(d, pone); }
                 llamadas.insert(d, llama.clone());
+                dudosas.insert(d, Dudosa { ambigua, pasa, recoge, llama: llama.clone() });
                 if no.is_empty() { niegan.remove(&d); } else { niegan.insert(d, no); }
                 if segundo { fijan.insert(d); } else { fijan.remove(&d); }
                 if pisa { pisan.insert(d); } else { pisan.remove(&d); }
@@ -148,7 +156,7 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                 pasan.extend(mas);
             }
             let da_real = |x: &u64| pasan.contains(x) || !pisan.contains(x) && reales.get(x).is_none_or(|r| r.0 != Real::Ajeno);
-            for (x, r) in votos.values().flatten().filter(|(x, r)| e.convenio_de(*x).go.is_none() && match r { Ret::Desconocido => fijan.contains(x), Ret::Flotante(_) | Ret::ParFlot => da_real(x), _ => true }) {
+            for (x, r) in votos.values().flatten().filter(|(x, r)| e.convenio_de(*x).go.is_none() && match r { Ret::Desconocido => fijan.contains(x), Ret::Flotante(_) | Ret::ParFlot => da_real(x), Ret::Real80 if e.convenio_de(*x).copia_ent().is_some() => !pisan.contains(x), _ => true }) {
                 let c = cuenta.entry(*x).or_default();
                 match r { Ret::Flotante(_) => c.0 += 1, Ret::Par | Ret::Desconocido => c.2 += 1, Ret::Real80 => c.3 += 1, Ret::ParFlot => c.4 += 1, _ => c.1 += 1 }
             }
@@ -248,8 +256,62 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         if std::env::var("LEV_RONDAS").is_ok() { eprintln!("ronda {ronda}: {} cambian, {} siguen, {} exigidas", cambian.len(), sig.len(), rehacer.len()); }
         pend = dirs.iter().copied().filter(|d| sig.contains(d)).collect();
         if pend.is_empty() {
-            return ronda;
+            // Las que nada aclara devuelven lo que dejan en el registro; las demás se rehacen con eso.
+            pend = aclara(e, &dudosas, exigidos);
+            if pend.is_empty() { return ronda }
         }
     }
+    aclara(e, &dudosas, exigidos);
     RONDAS
+}
+
+struct Dudosa {
+    ambigua: bool,
+    pasa: Vec<u64>,
+    recoge: Vec<u64>,
+    llama: Vec<u64>,
+}
+/// Decide, con las firmas ya fijas, qué funciones que parecen no devolver nada lo son de verdad: aquellas cuyo resultado no
+/// recoge ninguna de las que la llaman, que tienen que verse todas. Devuelve las que siguen sin aclararse.
+fn aclara(e: &dyn Entorno, fs: &FxHashMap<u64, Dudosa>, exigidos: &RwLock<FxHashMap<u64, Ret>>) -> Vec<u64> {
+    let mut llaman: FxHashMap<u64, Vec<u64>> = FxHashMap::default();
+    let mut pasan: FxHashMap<u64, Vec<u64>> = FxHashMap::default();
+    for (d, f) in fs {
+        // Lo que haga ella misma con su resultado no dice nada.
+        f.llama.iter().filter(|x| *x != d).for_each(|x| llaman.entry(*x).or_default().push(*d));
+        f.pasa.iter().filter(|x| *x != d).for_each(|x| pasan.entry(*x).or_default().push(*d));
+    }
+    // Las que tienen la duda y, tras ellas, las que dejan pasar su resultado.
+    let mut ex = exigidos.write().unwrap();
+    let mut pend: Vec<u64> = fs.iter().filter(|x| x.1.ambigua && !ex.contains_key(x.0)).map(|x| *x.0).collect();
+    let mut todas: FxHashSet<u64> = FxHashSet::default();
+    while let Some(d) = pend.pop() {
+        if todas.insert(d) {
+            pend.extend(pasan.get(&d).into_iter().flatten().filter(|x| !ex.contains_key(x)));
+        }
+    }
+    // Una deja pasar el resultado de otra: está claro el de esta cuando lo esté el de aquella.
+    let mut faltan: FxHashMap<u64, usize> = todas.iter().map(|d| (*d, pasan.get(d).map_or(0, |v| v.iter().filter(|x| todas.contains(x)).count()))).collect();
+    let recogidas: FxHashSet<u64> = fs.iter().flat_map(|(d, f)| f.recoge.iter().filter(move |x| *x != d)).copied().collect();
+    let vista = |d: &u64| !e.exportada(*d) && !recogidas.contains(d) && llaman.contains_key(d);
+    let mut pend: Vec<u64> = todas.iter().filter(|d| faltan[d] == 0 && vista(d)).copied().collect();
+    let mut claras: FxHashSet<u64> = FxHashSet::default();
+    while let Some(d) = pend.pop() {
+        if !claras.insert(d) { continue }
+        for x in fs[&d].pasa.iter().filter(|x| **x != d) {
+            if let Some(n) = faltan.get_mut(x) {
+                *n -= 1;
+                if *n == 0 && vista(x) { pend.push(*x) }
+            }
+        }
+    }
+    let mut quedan = vec![];
+    for d in todas {
+        if claras.contains(&d) { if fs[&d].ambigua { ex.insert(d, Ret::Nada); } } else {
+            ex.insert(d, Ret::Desconocido);
+            quedan.push(d);
+        }
+    }
+    quedan.sort_unstable();
+    quedan
 }

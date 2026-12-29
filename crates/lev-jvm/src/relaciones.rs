@@ -7,6 +7,7 @@ use lev_comun::grafo::{lugares::{declaraciones, Buscado}, Certeza, Clase as Que,
 use lev_comun::Archivo;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
+use crate::renombrar::Mapa;
 use std::sync::Arc;
 
 /// Algo que nombra una instrucción.
@@ -98,7 +99,9 @@ impl<'a> Vista<'a> {
 }
 
 /// `raiz_de`: la clase cuyo archivo contiene a otra.
-pub fn grafo(cs: &[Clase]) -> (Obra, HashMap<Nom, Vec<Buscado>>) {
+///
+/// Las identidades salen de los nombres que trae el programa; lo que se lee, de los que haya puesto el usuario.
+pub fn grafo(cs: &[Clase], nuevos: &Mapa) -> (Obra, HashMap<Nom, Vec<Buscado>>) {
     let mut o = Obra::default();
     let mut vista = Vista { cs, clase: HashMap::with_capacity(cs.len()), metodo: HashMap::new(), campo: HashMap::new() };
     for (k, c) in cs.iter().enumerate() { vista.clase.entry(&c.nombre.0).or_insert(k); }
@@ -111,10 +114,14 @@ pub fn grafo(cs: &[Clase]) -> (Obra, HashMap<Nom, Vec<Buscado>>) {
         let (mut partes, mut x, mut y) = (vec![], c, k);
         for _ in 0..64 {
             let Some((p, n)) = fuera(x).and_then(|n| vista.clase.get(&*n).copied()).filter(|p| *p != y).zip(Some(x.info_interna().and_then(|i| i.simple.clone()))) else { break };
-            partes.push(n.map_or_else(|| x.nombre.rsplit('$').next().unwrap_or("").to_string(), |n| n.to_string()));
+            let otro = nuevos.clase(&x.nombre);
+            partes.push(match n {
+                Some(n) if otro == x.nombre.0 => n.to_string(),
+                _ => otro.rsplit('$').next().unwrap_or("").to_string(),
+            });
             (x, y) = (&cs[p], p);
         }
-        partes.push(x.nombre.rsplit('/').next().unwrap_or("").into());
+        partes.push(nuevos.clase(&x.nombre).rsplit('/').next().unwrap_or("").into());
         partes.reverse();
         leido.push((partes.join("."), y));
     }
@@ -137,17 +144,19 @@ pub fn grafo(cs: &[Clase]) -> (Obra, HashMap<Nom, Vec<Buscado>>) {
         let rodea = leido[k].0.strip_suffix(&simple).map_or("", |s| s.trim_end_matches('.')).to_string();
         mios.push(Buscado { clase: rodea, nombre: simple.clone(), params: NADA, nodo: nc[k] });
         for f in &c.campos {
-            let n = o.nodo(Que::Campo, &format!("k@{}.{}", punto(&c.nombre), f.nombre), &format!("{nom}.{}", f.nombre));
+            let nuevo = nuevos.campo(&c.nombre, &f.nombre);
+            let n = o.nodo(Que::Campo, &format!("k@{}.{}", punto(&c.nombre), f.nombre), &format!("{nom}.{nuevo}"));
             o.contiene(nc[k], n, Fuente::Formato);
             vista.campo.entry((k, &f.nombre)).or_insert(fs.len() as u32);
-            mios.push(Buscado { clase: leido[k].0.clone(), nombre: f.nombre.to_string(), params: NADA, nodo: n });
+            mios.push(Buscado { clase: leido[k].0.clone(), nombre: nuevo.to_string(), params: NADA, nodo: n });
             fs.push((k, f, n));
         }
         for m in &c.metodos {
-            let n = o.nodo(Que::Funcion, &format!("f@{}.{}{}", punto(&c.nombre), m.nombre, m.desc), &format!("{nom}.{}", m.nombre));
+            let nuevo = nuevos.metodo(&c.nombre, &m.nombre, &m.desc);
+            let n = o.nodo(Que::Funcion, &format!("f@{}.{}{}", punto(&c.nombre), m.nombre, m.desc), &format!("{nom}.{nuevo}"));
             o.contiene(nc[k], n, Fuente::Formato);
             vista.metodo.entry((k, &m.nombre, &m.desc)).or_insert(ms.len() as u32);
-            mios.push(Buscado { clase: leido[k].0.clone(), nombre: if &*m.nombre == "<init>" { simple.clone() } else { m.nombre.to_string() }, params: m.tipo.args.len() as u32, nodo: n });
+            mios.push(Buscado { clase: leido[k].0.clone(), nombre: if &*m.nombre == "<init>" { simple.clone() } else { nuevo.to_string() }, params: m.tipo.args.len() as u32, nodo: n });
             if m.es(acc::NATIVE) {
                 let corto = format!("Java_{}_{}", jni(&c.nombre), jni(&m.nombre));
                 let largo = format!("{corto}__{}", jni(m.desc.trim_start_matches('(').split(')').next().unwrap_or("")));

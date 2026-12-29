@@ -5,7 +5,7 @@ use crate::mips::Modo;
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32, Arm32, Mips(Modo), Ppc(crate::ppc::Modo) }
+pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32, Arm32, Mips(Modo), Ppc(crate::ppc::Modo), Sparc(crate::sparc::Modo), M68k }
 impl Arq {
     pub fn es_x86(self) -> bool {
         matches!(self, Arq::X64 | Arq::X86)
@@ -311,6 +311,40 @@ const ELFV2: Convenio = Convenio {
 pub static PPC64LE: Convenio = ELFV2;
 pub static PPC64: Convenio = Convenio { arq: Arq::Ppc(crate::ppc::Modo { x64: true, mayor: true }), ..ELFV2 };
 
+// SPARC: g1-g5, o0-o5, o7, Y, las condiciones y todos los reales; g6 y g7 son del sistema. `save` y `restore` conservan los
+// locales y los de entrada.
+const VOL_SPARC: [Reg; 69] = une::<12, 57, 69>(une::<5, 7, 12>(seguidos(65, 1), une::<6, 1, 7>(seguidos(72, 1), [Reg(79)])),
+    une::<4, 53, 57>(BANDERAS_ARM, une::<17, 36, 53>(seguidos(160, 1), une::<4, 32, 36>(crate::sparc::XCC, seguidos(96, 2)))));
+/// V8: los reales también viajan como enteros, y al pie de cada marco hay sitio para una ventana, la dirección de la
+/// estructura que se devuelve y los seis primeros argumentos.
+pub static SPARC32: Convenio = SPARC;
+const SPARC: Convenio = Convenio {
+    arq: Arq::Sparc(crate::sparc::Modo { x64: false, v9: true }), ptr: 32,
+    enteros: &seguidos::<6>(72, 1), fijos: 6, flotantes: &[],
+    ent: Reg(72), seg: Reg(73), flot: Some(Reg(96)), sp: Reg(78), enlace: Some(Reg(79)),
+    volatiles: &VOL_SPARC, guardados: &une::<1, 16, 17>([Reg(79)], seguidos(80, 1)),
+    ret_pila: 0, pila0: 92, hueco: 4, comunes: false, al: false, var_pila: false, canario: Some((Reg(71), 0x14)),
+    corto: Corto::Ceros, encajado: false, var_entera: true, hilo: Some(Reg(71)), go: None,
+};
+/// V9: cada posición tiene un solo registro, y un `float` va en la segunda mitad del suyo. Los reales de la séptima posición
+/// en adelante, que también van en registros, no se siguen.
+pub static SPARC64: Convenio = Convenio {
+    arq: Arq::Sparc(crate::sparc::Modo { x64: true, v9: true }), ptr: 64, flotantes: &seguidos::<6>(96, 2),
+    pila0: 176, hueco: 8, comunes: true, canario: Some((Reg(71), 0x28)), corto: Corto::Signo, ..SPARC
+};
+
+/// m68k: argumentos en la pila, como en x86 de 32 bits; a1 lleva la dirección de la estructura que se devuelve. Los reales se
+/// devuelven en fp0.
+pub static M68K: Convenio = Convenio {
+    arq: Arq::M68k, ptr: 32,
+    enteros: &[Reg(73)], fijos: 0, flotantes: &[],
+    ent: Reg(64), seg: Reg(65), flot: None, sp: Reg(79), enlace: None,
+    volatiles: &une::<9, 8, 17>(une::<4, 5, 9>([Reg(64), Reg(65), Reg(72), Reg(73)], BANDERAS), une::<4, 4, 8>([Reg(160), Reg(161), Reg(168), Reg(169)], seguidos(186, 1))),
+    guardados: &une::<11, 12, 23>(une::<6, 5, 11>(seguidos(66, 1), seguidos(74, 1)), une::<6, 6, 12>(seguidos(162, 1), seguidos(170, 1))),
+    ret_pila: 4, pila0: 4, hueco: 4, comunes: false, al: false, var_pila: true, canario: None, go: None,
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
+};
+
 // ABIInternal de Go (cmd/compile/abi-internal.md). Los registros fijos (gorrutina, contexto y marco) van detrás de los
 // de argumentos: solo cuentan si la función los lee.
 const GO64_ENT: [Reg; 12] = [Reg::RAX, Reg::RBX, Reg::RCX, Reg::RDI, Reg::RSI, Reg(8), Reg(9), Reg(10), Reg(11), Reg::RDX, Reg(14), Reg::MARCO];
@@ -365,7 +399,16 @@ pub static GO_ARM64_BARRERA: Convenio = Convenio {
 impl Convenio {
     /// ¿Va primero en memoria el byte de más peso?
     pub fn mayor(&self) -> bool {
-        matches!(self.arq, Arq::Mips(Modo { mayor: true, .. }) | Arq::Ppc(crate::ppc::Modo { mayor: true, .. }))
+        matches!(self.arq, Arq::Mips(Modo { mayor: true, .. }) | Arq::Ppc(crate::ppc::Modo { mayor: true, .. }) | Arq::Sparc(_) | Arq::M68k)
+    }
+    /// ¿Se devuelve un `float` en la mitad alta del registro de los reales?
+    pub fn real_alto(&self) -> bool {
+        matches!(self.arq, Arq::Sparc(_))
+    }
+    /// ¿Es volver ir a `a`, con lo que había al entrar en el registro de enlace? En SPARC contiene la dirección de la llamada:
+    /// se vuelve detrás de su ranura, o de la palabra que dice cuánto ocupa la estructura devuelta.
+    pub fn es_vuelta(&self, enlace: u64, a: u64) -> bool {
+        if matches!(self.arq, Arq::Sparc(_)) { matches!(a.wrapping_sub(enlace) & masc(self.ptr), 8 | 12) } else { a == enlace }
     }
     /// Desplazamiento, dentro de un dato de `n` bytes, de los `k` que empiezan en el byte `o`: en bits, desde el de menos peso.
     pub fn bits_en(&self, n: i64, o: i64, k: i64) -> i64 {
@@ -400,11 +443,25 @@ impl Convenio {
     /// Dónde puede haber ya parámetros en la pila. En ELFv2 una función local puede recibirlos en la zona que el convenio
     /// guarda para los registros: LLVM no la reserva si no hace falta.
     pub fn pila_local(&self) -> i64 {
-        if matches!(self.arq, Arq::Ppc(m) if m.x64) { 32 } else { self.pila0 }
+        match self.arq {
+            Arq::Ppc(m) if m.x64 => 32,
+            // La dirección donde se devuelve una estructura o un real de 128 bits es un parámetro más, delante de todos.
+            Arq::Sparc(m) if !m.x64 => 64,
+            _ => self.pila0,
+        }
     }
-    /// ¿Se devuelven valores por la pila de la x87? Los `long double` de System V y todo flotante en 32 bits.
+    /// ¿Se devuelven valores de 80 bits en ST(0)? Los `long double` de System V y todo flotante en 32 bits. En m68k, fp0
+    /// ocupa el mismo sitio, aunque no sea una pila: está «lleno» si la función lo ha escrito.
     pub fn x87(&self) -> bool {
-        matches!(self.arq, Arq::X64 | Arq::X86) && !self.comunes
+        self.st() && !self.comunes
+    }
+    /// ¿Tiene registros de coma flotante de 80 bits?
+    pub fn st(&self) -> bool {
+        self.arq.es_x86() || self.arq == Arq::M68k
+    }
+    /// Registro en el que también se devuelve el resultado entero: en m68k los punteros van en a0, y en d0 por si acaso.
+    pub fn copia_ent(&self) -> Option<Reg> {
+        (self.arq == Arq::M68k).then_some(Reg(72))
     }
     /// ¿Puede esta función dejar un valor en ST(0)? Si no se sabe, sí: quien lo use lo dirá.
     pub fn deja_st0(&self, f: Option<&Firma>) -> bool {
@@ -419,12 +476,14 @@ impl Convenio {
     }
     /// ¿Es un registro de uso general? Los de ARM64 y RISC-V comparten números con los YMM.
     pub fn es_general(&self, r: Reg) -> bool {
-        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0), Arq::Arm32 => (64..79).contains(&r.0), Arq::Mips(_) => (65..96).contains(&r.0), Arq::Ppc(_) => (64..96).contains(&r.0) }
+        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0), Arq::Arm32 => (64..79).contains(&r.0), Arq::Mips(_) | Arq::Sparc(_) => (65..96).contains(&r.0), Arq::Ppc(_) => (64..96).contains(&r.0), Arq::M68k => (64..80).contains(&r.0) }
     }
 }
 
 /// NOP de Thumb. Con ella se guardan también los de 16 bits, que en RISC-V son otra cosa.
 const NOP_THUMB: u32 = 0xf3af_8000;
+/// NOP de m68k, repetida: sola se confundiría con una de RISC-V.
+const NOP_M68K: u32 = 0x4e71_4e71;
 /// Instrucción descodificada.
 #[derive(Clone, Copy, Debug)]
 pub enum Instr {
@@ -450,7 +509,7 @@ impl Instr {
                     _ => false,
                 },
             // Los valores no se confunden entre arquitecturas: los de una no existen en las otras.
-            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13 | 0xe1a0_0000 | 0xe320_f000 | 0x6000_0000 | NOP_THUMB | 0, 4) | (1 | NOP_THUMB, 2)),
+            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13 | 0xe1a0_0000 | 0xe320_f000 | 0x6000_0000 | 0x0100_0000 | NOP_THUMB | 0, 4) | (1 | NOP_THUMB | NOP_M68K, 2)),
         }
     }
     /// ¿Es de las que usan la pila por definición (`push`, `call`...)?
@@ -527,6 +586,24 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
             }
             Ok((ps, Instr::Fija(d, p, 4)))
         }
+        Arq::Sparc(m) => {
+            let n = crate::sparc::largo(cod, m).ok_or_else(|| NoEsCodigo(format!("instrucción inválida en 0x{d:x}")))?;
+            let p = crate::sparc::palabra(cod, 0).unwrap_or(0);
+            // Una palabra a cero o el tamaño de una estructura detiene el programa.
+            if p >> 22 == 0 { return Err(NoEsCodigo(format!("instrucción inválida en 0x{d:x}"))) }
+            let mut ps = crate::sparc::traducir(g, d, cod, m).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
+            if let Some(q) = ps.last_mut() { pide_pc_sparc(e, g, d, q) }
+            Ok((ps, Instr::Fija(d, p, n)))
+        }
+        Arq::M68k => {
+            let bajo = |k| crate::m68k::palabra(cod, k).unwrap_or(0);
+            let p = if bajo(0) == 0x4e71 { NOP_M68K } else { bajo(0) << 16 | bajo(2) };
+            let (ps, n) = crate::m68k::traducir(g, d, cod).map_err(|x| match &*x.1 {
+                "sin asignar" | "instrucción incompleta" | "campo reservado" => NoEsCodigo(format!("instrucción inválida en 0x{d:x}")),
+                m => SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {m}")),
+            })?;
+            Ok((ps, Instr::Fija(d, p, n)))
+        }
         Arq::Mips(m) => {
             let n = crate::mips::largo(cod, m).ok_or_else(|| NoEsCodigo(format!("instrucción inválida en 0x{d:x}")))?;
             let ps = crate::mips::traducir_con(g, d, cod, m, true).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
@@ -594,6 +671,20 @@ fn destino_ppc(e: &dyn Entorno, g: &mut Grafo, d: u64, q: &mut Paso, m: crate::p
         _ => {}
     }
 }
+/// `__sparc_get_pc_thunk`: suma a un registro la dirección de la llamada. Se hace aquí mismo, como si no se llamara.
+fn pide_pc_sparc(e: &dyn Entorno, g: &mut Grafo, d: u64, q: &mut Paso) {
+    let Fin::Llama { a, vuelve } = q.fin else { return };
+    let Some(r) = g.constante(a).and_then(|a| e.codigo(a)).and_then(crate::sparc::suma_pc) else { return };
+    let r = Reg::x(r);
+    let v = q.regs.iter().find(|x| x.0 == r).map_or_else(|| g.reg(r), |x| x.1);
+    let w = e.convenio().ptr;
+    let (v, k) = (g.un(U::Trunc, v, w), g.k(d & masc(w), w));
+    let v = g.bin(B::Add, v, k);
+    let v = g.un(U::Zext, v, 64);
+    q.regs.retain(|x| x.0 != r);
+    q.regs.push((r, v));
+    q.fin = Fin::Sigue(Destino(vuelve, 0));
+}
 /// El código independiente de la posición de 32 bits averigua su dirección con `call` a la instrucción
 /// siguiente, o a una función que solo copia la dirección de retorno en un registro.
 fn pide_pc(e: &dyn Entorno, g: &mut Grafo, i: &Instruction) -> Option<Paso> {
@@ -633,7 +724,7 @@ mod pruebas {
     }
     #[test]
     fn volatiles_y_guardados_no_se_cruzan() {
-        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &GO_X64, &GO_X64_PILA, &GO_X64_BARRERA, &GO_ARM64, &GO_ARM64_PILA, &GO_ARM64_BARRERA, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE, &PPC32, &PPC64, &PPC64LE].into_iter().chain(&MIPS32).chain(&MIPS64).enumerate() {
+        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &GO_X64, &GO_X64_PILA, &GO_X64_BARRERA, &GO_ARM64, &GO_ARM64_PILA, &GO_ARM64_BARRERA, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE, &PPC32, &SPARC32, &SPARC64, &M68K, &PPC64, &PPC64LE].into_iter().chain(&MIPS32).chain(&MIPS64).enumerate() {
             let v = Regs::de(c.volatiles);
             let mut vistos = Regs::default();
             for r in c.volatiles {
