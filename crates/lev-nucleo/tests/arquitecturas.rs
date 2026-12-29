@@ -9,6 +9,7 @@ use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}}
 
 const FUENTE: &str = include_str!("comun/propio.c");
 const SOLAPES: &str = include_str!("comun/solapes.c");
+const TABLA_GOT: &str = include_str!("comun/tabla_got.c");
 const DIVISION: &str = include_str!("comun/division.c");
 /// Mutantes que se prueban por función. Se sabe que escapa leer un elemento antes o después de una tabla (`busca`): solo se
 /// nota si ese vecino vale lo que se busca, y las lecturas que hace solo el C no se siguen.
@@ -168,4 +169,10 @@ fn solapes_arm64() {
 #[test]
 fn solapes_riscv64() {
     comprueba_con(SOLAPES, usize::MAX, &["--target=riscv64-linux-gnu", "-march=rv64gc", "-mabi=lp64d"], &["_start", "copia", "atras"]);
+}
+/// Proponer que un puntero caiga en la tabla de direcciones daría por incorrecto un C que está bien.
+#[test]
+fn tabla_got() {
+    comprueba_con(TABLA_GOT, usize::MAX, &["--target=powerpc-linux-gnu", "-fPIC", "-Wl,-Bsymbolic", "-shared"], &["_start"]);
+    comprueba_con(TABLA_GOT, usize::MAX, &["--target=mipsel-linux-gnu", "-march=mips32r2"], &["_start"]);
 }
