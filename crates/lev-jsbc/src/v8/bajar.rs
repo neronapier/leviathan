@@ -115,6 +115,13 @@ impl B<'_> {
     fn casa(&self, k: usize, p: &'static str, e: Option<&Casado>) -> Option<Casado> { casa(self.ar, self.c, k, p, e) }
 
     /// Busca las secuencias conocidas. Si algo de un iterador no encaja, la función entera se baja literalmente.
+    /// Apunta, con la traza, qué secuencia no encaja.
+    fn pide<T>(&self, _k: usize, _n: u32, o: Option<T>) -> Option<T> {
+        #[cfg(feature = "traza")]
+        if o.is_none() { eprintln!("plantilla {_n} en {}", self.pos(_k)) }
+        o
+    }
+
     fn plantillas(&self) -> Option<FxHashMap<usize, Hallada>> {
         let ins = &self.c.ins;
         let mut r: FxHashMap<usize, Hallada> = FxHashMap::default();
@@ -127,12 +134,12 @@ impl B<'_> {
             let mut pon = |que: Plantilla, copias: Vec<(i32, i32)>, tras: Vec<(i32, i32)>, sigue: u32, hasta: usize| { r.insert(k, Hallada { que, copias, tras, sigue, hasta }); hasta };
             let asinc = op == "GetNamedProperty";
             if op == "GetIterator" || asinc && self.ar.m.raiz_de(self.con(ins[k].a[1])) == "async_iterator_symbol" {
-                let a = (if asinc { ABRE_ASINC } else { ABRE }).iter().find_map(|p| self.casa(k, p, None))?;
+                let a = self.pide(k, 1, (if asinc { ABRE_ASINC } else { ABRE }).iter().find_map(|p| self.casa(k, p, None)))?;
                 // `yield*`: lo que sigue es siempre igual.
                 if let Some(q) = self.casa(a.sigue, "LdaUndefined;Star i;LdaZero;Star m;l> Ldar m;SwitchOnSmiNoFeedback _ #2 #1;CallProperty1 n it i _", Some(&a)) {
-                    let j = (q.sigue..ins.len()).find(|j| ins[*j].op == "JumpLoop" && ins[*j].salto(&self.c.constantes) == Some(Ok(q.a("l"))))?;
-                    let z = self.casa(j + 1, "GetNamedProperty _ 'value _;Star s;LdaSmi #1;TestReferenceEqual m;JumpIfFalse @z", Some(&q))?;
-                    let h = ins.iter().position(|i| i.pos == z.a("z"))?;
+                    let j = self.pide(k, 2, (q.sigue..ins.len()).find(|j| ins[*j].op == "JumpLoop" && ins[*j].salto(&self.c.constantes) == Some(Ok(q.a("l")))))?;
+                    let z = self.pide(k, 3, self.casa(j + 1, "GetNamedProperty _ 'value _;Star s;LdaSmi #1;TestReferenceEqual m;JumpIfFalse @z", Some(&q)))?;
+                    let h = self.pide(k, 4, ins.iter().position(|i| i.pos == z.a("z")))?;
                     k = pon(Plantilla::Delega { o: a.r("o"), v: z.r("s") }, par(&a).into_iter().chain(par(&q)).collect(), par(&z), z.a("z"), h);
                     continue;
                 }
@@ -141,7 +148,7 @@ impl B<'_> {
                     k = pon(Plantilla::Expande { o: a.r("o"), m: q.r("m"), i: q.r("i") }, par(&a).into_iter().chain(par(&q)).collect(), vec![], q.a("x"), q.sigue - 1);
                     continue;
                 }
-                let d = self.casa(a.sigue, "LdaFalse;Star d", Some(&a))?;
+                let d = self.pide(k, 5, self.casa(a.sigue, "LdaFalse;Star d", Some(&a)))?;
                 let mut e = d.clone();
                 e.copias.clear();
                 let h = d.sigue;
@@ -162,12 +169,14 @@ impl B<'_> {
                 }
                 if let Some((q, asinc)) = abiertos.iter().find(|x| x.0.r("d") == ins[k].a[0]).map(|x| (limpio(&x.0), x.1)) {
                     if let Some(z) = self.casa(k, if asinc { CIERRA_ASINC } else { CIERRA }, Some(&q)) {
+                        // Cerrado, sus registros quedan para otra cosa.
+                        abiertos.retain(|x| x.0.r("d") != q.r("d"));
                         k = pon(Plantilla::Cierra { it: q.r("it"), asinc }, par(&z), vec![], z.a("e"), z.sigue - 1);
                         continue;
                     }
-                    if asinc { return None }
-                    let s = self.casa(k, "Ldar d;JumpIfToBooleanTrue @x;LdaTrue;Star d", Some(&q))?;
-                    let u = self.casa(s.sigue, LLAMA, Some(&s))?;
+                    if asinc { return self.pide(k, 99, None) }
+                    let s = self.pide(k, 6, self.casa(k, "Ldar d;JumpIfToBooleanTrue @x;LdaTrue;Star d", Some(&q)))?;
+                    let u = self.pide(k, 7, self.casa(s.sigue, LLAMA, Some(&s)))?;
                     let (antes, medio) = (par(&s), par(&u));
                     if let Some(z) = self.casa(u.sigue, "GetNamedProperty r 'value _;Star r;LdaFalse;Star d;Ldar r;Jump @m;x> LdaUndefined;m> _", Some(&u)) {
                         k = pon(Plantilla::Toma { it: q.r("it"), si: None, usa: true }, antes.into_iter().chain(medio).chain(par(&z)).collect(), vec![], z.a("m"), z.sigue - 1);
@@ -177,7 +186,7 @@ impl B<'_> {
                         k = pon(Plantilla::Toma { it: q.r("it"), si: Some(z.a("m")), usa: true }, antes.into_iter().chain(medio).chain(par(&z)).collect(), vec![], z.a("x"), z.sigue - 1);
                         continue;
                     }
-                    let z = self.casa(u.sigue, "LdaFalse;Star d;x> _", Some(&u))?;
+                    let z = self.pide(k, 8, self.casa(u.sigue, "LdaFalse;Star d;x> _", Some(&u)))?;
                     k = pon(Plantilla::Toma { it: q.r("it"), si: None, usa: false }, antes.into_iter().chain(medio).chain(par(&z)).collect(), vec![], z.a("x"), z.sigue - 1);
                     continue;
                 }
@@ -190,9 +199,9 @@ impl B<'_> {
                 continue;
             }
             if op == "LdaTrue" && let Some(i1) = ins.get(k + 1) && i1.op == "Star" && let Some((q, asinc)) = abiertos.iter().find(|x| x.0.r("d") == i1.a[0]).map(|x| (limpio(&x.0), x.1)) {
-                let s = self.casa(k, "LdaTrue;Star d", Some(&q))?;
-                let u = if asinc { LLAMA_ASINC.iter().find_map(|p| self.casa(s.sigue, p, Some(&s))) } else { self.casa(s.sigue, LLAMA, Some(&s)) }?;
-                let z = self.casa(u.sigue, "GetNamedProperty r 'value _;Star v2;LdaFalse;Star d", Some(&u))?;
+                let s = self.pide(k, 9, self.casa(k, "LdaTrue;Star d", Some(&q)))?;
+                let u = self.pide(k, 10, if asinc { LLAMA_ASINC.iter().find_map(|p| self.casa(s.sigue, p, Some(&s))) } else { self.casa(s.sigue, LLAMA, Some(&s)) })?;
+                let z = self.pide(k, 11, self.casa(u.sigue, "GetNamedProperty r 'value _;Star v2;LdaFalse;Star d", Some(&u)))?;
                 k = pon(Plantilla::Paso { it: q.r("it"), v: Some(z.r("v2")), sale: u.a("x"), asinc }, par(&s).into_iter().chain(par(&u)).collect(), par(&z), self.pos(z.sigue), z.sigue);
                 continue;
             }

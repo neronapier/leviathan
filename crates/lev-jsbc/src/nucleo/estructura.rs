@@ -143,6 +143,8 @@ pub fn estructurar(c: &mut Cuerpo) -> Result<Vec<St>, String> {
     let mut cab: Vec<u32> = bucles.keys().copied().collect();
     cab.sort_by_key(|h| (std::cmp::Reverse(bucles[h].len()), rpo[*h as usize]));
 
+    // A lo que se llega pasando por un `finally` va después de él: solo puede entrar en la zona un valor fijo.
+    let antes_del_final = |h: u32, y: u32| !final_.contains(&h) || !pr[y as usize].iter().any(|p| matches!(b[*p as usize].fin, Fin::Sale(..))) || b[y as usize].ops.is_empty() && matches!(&b[y as usize].fin, Fin::Ret(e) if e.constante());
     // Zonas protegidas.
     let mut zonas: Vec<Cont> = vec![];
     let mut tareas: Vec<(FxHashSet<u32>, Vec<u32>)> = vec![((0..n as u32).collect(), vec![])];
@@ -171,7 +173,7 @@ pub fn estructurar(c: &mut Cuerpo) -> Result<Vec<St>, String> {
                     let mut p = vec![t];
                     while let Some(x) = p.pop() {
                         coste += 1;
-                        for y in sucs(&b[x as usize]) { if !r.contains(&y) && vale(y) && (conj.contains(&y) || inocuo(&b[y as usize])) { r.insert(y); p.push(y) } }
+                        for y in sucs(&b[x as usize]) { if !r.contains(&y) && vale(y) && (conj.contains(&y) || inocuo(&b[y as usize]) && antes_del_final(h, y)) { r.insert(y); p.push(y) } }
                     }
                     loop {
                         let antes = r.len();
@@ -247,6 +249,8 @@ pub fn estructurar(c: &mut Cuerpo) -> Result<Vec<St>, String> {
         // Manejador de una sola zona, colocado justo donde ella: su código va en el propio `catch`.
         let directo = exc == 1 && b.iter().all(|x| { let mut s = false; x.fin.sig(&mut |t| s |= t == y); !s })
             && en.get(&p).and_then(|v| v.get(k)).is_some_and(|&c| cont[c].man == Some(y));
+        #[cfg(feature = "traza")]
+        if !directo && final_.contains(&y) { let v = |s: &FxHashSet<u32>| { let mut v: Vec<u32> = s.iter().copied().collect(); v.sort_unstable(); v }; eprintln!("final {y} desde {p} orden {k}"); for (h, l) in &bucles { eprintln!("bucle {h} {:?}", v(l)) } for z in &cont { eprintln!("zona {:?} entrada {} {:?}", z.man, z.entrada, v(&z.dentro)) } crate::nucleo::finales::vuelca(b) }
         if !directo && final_.contains(&y) { return Err("`finally` fuera de su zona".into()) }
         if directo { en_linea.insert(y); } else { etiquetado[y as usize] = sube || exc > 0 || normales > 1 }
         hijos.entry((p, k)).or_default().push(y);
@@ -363,6 +367,24 @@ pub fn copiar_retornos(b: &mut Vec<Bloque>) {
 
 /// Mete en cada bucle las salidas que terminan por sí solas (`if (x) return y`), menos la principal.
 fn ampliar_bucles(b: &[Bloque], final_: &FxHashSet<u32>, bucles: &mut FxHashMap<u32, FxHashSet<u32>>, hij: &[Vec<u32>], pr: &[Vec<u32>], rpo: &[u32]) {
+    // Una zona protegida que empieza dentro del bucle se queda entera dentro, aunque desde ella se salga.
+    for (h, l) in bucles.iter_mut() {
+        let fuera = &b[*h as usize].man;
+        let mut zonas: FxHashSet<u32> = l.iter().flat_map(|x| b[*x as usize].man.iter().copied()).filter(|m| !fuera.contains(m) && final_.contains(m)).collect();
+        if zonas.is_empty() { continue }
+        let mut p: Vec<u32> = l.iter().copied().collect();
+        p.sort_unstable();
+        while let Some(x) = p.pop() {
+            b[x as usize].fin.sig(&mut |s| {
+                let q = &b[s as usize];
+                if !l.contains(&s) && q.man.iter().any(|m| zonas.contains(m)) && pr[s as usize].iter().all(|y| l.contains(y)) {
+                    l.insert(s);
+                    zonas.extend(q.man.iter().filter(|m| !fuera.contains(m) && final_.contains(m)));
+                    p.push(s);
+                }
+            });
+        }
+    }
     let mut cab: Vec<u32> = bucles.keys().copied().collect();
     cab.sort_by_key(|h| (bucles[h].len(), rpo[*h as usize]));
     let todos: Vec<(u32, FxHashSet<u32>)> = cab.iter().map(|h| (*h, bucles[h].clone())).collect();
@@ -396,12 +418,15 @@ fn ampliar_bucles(b: &[Bloque], final_: &FxHashSet<u32>, bucles: &mut FxHashMap<
         };
         let principal = if !hay_abierta && !cerradas.is_empty() { Some(quita_principal(&mut cerradas)) } else { None };
         // El código de un `finally` cuya zona está en el bucle va con ella, salvo que la zona abarque el bucle entero.
-        let mut finales = vec![];
+        let mut finales: Vec<Vec<u32>> = vec![];
         let mut abierta_f = false;
-        for s in sal.iter().filter(|s| final_.contains(s)) {
-            let dentro = |x: u32| l.contains(&x) || cerradas.iter().any(|c| c.contains(&x));
-            if !b.iter().enumerate().all(|(i, x)| !x.man.contains(s) || dentro(i as u32)) || l.iter().all(|x| b[*x as usize].man.contains(s)) { abierta_f |= !prueba(*s, &mut cerradas); continue }
-            let mut v = vec![*s];
+        // Primero los interiores: su código está en la zona de los de fuera.
+        let mut fs: Vec<u32> = sal.iter().copied().filter(|s| final_.contains(s)).collect();
+        fs.sort_by_key(|s| std::cmp::Reverse(b[*s as usize].man.len()));
+        for s in fs {
+            let dentro = |x: u32| l.contains(&x) || cerradas.iter().any(|c| c.contains(&x)) || finales.iter().any(|c| c.contains(&x));
+            if !b.iter().enumerate().all(|(i, x)| !x.man.contains(&s) || dentro(i as u32)) || l.iter().all(|x| b[*x as usize].man.contains(&s)) { abierta_f |= !prueba(s, &mut cerradas); continue }
+            let mut v = vec![s];
             let mut k = 0;
             while k < v.len() { v.extend(&hij[v[k] as usize]); k += 1 }
             finales.push(v);

@@ -16,7 +16,8 @@ pub struct Recuperada {
 }
 
 pub fn recuperar(ar: &Archivo, f: &Funcion, c: &Codigo, principal: bool) -> Result<Recuperada, String> {
-    let mut ultimo = String::new();
+    // Se cuenta el primer motivo: los demás intentos son más literales y fallan por menos.
+    let mut motivo: Option<String> = None;
     for (abrevia, finales) in [(true, true), (true, false), (false, true), (false, false)] {
         let r = bajar(ar, f, c, principal, abrevia).and_then(|b| match b { Some(b) => una(ar, f, b, principal, finales), None => Err("recorrido en una forma desconocida".into()) });
         match r {
@@ -24,11 +25,11 @@ pub fn recuperar(ar: &Archivo, f: &Funcion, c: &Codigo, principal: bool) -> Resu
             Err(e) => {
                 #[cfg(feature = "traza")]
                 eprintln!("{} abrevia {abrevia}, finales {finales}: {e}", String::from_utf16_lossy(&f.nombre));
-                ultimo = e;
+                motivo.get_or_insert(e);
             }
         }
     }
-    Err(ultimo)
+    Err(motivo.unwrap_or_default())
 }
 
 /// Valores que se conocen sin ejecutar nada.
@@ -185,7 +186,10 @@ fn ficha(b: &mut Vec<Bloque>, h: u32) -> bool {
         let mut dentro = vec![h];
         dentro.extend(&fuera);
         for (p, k) in sal {
-            let y = &b[k as usize];
+            // Salir de un `catch` para acabar la función es acabarla desde dentro.
+            let mut r = k;
+            for _ in 0..64 { match b[r as usize] { Bloque { ref ops, fin: Fin::Salta(s), .. } if ops.is_empty() => r = s, _ => break } }
+            let y = &b[r as usize];
             // `return` desde la zona: el propio `return` pasa por el `finally`.
             if y.ops.is_empty() && matches!(&y.fin, Fin::Ret(e) if e.constante() || *e == Ex::Var(res)) && !cuerpo.iter().any(|x| b[*x as usize].ops.iter().any(|o| matches!(o, Op::Pon(v, _) if *v == res))) {
                 let mut fi = y.fin.clone();
@@ -369,6 +373,14 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     if finales {
         fines(&mut cuerpo);
         for _ in 0..512 { if !fichas(&mut cuerpo)? { break } ir::poda(&mut cuerpo.bloques); asienta_suave(&mut cuerpo) }
+    }
+    // Un salto que atraviesa varios `finally` es uno solo: `continue` y `break` ya pasan por todos.
+    for i in 0..cuerpo.bloques.len() {
+        let b = &cuerpo.bloques;
+        let Fin::Sale(h, mut k) = b[i].fin else { continue };
+        let mut n = k;
+        for _ in 0..64 { match b[n as usize] { Bloque { ref ops, fin: Fin::Salta(s), .. } if ops.is_empty() => n = s, Bloque { ref ops, fin: Fin::Sale(_, s), .. } if ops.is_empty() => { n = s; k = s } _ => break } }
+        cuerpo.bloques[i].fin = Fin::Sale(h, k);
     }
     // Abandonar una generadora con `return()` pasa por sus `finally`: sin recomponerlos no lo haría.
     if f.clase.contains("Generator") {
