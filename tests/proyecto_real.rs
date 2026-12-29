@@ -7,7 +7,6 @@ use std::process::{Command, Stdio};
 
 /// Lo que aún no se recupera, con su causa. Si uno de estos pasa a funcionar, la prueba falla para que se quite.
 const PENDIENTES: &[(&str, &str)] = &[
-    ("estructuras", "una estructura devuelta en xmm0:xmm1 pierde la segunda mitad"),
     ("hilo", "variables por hilo (fs:) y setjmp"),
     ("variables", "función variádica propia: argumentos que viajan en la pila"),
 ];

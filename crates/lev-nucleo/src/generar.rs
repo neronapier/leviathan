@@ -86,7 +86,7 @@ pub fn generar(f: &Func, nom: &dyn Nombres) -> Result<FuncionC, String> {
     ordenar(&mut cuerpo);
     etiquetas_dobles(&mut cuerpo);
     let ret = match f.ret {
-        Ret::Nada | Ret::Par | Ret::Real80 => None,
+        Ret::Nada | Ret::Par | Ret::ParFlot | Ret::Real80 => None,
         Ret::Flotante(w) => Some(Ty::F(w)),
         Ret::Entero(w) => Some(Ty::I(w)),
         Ret::Desconocido => Some(Ty::I(64)),
@@ -98,7 +98,7 @@ pub fn generar(f: &Func, nom: &dyn Nombres) -> Result<FuncionC, String> {
     auxiliares(&cuerpo, &mut g.vars);
     let mut registros: Vec<_> = usadas.iter().filter_map(|n| Some((n.clone(), Reg(n.strip_prefix("registro_")?.parse().ok()?)))).collect();
     registros.sort_by_key(|r| r.1);
-    Ok(FuncionC { variadica: f.variadica(), par: f.ret == Ret::Par, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
+    Ok(FuncionC { variadica: f.variadica(), par: f.ret == Ret::Par, par_doble: f.ret == Ret::ParFlot, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
 }
 
 impl Gen<'_> {
@@ -351,6 +351,11 @@ impl Gen<'_> {
                                 _ if let Some(st) = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { st, .. } if st.contains(&t) => Some(st), _ => None }) => {
                                     let m = t == st[0];
                                     let v = (format!("r{}l.p.{}", st[0], if m { "m" } else { "se" }), Ty::N(if m { 64 } else { 16 }));
+                                    self.vars.push(v.clone());
+                                    v
+                                }
+                                _ if let Some((x, y)) = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { flot, seg, firma: Some(Firma { ret: Ret::ParFlot, .. }), .. } if flot == t || seg == t => Some((flot, seg)), _ => None }) && usado(y) => {
+                                    let v = (format!("r{x}d.{}", if t == x { "a" } else { "b" }), Ty::F(64));
                                     self.vars.push(v.clone());
                                     v
                                 }
@@ -781,9 +786,10 @@ impl Gen<'_> {
                 vec![S::Conmuta(valor, cs, otro.map_or(vec![S::Trampa], arista))]
             }
             FinB::Retorna { ent, seg, .. } if self.f.ret == Ret::Par => vec![S::RetornaPar(self.a(*ent, Ty::N(64)), self.a(*seg, Ty::N(64)))],
+            FinB::Retorna { ent, seg, .. } if self.f.ret == Ret::ParFlot => vec![S::RetornaPar(self.a(*ent, Ty::F(64)), self.a(*seg, Ty::F(64)))],
             FinB::Retorna { ent, seg, .. } if self.f.ret == Ret::Real80 => vec![S::RetornaPar(self.a(*ent, Ty::N(64)), self.a(*seg, Ty::N(16)))],
             FinB::Retorna { ent, flot, .. } => vec![S::Retorna(match self.f.ret {
-                Ret::Nada | Ret::Par | Ret::Real80 => None,
+                Ret::Nada | Ret::Par | Ret::ParFlot | Ret::Real80 => None,
                 Ret::Flotante(w) => Some(self.a(*flot, Ty::F(w))),
                 Ret::Entero(w) => Some(self.a(*ent, Ty::I(w))),
                 Ret::Desconocido => Some(self.a(*ent, Ty::I(64))),
@@ -1365,7 +1371,7 @@ impl Firma {
     pub fn declaracion(&self) -> String {
         let t = |l: Lugar, w: u8| if matches!(l, Lugar::Flotante(_)) { Ty::F(w) } else { Ty::N(w.max(8)) };
         let ps: Vec<_> = self.params.iter().map(|(l, w)| t(*l, *w).nombre()).collect();
-        let r = match self.ret { Ret::Nada => "void", Ret::Par => "par64", Ret::Real80 => "long double", Ret::Flotante(w) => Ty::F(w).nombre(), Ret::Entero(w) => Ty::I(w).nombre(), Ret::Desconocido => "uint64_t" };
+        let r = match self.ret { Ret::Nada => "void", Ret::Par => "par64", Ret::ParFlot => "par_doble", Ret::Real80 => "long double", Ret::Flotante(w) => Ty::F(w).nombre(), Ret::Entero(w) => Ty::I(w).nombre(), Ret::Desconocido => "uint64_t" };
         format!("{r} {}({})", self.nombre, if self.variadica { String::new() } else if ps.is_empty() { "void".into() } else { ps.join(", ") })
     }
 }

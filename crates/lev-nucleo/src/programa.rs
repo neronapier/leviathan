@@ -60,7 +60,7 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                         // El ancho solo crece: con el menor, quien llama perdería la mitad alta.
                         (Ret::Entero(a), Ret::Entero(b)) => Ret::Entero(a.max(b)),
                         // Dejar de devolver es seguro: quien use el resultado lo votará, y entonces se exige.
-                        (_, n @ (Ret::Par | Ret::Nada)) => n,
+                        (_, n @ (Ret::Par | Ret::ParFlot | Ret::Nada)) => n,
                         (_, n) if pedido => n,
                         (a, b) if a == b => a,
                         (a @ (Ret::Entero(_) | Ret::Flotante(_) | Ret::Real80 | Ret::Nada), _) => {
@@ -88,10 +88,10 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
         sig.extend(&rehacer);
         if sig.is_empty() {
             // Con todo estable, manda el tipo de retorno que usan quienes llaman; una vez por función.
-            let mut cuenta: FxHashMap<u64, (usize, usize, usize, usize)> = FxHashMap::default();
+            let mut cuenta: FxHashMap<u64, (usize, usize, usize, usize, usize)> = FxHashMap::default();
             for (x, r) in votos.values().flatten().filter(|(x, r)| *r != Ret::Desconocido || fijan.contains(x)) {
                 let c = cuenta.entry(*x).or_default();
-                match r { Ret::Flotante(_) => c.0 += 1, Ret::Par | Ret::Desconocido => c.2 += 1, Ret::Real80 => c.3 += 1, _ => c.1 += 1 }
+                match r { Ret::Flotante(_) => c.0 += 1, Ret::Par | Ret::Desconocido => c.2 += 1, Ret::Real80 => c.3 += 1, Ret::ParFlot => c.4 += 1, _ => c.1 += 1 }
             }
             if std::env::var("LEV_DEPURA").is_ok() {
                 for (de, v) in &votos {
@@ -99,11 +99,11 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                 }
             }
             let mut ex = exigidos.write().unwrap();
-            for (d, (f, n, p, s)) in cuenta {
-                let r = if s > 0 && s >= f.max(n).max(p) { Ret::Real80 } else if p > 0 && p >= f { Ret::Par } else if f >= n { Ret::Flotante(64) } else { Ret::Entero(64) };
+            for (d, (f, n, p, s, pf)) in cuenta {
+                let r = if pf > 0 && pf + f >= n.max(p).max(s) { Ret::ParFlot } else if s > 0 && s >= f.max(n).max(p) { Ret::Real80 } else if p > 0 && p >= f { Ret::Par } else if f >= n { Ret::Flotante(64) } else { Ret::Entero(64) };
                 // Se puede pasar de un registro a dos, nunca al revés. Lo fijado antes de votar era lo que se creía
                 // entonces: el uso que hacen quienes llaman manda sobre ello.
-                if votadas.insert(d) && ex.get(&d) != Some(&r) || !ex.contains_key(&d) || r == Ret::Par && ex[&d] != Ret::Par {
+                if votadas.insert(d) && ex.get(&d) != Some(&r) || !ex.contains_key(&d) || matches!(r, Ret::Par | Ret::ParFlot) && !matches!(ex[&d], Ret::Par | Ret::ParFlot) {
                     ex.insert(d, r);
                     sig.insert(d);
                 }

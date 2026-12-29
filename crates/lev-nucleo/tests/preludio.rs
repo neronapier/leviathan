@@ -113,7 +113,7 @@ fn el_preludio_calcula_lo_mismo_que_el_interprete() {
         let ret = tipo(&e);
         let texto = esc(&e, 0);
         let params = ps.iter().enumerate().map(|(i, t)| (format!("p{i}"), *t)).collect();
-        let f = FuncionC { nombre: format!("f{k}"), ret: Some(ret), par: false, largo: false, variadica: false, params, vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(e))] };
+        let f = FuncionC { nombre: format!("f{k}"), ret: Some(ret), par: false, par_doble: false, largo: false, variadica: false, params, vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(e))] };
         t += &format!("__attribute__((noipa)) {}", f.escribir());
         for _ in 0..N {
             let a: Vec<u64> = ps.iter().map(|t| z.de(*t)).collect();

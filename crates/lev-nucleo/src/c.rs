@@ -121,6 +121,8 @@ pub struct FuncionC {
     pub nombre: String,
     pub ret: Option<Ty>,
     pub par: bool,
+    /// Devuelve dos `double`.
+    pub par_doble: bool,
     /// Devuelve un `long double`.
     pub largo: bool,
     pub variadica: bool,
@@ -414,7 +416,7 @@ impl FuncionC {
         format!("{} {}({ps})", self.tipo_ret(), self.nombre)
     }
     fn tipo_ret(&self) -> &'static str {
-        if self.par { "par64" } else if self.largo { "long double" } else { self.ret.map_or("void", |t| t.nombre()) }
+        if self.par { "par64" } else if self.par_doble { "par_doble" } else if self.largo { "long double" } else { self.ret.map_or("void", |t| t.nombre()) }
     }
     pub fn escribir(&self) -> String {
         self.escribir_con_origen(&|_, _| Param::Entero).0
@@ -446,7 +448,7 @@ impl FuncionC {
             // `r1.a` y `r1.b` son las mitades de una misma variable.
             if let Some((b, m)) = n.split_once('.') {
                 if pares.insert(b) {
-                    let _ = writeln!(s, "    {} {b};", if m.starts_with("p.") { "partes80" } else { "par64" });
+                    let _ = writeln!(s, "    {} {b};", if m.starts_with("p.") { "partes80" } else if b.ends_with('d') { "par_doble" } else { "par64" });
                 }
                 continue;
             }
@@ -507,15 +509,15 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
             S::Guarda(t, d, e, _) => { let _ = writeln!(s, "{sg}{} = {};", lugar(*t, d, 0), if matches!(d, E::Campo { t: None, .. }) && t.bits() == 64 && !matches!(t, Ty::F(_)) { a_puntero(e, "void *") } else { esc(e, 0) }); }
             S::Llama { r, r2, a, args, ret, .. } => {
                 let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
-                let doble = if largo { "long double" } else { "par64" };
+                let doble = if largo { "long double" } else if r2.as_ref().is_some_and(|n| n.ends_with("d.b")) { "par_doble" } else { "par64" };
                 // Lo que se recoge no es lo que la función declara: se lee del registro en que está, sin convertir su valor.
                 let otro = {
                     use crate::func::Ret;
                     match (r, ret) {
-                        _ if r2.is_some() => !matches!((ret, largo), (Ret::Par, false) | (Ret::Real80, true)),
-                        (Some((_, Ty::F(_))), Ret::Flotante(_)) => false,
+                        _ if r2.is_some() => !matches!((ret, largo), (Ret::Par | Ret::ParFlot, false) | (Ret::Real80, true)),
+                        (Some((_, Ty::F(_))), Ret::Flotante(_) | Ret::ParFlot) => false,
                         (Some((_, Ty::F(_))), _) => true,
-                        (Some(_), ret) => matches!(ret, Ret::Nada | Ret::Flotante(_) | Ret::Real80),
+                        (Some(_), ret) => matches!(ret, Ret::Nada | Ret::Flotante(_) | Ret::ParFlot | Ret::Real80),
                         (None, _) => false,
                     }
                 };
@@ -545,7 +547,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 }).collect();
                 let pt = r.as_ref().filter(|_| r2.is_none()).and_then(|r| cx.puntero(&r.0)).map_or(String::new(), |t| format!("({t})"));
                 let r = r.as_ref().map(|r| &r.0).or(r2.as_ref()).map_or(String::new(), |n| format!("{} = ", if r2.is_some() { n.split('.').next().unwrap().to_string() + if largo { ".x" } else { "" } } else { n.clone() }));
-                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", a.join(", "), if *ret == crate::func::Ret::Par && r2.is_none() && !r.is_empty() { ".a" } else { "" });
+                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", a.join(", "), if !otro && matches!(ret, crate::func::Ret::Par | crate::func::Ret::ParFlot) && r2.is_none() && !r.is_empty() { ".a" } else { "" });
             }
             S::Si(c, a, b) => {
                 let _ = writeln!(s, "{sg}if ({}) {{", esc(c, 0));
@@ -607,6 +609,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
             S::Retorna(None) => { let _ = writeln!(s, "{sg}return;"); }
             S::Retorna(Some(e)) => { let _ = writeln!(s, "{sg}return {};", esc(e, 0)); }
             S::RetornaPar(a, b) if tipo(b) == Ty::N(16) => { let _ = writeln!(s, "{sg}return {};", largo(a, b, 0)); }
+            S::RetornaPar(a, b) if tipo(a) == Ty::F(64) => { let _ = writeln!(s, "{sg}return (par_doble){{{}, {}}};", esc(a, 0), esc(b, 0)); }
             S::RetornaPar(a, b) => { let _ = writeln!(s, "{sg}return (par64){{{}, {}}};", esc(a, 0), esc(b, 0)); }
             S::Trampa => { let _ = writeln!(s, "{sg}__builtin_trap();"); }
         }
@@ -873,6 +876,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
             S::Ve(l) => Sale::Ve(*l),
             S::Etiqueta(_) => Sale::Sigue,
             S::Retorna(e) => Sale::Fin(FinC::Retorna(match e { Some(e) => Some(convierte(self.exp(e)?, tipo(e), self.ret.unwrap_or(tipo(e)))), None => None })),
+            S::RetornaPar(a, b) if tipo(a) == Ty::F(64) => Sale::Fin(FinC::RetornaPar(self.exp(a)?, self.exp(b)?)),
             S::RetornaPar(a, b) => Sale::Fin(FinC::RetornaPar(convierte(self.exp(a)?, tipo(a), Ty::N(64)), convierte(self.exp(b)?, tipo(b), Ty::N(64)))),
             S::Trampa => return None,
         })

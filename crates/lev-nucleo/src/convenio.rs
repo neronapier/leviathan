@@ -144,6 +144,14 @@ impl Convenio {
             Lugar::Pila(d) => Reg((PARAM + (d / self.hueco) as u32) as u8),
         }
     }
+    /// Registro del segundo resultado. Dos `double` van en los dos primeros vectoriales, donde el convenio lo permite
+    /// (no en Win64, que devuelve esas estructuras por memoria, ni en 32 bits).
+    pub fn segundo(&self, ret: Ret) -> Reg {
+        match (ret, self.flot, self.flotantes) {
+            (Ret::ParFlot, Some(f), [a, b, ..]) if f == *a && !self.comunes => *b,
+            _ => self.seg,
+        }
+    }
     /// ¿Se devuelven valores por la pila de la x87? Los `long double` de System V y todo flotante en 32 bits.
     pub fn x87(&self) -> bool {
         matches!(self.arq, Arq::X64 | Arq::X86) && !self.comunes

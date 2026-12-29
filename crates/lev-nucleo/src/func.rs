@@ -22,6 +22,8 @@ pub enum Ret {
     Real80,
     /// RAX y RDX a la vez: una estructura de 16 bytes.
     Par,
+    /// Los dos primeros registros vectoriales (XMM0 y XMM1, D0 y D1): una estructura de dos `double`.
+    ParFlot,
     /// Sin información: se conserva RAX completo.
     Desconocido,
 }
@@ -136,6 +138,12 @@ pub struct Func {
     pub retornos_usados: Vec<(u64, Ret)>,
     /// Todas las salidas dejan un valor propio en el segundo registro de retorno.
     pub fija_segundo: bool,
+    /// Lo que queda en el segundo registro vectorial tras cada llamada directa, y a quién: usarlo dice que devuelve dos.
+    segundos_flot: FxHashMap<u32, (u64, u32)>,
+    /// Funciones cuyo segundo resultado vectorial cuenta AL como argumento de una llamada variádica.
+    contados_flot: BTreeSet<u64>,
+    /// Lo que las funciones que la llaman esperan de ella.
+    exigido: Option<Ret>,
     pub ret: Ret,
     /// Bytes de la pila convertidos en variables, y las instrucciones que los tocan. Que otra
     /// instrucción llegue a ellos por puntero sería salirse de un objeto (comportamiento indefinido).
@@ -485,7 +493,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), retornos_usados: vec![], fija_segundo: false, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), retornos_usados: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -692,7 +700,7 @@ impl Constructor<'_> {
     /// Fin de la función. `a`: dirección a la que vuelve, si no es la que hay en la pila.
     fn retorna(&mut self, a: Option<Id>) -> FinB {
         let conv = self.f.conv;
-        let (ent, seg) = (self.lee(conv.ent), self.lee(conv.seg));
+        let (ent, seg) = (self.lee(conv.ent), self.lee(conv.segundo(self.f.exigido.unwrap_or(Ret::Nada))));
         let flot = match conv.flot { Some(r) => self.lee(r), None => self.f.g.indef(64) };
         let a = a.unwrap_or_else(|| self.f.g.k(0, 64));
         let st = if conv.x87() { [Reg::st(0, false), Reg::st(0, true), Reg::vacio(0)].map(|r| self.lee(r)) } else { [self.f.g.k(1, 1); 3] };
@@ -730,15 +738,27 @@ impl Constructor<'_> {
             self.f.restos.insert(t);
         }
         match ret {
-            Ret::Flotante(_) => {}
+            Ret::Flotante(_) | Ret::ParFlot => {}
             Ret::Desconocido => { self.f.inciertos.insert(tf); }
             _ => { self.f.restos.insert(tf); }
         }
-        if ret != Ret::Par {
+        if !matches!(ret, Ret::Par | Ret::ParFlot) {
             self.f.restos.insert(ts);
         }
         let ((tm, vm), (te, ve)) = (self.f.g.tmp(64), self.f.g.tmp(16));
         let deja = conv.deja_st0(firma.as_ref());
+        // El segundo resultado vectorial; mientras la firma no lo diga, un resto cuyo uso cuenta como voto.
+        let segundo = conv.segundo(Ret::ParFlot);
+        let vx = match a {
+            _ if ret == Ret::ParFlot || segundo == conv.seg => None,
+            Objetivo::Directo(d) => {
+                let (tx, vx) = self.f.g.tmp(64);
+                self.f.segundos_flot.insert(tx, (d, tf));
+                self.f.restos.insert(tx);
+                Some(vx)
+            }
+            _ => None,
+        };
         self.ef.push((dir, Ef::Llamar { t, flot: tf, seg: ts, st: [tm, te], a, firma, args: vec![], cand: Some(Box::new(Candidatos { ent, flot, al, sp })) }));
         // En 32 bits, un resultado de 64 llega repartido entre los dos registros.
         let mitad = conv.ptr == 32;
@@ -753,7 +773,9 @@ impl Constructor<'_> {
                 if mitad || ret == Ret::Entero(32) { corto(g, v) } else { v }
             } else if Some(r) == conv.flot {
                 if ret == Ret::Flotante(32) { corto(g, vf) } else { vf }
-            } else if r == conv.seg {
+            } else if r == segundo && r != conv.seg && (ret == Ret::ParFlot || vx.is_some()) {
+                vx.unwrap_or(vs)
+            } else if r == conv.seg && ret != Ret::ParFlot {
                 if mitad && matches!(ret, Ret::Entero(64) | Ret::Desconocido) {
                     let k = g.k(32, 64);
                     g.bin(B::Shr, v, k)
@@ -1467,10 +1489,21 @@ impl Func {
                     let nf = firma.as_ref().map_or(0, |f| f.params.iter().filter(|p| matches!(p.0, Lugar::Flotante(_))).count());
                     if conv.al {
                         // En System V, AL indica cuántos registros vectoriales lleva la llamada.
-                        let al = self.g.un(U::Trunc, c.al, 8);
+                        // Si solo se fijó AL, lo que haya en el resto del registro no cuenta.
+                        let bajo = match self.g.n(c.al) {
+                            Nodo::Bin(B::Or, x, y) => [(x, y), (y, x)].into_iter().find(|(x, _)| matches!(self.g.n(*x), Nodo::Bin(B::And, _, m) if self.g.constante(m) == Some(!0xff))).map_or(c.al, |x| x.1),
+                            _ => c.al,
+                        };
+                        let al = self.g.un(U::Trunc, bajo, 8);
                         // En las demás llamadas AL puede ser un resto: solo cuentan valores con sentido.
                         let n = match self.g.constante(al) {
-                            Some(n) if n <= 8 => n as u8,
+                            Some(n) if n <= 8 => {
+                                if firma.is_some() {
+                                    let v = (nf.max(1)..n as usize).flat_map(|n| self.segundos_flot.iter().filter(|(t, _)| self.sale_de(c.flot[n], **t)).map(|x| x.1.0).collect::<Vec<_>>()).collect::<Vec<_>>();
+                                    self.contados_flot.extend(v);
+                                }
+                                n as u8
+                            }
                             _ => 8,
                         };
                         let n = (nf..n as usize).take_while(|&n| limpio(self, c.flot[n], conv.flotantes[n])).count();
@@ -1830,11 +1863,16 @@ impl Func {
         let rs: Vec<(Id, Id)> = self.b.iter().filter_map(|b| if let FinB::Retorna { ent, flot, .. } = b.fin { Some((ent, flot)) } else { None }).collect();
         let vale = |s: &Self, f: fn(&(Id, Id)) -> Id, r| !rs.is_empty() && rs.iter().all(|x| !s.basura(f(x), Some(r), &mut FxHashSet::default()));
         let (en, fl) = (vale(self, |x| x.0, self.conv.ent), self.conv.flot.is_some_and(|r| vale(self, |x| x.1, r)));
+        let segs: Vec<Id> = self.b.iter().filter_map(|b| if let FinB::Retorna { seg, .. } = b.fin { Some(seg) } else { None }).collect();
+        // Dos `double` solo si todas las salidas los fijan; si no, se decide como si nadie los hubiera pedido.
+        let par_doble = exigido == Some(Ret::ParFlot) && fl && segs.iter().all(|x| !self.basura(*x, Some(self.conv.segundo(Ret::ParFlot)), &mut FxHashSet::default()));
+        self.fija_segundo = exigido != Some(Ret::ParFlot) && !segs.is_empty() && segs.iter().all(|x| !self.basura(*x, Some(self.conv.seg), &mut FxHashSet::default()));
+        let exigido = exigido.filter(|x| *x != Ret::ParFlot || par_doble);
         // RAX sirve también de borrador, XMM0 rara vez: con ambos, entero solo si RAX se fijó
         // a propósito (una constante) o sale de convertir el valor de XMM0.
         let flotante = match exigido {
             // Alguna salida tiene que dejar algo en XMM0.
-            Some(x) => matches!(x, Ret::Flotante(_)) && rs.iter().any(|x| self.trae_algo(x.1, self.conv.flot)),
+            Some(x) => matches!(x, Ret::Flotante(_) | Ret::ParFlot) && rs.iter().any(|x| self.trae_algo(x.1, self.conv.flot)),
             // Copiar estructuras o poner ceros también pasa por XMM0: hace falta una señal de cálculo.
             None => fl && rs.iter().any(|x| self.de_flotante(x.1)) && !(en && rs.iter().any(|x| self.g.constante(x.0).is_some() || x.0 != x.1 && self.depende(x.0, x.1))),
         };
@@ -1847,10 +1885,10 @@ impl Func {
             || matches!(s.g.n(i), Nodo::Un(U::Zext, y) if s.g.w(y) <= 32)
             || s.g.constante(i).is_some_and(|c| c <= u32::MAX as u64);
         let mitad = self.conv.ptr == 32;
-        let segs: Vec<Id> = self.b.iter().filter_map(|b| if let FinB::Retorna { seg, .. } = b.fin { Some(seg) } else { None }).collect();
-        self.fija_segundo = !segs.is_empty() && segs.iter().all(|x| !self.basura(*x, Some(self.conv.seg), &mut FxHashSet::default()));
         self.ret = if exigido == Some(Ret::Nada) {
             Ret::Nada
+        } else if par_doble {
+            Ret::ParFlot
         } else if flotante {
             // Un `float` ocupa la mitad baja y deja ceros encima.
             Ret::Flotante(if rs.iter().all(|x| corto(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
@@ -1877,6 +1915,7 @@ impl Func {
                         (self.g.bin(B::Or, hi, lo), z, z)
                     }
                     Ret::Par => (ent, z, seg),
+                    Ret::ParFlot => (flot, z, seg),
                     Ret::Entero(w) => (self.g.un(U::Trunc, ent, w), z, z),
                     Ret::Flotante(w) => (z, self.g.un(U::Trunc, flot, w), z),
                     _ => (z, z, z),
@@ -1907,6 +1946,22 @@ impl Func {
         }
         firmes
     }
+    /// Lo que se usa, sin contar los segundos argumentos vectoriales que solo se dejan pasar: el segundo resultado de
+    /// una llamada cuenta si con él se pasa también el primero.
+    fn usados_en_pareja(&self) -> FxHashSet<Nodo> {
+        self.usados_con(&|e| {
+            let mut u = e.usa();
+            if let Ef::Llamar { args, firma: Some(f), .. } = e {
+                let en = |n: u8| f.params.iter().position(|p| p.0 == Lugar::Flotante(n)).and_then(|k| args.get(k).copied());
+                if let Some(x) = en(1) {
+                    if self.segundos_flot.iter().any(|(t, (_, flot))| self.sale_de(x, *t) && en(0).is_none_or(|y| !self.sale_de(y, *flot))) {
+                        u.retain(|i| *i != x);
+                    }
+                }
+            }
+            u
+        }, &|f| f.usa())
+    }
     fn sale_de(&self, i: Id, t: u32) -> bool {
         let (mut pend, mut visto) = (vec![i], FxHashSet::default());
         while let Some(i) = pend.pop() {
@@ -1929,7 +1984,11 @@ impl Func {
         // Un segundo registro que se queda donde estaba y solo se «pasa» desde ahí no prueba que la función
         // devuelva dos: quien llama no lo fijó. Sí cuenta si va junto al primero, como una estructura entera.
         let segundos: FxHashSet<u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| if let Ef::Llamar { seg, .. } = &e.1 { Some(*seg) } else { None }).collect();
-        let parejas: FxHashMap<u32, u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| if let Ef::Llamar { t, seg, .. } = &e.1 { Some((*seg, *t)) } else { None }).collect();
+        let parejas: FxHashMap<u32, u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| match &e.1 {
+            Ef::Llamar { flot, seg, firma: Some(Firma { ret: Ret::ParFlot, .. }), .. } => Some((*seg, *flot)),
+            Ef::Llamar { t, seg, .. } => Some((*seg, *t)),
+            _ => None,
+        }).collect();
         let firmes = self.usados_con(&|e| match e {
             Ef::Llamar { args, firma, .. } => {
                 let conv = self.conv;
@@ -1979,19 +2038,20 @@ impl Func {
                 }
                 // Quien recoge lo que la firma no da la contradice. Si es la firma la que está mal, el voto la cambia;
                 // si no, se lee ese registro tal cual (nunca se convierte el valor) y queda la duda.
-                let (entero, flotante, par) = (matches!(f.ret, Ret::Entero(_)), matches!(f.ret, Ret::Flotante(_)), f.ret == Ret::Par);
-                if f.ret != Ret::Desconocido && (x && !entero && !par || y && !flotante || (firmes.contains(&Nodo::Tmp(*seg)) || sueltos.contains(seg)) && !par && !(mitad && entero) || s && !flotante && f.ret != Ret::Real80) {
+                let (entero, flotante, par) = (matches!(f.ret, Ret::Entero(_)), matches!(f.ret, Ret::Flotante(_)), matches!(f.ret, Ret::Par | Ret::ParFlot));
+                let flotante = flotante || f.ret == Ret::ParFlot;
+                if f.ret != Ret::Desconocido && (x && !entero && f.ret != Ret::Par || y && !flotante || (firmes.contains(&Nodo::Tmp(*seg)) || sueltos.contains(seg)) && !par && !(mitad && entero) || s && !flotante && f.ret != Ret::Real80) {
                     self.dudas.insert(RETORNO_DUDOSO.into());
                 }
                 if let Objetivo::Directo(d) = a {
                     // El segundo se devuelve sin más: se anota y lo decide el código de la función llamada.
-                    if sueltos.contains(seg) && !s && f.ret != Ret::Par && !mitad {
+                    if sueltos.contains(seg) && !s && !par && !mitad {
                         self.retornos_usados.push((*d, Ret::Desconocido));
                     }
                     match f.ret {
                         Ret::Real80 if s => {}
                         _ if s => self.retornos_usados.push((*d, Ret::Real80)),
-                        Ret::Par => {}
+                        Ret::Par | Ret::ParFlot => {}
                         Ret::Entero(64) if mitad => {}
                         _ if firmes.contains(&Nodo::Tmp(*seg)) || altos.contains(t) => self.retornos_usados.push((*d, Ret::Par)),
                         Ret::Flotante(_) | Ret::Real80 if x && !y => self.retornos_usados.push((*d, Ret::Entero(64))),
@@ -2000,6 +2060,16 @@ impl Func {
                         _ => {}
                     }
                 }
+            }
+        }
+        let parejas_flot = if self.segundos_flot.is_empty() { FxHashSet::default() } else { self.usados_en_pareja() };
+        for (t, (d, _)) in &self.segundos_flot {
+            if parejas_flot.contains(&Nodo::Tmp(*t)) || self.contados_flot.contains(d) {
+                self.retornos_usados.push((*d, Ret::ParFlot));
+                self.dudas.insert(RETORNO_DUDOSO.into());
+            }
+            if u.contains(&Nodo::Tmp(*t)) {
+                restos.push(*t);
             }
         }
         if !restos.is_empty() {
