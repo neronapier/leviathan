@@ -11,8 +11,12 @@ mod dex;
 mod emisor;
 mod estruct;
 mod grafo;
+#[doc(hidden)]
+pub mod indice;
 mod ir;
 mod irreducible;
+#[cfg(feature = "libre")]
+pub mod jdk;
 mod jvm;
 mod lector;
 mod limpieza;
@@ -343,6 +347,8 @@ fn escribir(mut e: Entrada, nombres: &Pedidos) -> (Salida, Cifras, Rechazos) {
     if e.clases.iter().any(|c| c.kotlin) {
         notas.push("compilado desde Kotlin: se muestra el Java equivalente".into());
     }
+    #[cfg(feature = "libre")]
+    notas.push(jdk::origen());
     let dudas = dudas.into_inner();
     if dudas > 0 {
         notas.push(format!("{dudas} argumentos van a métodos de clases que no están en la entrada: no se puede comprobar qué sobrecarga elegiría el compilador"));

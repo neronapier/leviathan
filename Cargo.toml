@@ -3,6 +3,11 @@ name = "leviathan"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Edición libre: solo con datos y código de licencia permisiva y origen claro. Cambia las firmas de C y de Windows, lee la
+# interfaz de Java del JDK del equipo y no abre lo comprimido con Oodle. La edición normal es la de siempre, sin esto.
+libre = ["lev-binario/libre", "lev-juegos/libre", "lev-jvm/libre"]
+
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }

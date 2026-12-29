@@ -167,6 +167,8 @@ pub fn clave(ruta: &Path, op: &Opciones) -> Result<Clave> {
     campo(&mut h, MOTOR.as_bytes());
     let Opciones { entradas, min_validas, min_cobertura, saturar, demostrar, bruto } = op;
     campo(&mut h, format!("{entradas} {min_validas} {:x} {saturar} {demostrar} {:?}", min_cobertura.to_bits(), bruto).as_bytes());
+    #[cfg(feature = "libre")]
+    campo(&mut h, lev_jvm::jdk::este().map_or("", |j| &j.clave).as_bytes());
     // El nombre aparece en lo que se entrega.
     campo(&mut h, ruta.file_name().unwrap_or_default().as_encoded_bytes());
     if ruta.is_dir() {

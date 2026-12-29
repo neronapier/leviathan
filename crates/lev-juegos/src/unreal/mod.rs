@@ -139,6 +139,21 @@ fn clasicos(rutas: &[String], lee: &(dyn Fn(&str) -> Option<Res<Vec<u8>>> + Sync
     }
     c.cierra(base, inf, salida);
 }
+/// A la edición libre le faltan a la vez todos los archivos con Oodle de un contenedor: se dice una vez, con cuántos son.
+#[derive(Default)]
+struct SinOodle(usize);
+impl SinOodle {
+    fn es(&mut self, e: &str) -> bool {
+        let si = cfg!(feature = "libre") && e.ends_with(iostore::SIN_OODLE);
+        self.0 += si as usize;
+        si
+    }
+    fn cierra(&self, r: &str, inf: &mut Informe) {
+        if self.0 > 0 {
+            inf.nota(format!("{r}: {} archivos sin extraer: {}", self.0, iostore::SIN_OODLE));
+        }
+    }
+}
 fn paks(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
     for r in a.rutas().iter().filter(|r| r.to_lowercase().ends_with(".pak")) {
         let Some(p) = pak::pie(a, r) else { continue };
@@ -163,6 +178,7 @@ fn paks(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
             t += &format!("{},{},{},{}\n", csv(&e.ruta), e.largo, if e.metodo == 0 { "" } else { p.metodo(e.metodo) }, if e.cifrada { "sí" } else { "no" });
         }
         salida(Extraido { ruta: format!("{base}indice.csv"), datos: t.into_bytes() });
+        let mut oodle = SinOodle::default();
         for t in lotes(&v, |e| e.largo) {
             let h: Vec<_> = t.par_iter().filter(|e| !e.cifrada).map(|e| (&e.ruta, protegido(|| p.contenido(a, r, e)))).collect();
             for (n, d) in h {
@@ -174,10 +190,12 @@ fn paks(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
                         }
                         salida(Extraido { ruta, datos })
                     }
+                    Err(e) if oodle.es(&e) => {}
                     Err(e) => inf.nota(format!("{base}{n}: {e}")),
                 }
             }
         }
+        oodle.cierra(r, inf);
         let en: HashMap<&str, usize> = v.iter().enumerate().filter(|e| !e.1.cifrada).map(|(i, e)| (&*e.ruta, i)).collect();
         let rutas: Vec<String> = v.iter().filter(|e| !e.cifrada && es_paquete(&e.ruta)).map(|e| e.ruta.clone()).collect();
         clasicos(&rutas, &|n| en.get(n).map(|i| protegido(|| p.contenido(a, r, &v[*i]))), &base, inf, salida);
@@ -232,7 +250,7 @@ fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido))
             inf.nota(format!("{r}: {sin_ruta} trozos sin nombre, casi siempre sombreadores ya compilados, no se extraen"));
         }
         let en: HashMap<&str, usize> = x.trozos.iter().enumerate().map(|(i, t)| (&*t.ruta, i)).collect();
-        let mut c = Cuenta::default();
+        let (mut c, mut oodle) = (Cuenta::default(), SinOodle::default());
         let cuales: Vec<_> = x.trozos.iter().filter(|t| !t.ruta.is_empty() || t.clase == Clase::Paquete).collect();
         for t in lotes(&cuales, |t| t.largo) {
             let h: Vec<(String, Res<(Vec<Extraido>, Cuenta)>)> = HILOS.ejecutar(|| t.par_iter().map(|t| {
@@ -256,10 +274,12 @@ fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido))
             for (ruta, h) in h {
                 match h {
                     Ok((v, x)) => { v.into_iter().for_each(&mut *salida); c.junta(x); }
+                    Err(e) if oodle.es(&e) => {}
                     Err(e) => inf.nota(format!("{ruta}: {e}")),
                 }
             }
         }
+        oodle.cierra(r, inf);
         c.cierra(&base, inf, salida);
     }
 }

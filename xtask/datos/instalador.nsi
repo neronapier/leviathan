@@ -130,7 +130,7 @@ Section
   !insertmacro TIPO ".jsc"
   !insertmacro VERBO ".exe"
   !insertmacro VERBO ".dll"
-  WriteRegStr HKCU "${QUITAR}" "DisplayName" "Leviathan"
+  WriteRegStr HKCU "${QUITAR}" "DisplayName" "Leviathan@EDICION@"
   WriteRegStr HKCU "${QUITAR}" "DisplayVersion" "@VERSION@"
   WriteRegStr HKCU "${QUITAR}" "DisplayIcon" "$INSTDIR\leviathan.exe"
   WriteRegStr HKCU "${QUITAR}" "InstallLocation" "$INSTDIR"

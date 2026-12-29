@@ -1,5 +1,7 @@
 //! Unreal: paquetes con código de Blueprint, contenedores IoStore y el descompresor.
-use lev_juegos::{Extraido, Informe, Memoria, Motor, detectar, extraer, kraken};
+use lev_juegos::{Extraido, Informe, Memoria, Motor, detectar, extraer};
+#[cfg(not(feature = "libre"))]
+use lev_juegos::kraken;
 #[path = "comun/ue.rs"]
 mod ue;
 
@@ -16,6 +18,7 @@ fn texto(v: &[Extraido], r: &str) -> String {
     let x = v.iter().find(|x| x.ruta == r).unwrap_or_else(|| panic!("falta {r}: {:?}", v.iter().map(|x| &x.ruta).collect::<Vec<_>>()));
     String::from_utf8(x.datos.clone()).unwrap()
 }
+#[cfg(not(feature = "libre"))]
 fn fnv(b: &[u8]) -> u64 {
     b.iter().fold(0xcbf2_9ce4_8422_2325, |h, x| (h ^ *x as u64).wrapping_mul(0x100_0000_01b3))
 }
@@ -59,6 +62,7 @@ fn codigo_desconocido() {
     assert!(texto(&s, "a.uasset.blueprint.txt").contains("La función Abrir no se pudo leer"));
     assert!(inf.notas.iter().any(|n| n.starts_with("1 de 1 funciones de Blueprint")), "{:?}", inf.notas);
 }
+#[cfg(not(feature = "libre"))]
 #[test]
 fn descomprime() {
     let b = kraken::abre(GOLPE, LARGO).unwrap();
@@ -67,7 +71,9 @@ fn descomprime() {
     assert!(kraken::abre(GOLPE, LARGO + 1).is_err());
     assert!(kraken::abre(&GOLPE[..700], LARGO).is_err());
 }
+#[cfg(not(feature = "libre"))]
 const SUMA: u64 = 11400095669631378132;
+#[cfg(not(feature = "libre"))]
 #[test]
 fn iostore() {
     let (t, c) = ue::iostore(&[(1, "Golpe.uasset", GOLPE, Some(LARGO)), (2, "datos.ubulk", b"tal cual", None)], 0);
@@ -89,6 +95,17 @@ fn iostore() {
         assert!(t.contains(x), "{x}: {t}");
     }
     assert!(!i.notas.iter().any(|n| n.contains("no se pudieron leer") || n.contains("global")), "{:?}", i.notas);
+}
+/// Lo comprimido con Oodle se dice una vez por contenedor, y lo demás sale igual.
+#[cfg(feature = "libre")]
+#[test]
+fn sin_oodle() {
+    let (t, c) = ue::iostore(&[(1, "Golpe.uasset", GOLPE, Some(LARGO)), (2, "otro.ubulk", GOLPE, Some(LARGO)), (2, "datos.ubulk", b"tal cual", None)], 0);
+    let (s, i) = abre(vec![("P/j.utoc", t), ("P/j.ucas", c)]);
+    assert_eq!(texto(&s, "P/j.utoc/datos.ubulk"), "tal cual");
+    assert_eq!(texto(&s, "P/j.utoc/indice.csv"), "ruta,bytes\nGolpe.uasset,3199\notro.ubulk,3199\ndatos.ubulk,8\n");
+    let v: Vec<_> = i.notas.iter().filter(|n| n.contains("Oodle")).collect();
+    assert_eq!(v, ["P/j.utoc: 2 archivos sin extraer: comprimido con Oodle, que la edición libre de Leviathan no abre (la normal sí)"]);
 }
 #[test]
 fn iostore_cifrado() {
@@ -129,7 +146,10 @@ fn danados_sin_panico_ni_cuelgue() {
             }
         }
     };
+    #[cfg(not(feature = "libre"))]
     let zen = kraken::abre(GOLPE, LARGO).unwrap();
+    #[cfg(feature = "libre")]
+    let zen = ue::blueprint();
     let ini = std::time::Instant::now();
     for _ in 0..1500 {
         let mut b = ue::blueprint();
@@ -138,6 +158,7 @@ fn danados_sin_panico_ni_cuelgue() {
         let mut k = GOLPE.to_vec();
         machaca(&mut k);
         // Lo que devuelva mide lo pedido o es un error; no puede reservar más.
+        #[cfg(not(feature = "libre"))]
         if let Ok(v) = kraken::abre(&k, LARGO) { assert_eq!(v.len(), LARGO) }
         let mut z = zen.clone();
         machaca(&mut z);

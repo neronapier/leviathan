@@ -153,3 +153,10 @@ fn archivos_danados() {
     let v = json(1, &["identificar", nada.to_str().unwrap(), d.path().join("no_esta").to_str().unwrap()]);
     assert_eq!(v.as_array().unwrap().len(), 2);
 }
+
+/// La edición libre lo dice; la normal no cambia.
+#[test]
+fn version_y_edicion() {
+    let v = concat!("leviathan ", env!("CARGO_PKG_VERSION"));
+    assert_eq!(lev(&["--version"]).salida.trim_end(), if cfg!(feature = "libre") { format!("{v} (edición libre)") } else { v.into() });
+}

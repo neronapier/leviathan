@@ -1,0 +1,6 @@
+
+Esta es la edición libre: solo lleva datos de licencia permisiva y origen claro. Frente a la normal:
+- Conoce menos funciones de C y de Windows y, en Linux, casi nunca el nombre de sus parámetros: algún tipo sale peor.
+- La interfaz de Java se lee del JDK que haya en el equipo; LEVIATHAN_JDK elige su carpeta. Sin JDK, el Java sale con
+  menos tipos y es más fácil que no recompile.
+- No abre lo que un juego lleva comprimido con Oodle, y lo dice.
