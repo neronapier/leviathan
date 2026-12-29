@@ -135,7 +135,7 @@ impl Macros {
 }
 
 /// Tabla de nombres de las raíces, buscada en el binario: punteros seguidos a textos que empiezan por `undefined_value`.
-fn raices(b: &[u8]) -> Vec<String> {
+fn raices(b: &[u8], primera: &str) -> Vec<String> {
     let u = |p: usize, n: usize| b.get(p..p + n).map_or(0, |x| x.iter().rev().fold(0u64, |s, y| s << 8 | *y as u64));
     let sec: Vec<[u64; 4]> = (0..u(0x3c, 2) as usize).map(|i| { let p = u(0x28, 8) as usize + i * 64; [u(p + 4, 4), u(p + 16, 8), u(p + 24, 8), u(p + 32, 8)] }).filter(|s| s[1] != 0).collect();
     let sitio = |va: u64| sec.iter().find(|s| s[0] != 8 && (s[1]..s[1] + s[3]).contains(&va)).map(|s| (s[2] + va - s[1]) as usize);
@@ -144,6 +144,7 @@ fn raices(b: &[u8]) -> Vec<String> {
     for p in memchr::memmem::find_iter(b, b"\0undefined_value\0") {
         let Some(s) = sec.iter().find(|s| s[0] != 8 && (s[2]..s[2] + s[3]).contains(&(p as u64 + 1))) else { continue };
         for q in memchr::memmem::find_iter(b, &(s[1] + p as u64 + 1 - s[2]).to_le_bytes()) {
+            let Some(q) = (0..16).map(|i| q - i * 8).find(|q| texto(u(*q, 8)) == Some(primera)) else { continue };
             let v: Vec<String> = (0..).map_while(|i| texto(u(q + i * 8, 8)).map(String::from)).collect();
             if v.len() > mejor.len() { mejor = v }
         }
@@ -232,7 +233,10 @@ fn main() {
         for (_, a) in m.lista(&format!("{l}(ENTRADA, _)")) { if let Some(t) = a.last() && a.len() > 2 { textos.insert(a[1].clone(), une(t)); } }
     }
     let _ = writeln!(s, "[raices]");
-    for r in raices(&bin) { match textos.get(&r) { Some(t) => { let _ = writeln!(s, "{r}\t\"{t}"); } None => { let _ = writeln!(s, "{r}"); } } }
+    let lista = std::fs::read_to_string(src.join("roots/roots.h")).unwrap();
+    let lista = sin_comentarios(&lista[lista.find("define STRONG_READ_ONLY_ROOT_LIST(V)").expect("lista de raíces")..]);
+    let primera = lista.split("V(").nth(1).and_then(|x| x.split(',').nth(1)).expect("primera raíz").trim().to_string();
+    for r in raices(&bin, &primera) { match textos.get(&r) { Some(t) => { let _ = writeln!(s, "{r}\t\"{t}"); } None => { let _ = writeln!(s, "{r}"); } } }
 
     let m = de(&["interpreter/bytecode-operands.h"]);
     let _ = writeln!(s, "[operandos]");
@@ -286,7 +290,11 @@ fn main() {
 }
 
 /// Une los trozos `"a" "b"` de un texto de C.
-fn une(t: &str) -> String { if t.starts_with('"') { t.split('"').skip(1).step_by(2).collect() } else { t.rsplit("::").next().unwrap_or(t).to_string() } }
+fn une(t: &str) -> String { if t.starts_with('"') {
+    let (mut r, mut c, mut dentro) = (String::new(), t.chars(), false);
+    while let Some(x) = c.next() { match x { '"' => dentro = !dentro, '\\' if dentro => { r.push(x); r.extend(c.next()) } _ if dentro => r.push(x), _ => {} } }
+    r
+} else { t.rsplit("::").next().unwrap_or(t).to_string() } }
 
 /// Valores de un `enum`, con las expresiones sencillas que usa V8.
 fn enumera(m: &Macros, n: &str) -> Vec<(String, i64)> {

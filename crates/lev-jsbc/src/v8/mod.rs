@@ -2,6 +2,9 @@
 //!
 //! La caché no dice su versión: solo lleva un hash de ella, que se compara con el de las versiones posibles.
 
+mod memoria;
+mod tabla;
+
 /// Cabecera de una caché de código.
 pub struct Cache {
     pub magia: u32,
@@ -26,7 +29,10 @@ fn cache(b: &[u8]) -> Option<Cache> {
 }
 
 /// Hash que V8 calcula de su número de versión (en compilaciones de 64 bits).
-pub fn hash_version(v: [u32; 4]) -> u32 { v.iter().fold(0, |s, x| combina(s, mezcla(*x))) as u32 }
+///
+/// En las antiguas (comprobado hasta la 11.3; en la 12.4 ya no) los números se combinan del último al primero.
+#[cfg(test)]
+pub fn hash_version(v: [u32; 4], antigua: bool) -> u32 { let f = |s, x: &u32| combina(s, mezcla(*x)); (if antigua { v.iter().rfold(0, f) } else { v.iter().fold(0, f) }) as u32 }
 fn mezcla(v: u32) -> u64 {
     let mut v = (!v).wrapping_add(v << 15);
     v ^= v >> 12;
@@ -50,6 +56,13 @@ pub fn versiones(hash: u32) -> Vec<[u32; 4]> {
         for c in 0..700 {
             let s = combina(s, mezcla(c));
             for (d, h) in finales.iter().enumerate() { if combina(s, *h) as u32 == hash { r.push([a, b, c, d as u32]) } }
+        }
+    } }
+    for d in 0..150 { for c in 0..700 {
+        let s = combina(combina(0, mezcla(d)), mezcla(c));
+        for b in 0..10 {
+            let s = combina(s, finales[b as usize]);
+            for a in 5..13 { if combina(s, finales[a as usize]) as u32 == hash && !r.contains(&[a, b, c, d]) { r.push([a, b, c, d]) } }
         }
     } }
     r
@@ -100,12 +113,35 @@ pub fn explicar(b: &[u8]) -> String {
     format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}, número mágico {:08x}; {clase} original de {largo} caracteres){mal}. El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código", c.hash_version, c.hash_opciones, c.magia)
 }
 
+/// Los objetos de una caché, si su versión tiene tabla.
+#[cfg(feature = "traza")]
+fn objetos(b: &[u8]) -> Result<memoria::Memoria, String> {
+    let c = cache(b).ok_or("no es una caché")?;
+    let t = versiones(c.hash_version).into_iter().find_map(tabla::Tabla::de).ok_or("versión sin tabla")?;
+    memoria::Memoria::leer(t, &b[c.datos.unwrap_or(b.len())..])
+}
+
+/// Volcado de los objetos de una caché, para contrastar.
+#[cfg(feature = "traza")]
+pub fn volcar(b: &[u8]) { match objetos(b) { Ok(m) => m.vuelca(), Err(e) => eprintln!("{e}") } }
+
+/// Para `examples/lectura_v8.rs`: elementos de la matriz literal más larga que están en el montón de solo lectura (índice, página, desplazamiento).
+#[cfg(feature = "traza")]
+pub fn lecturas(b: &[u8]) -> Result<Vec<(usize, u32, u32)>, String> {
+    let m = objetos(b)?;
+    let v = m.mayor_matriz();
+    Ok(v.into_iter().enumerate().filter_map(|(i, v)| if let memoria::Val::Lectura(a, b) = v { Some((i, a, b)) } else { None }).collect())
+}
+
 #[cfg(test)]
 mod pruebas {
     #[test]
     fn hash_de_version() {
         // Tomado de una caché escrita por Node 26.14.0 (V8 14.6.202.34).
-        assert_eq!(super::hash_version([14, 6, 202, 34]), 0x97ff_bd52);
+        assert_eq!(super::hash_version([14, 6, 202, 34], false), 0x97ff_bd52);
+        // Y por Node 18.20.8 (V8 10.2.154.26).
+        assert_eq!(super::hash_version([10, 2, 154, 26], true), 0x3569_a082);
+        assert!(super::versiones(0x3569_a082).contains(&[10, 2, 154, 26]));
         assert!(super::versiones(0x97ff_bd52).contains(&[14, 6, 202, 34]));
     }
 }

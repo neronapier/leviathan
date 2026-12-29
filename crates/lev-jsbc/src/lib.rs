@@ -9,6 +9,9 @@ mod v8;
 pub const HERMES: &str = "JavaScript (Hermes)";
 pub const V8: &str = "JavaScript (V8)";
 
+#[cfg(feature = "traza")]
+pub use v8::{lecturas, volcar};
+
 static HILOS: Hilos = Hilos::con_pila(256 << 20);
 
 /// Reconoce el bytecode solo por su contenido.

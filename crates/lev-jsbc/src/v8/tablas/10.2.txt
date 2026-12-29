@@ -38,6 +38,10 @@ kFixedRawData	96
 kFixedRepeat	128
 kHotObject	144
 [raices]
+free_space_map
+one_pointer_filler_map
+two_pointer_filler_map
+uninitialized_value
 undefined_value
 the_hole_value
 null_value
@@ -2429,3 +2433,274 @@ TypeOf	Undefined
 TypeOf	Function
 TypeOf	Object
 TypeOf	Other
+[lectura]
+0	5424	"uninitialized
+0	5816	"hole
+0	7272	"arguments_marker
+0	7576	"termination_exception
+0	7736	"optimized_out
+0	7888	"stale_register
+0	13704	"self_reference_marker
+0	13792	"basic_block_counters_marker
+0	26872	"Symbol.asyncIterator
+0	26936	"Symbol.iterator
+0	26992	"IntlLegacyConstructedSymbol
+0	27064	"Symbol.matchAll
+0	27120	"Symbol.match
+0	27176	"Symbol.replace
+0	27232	"Symbol.search
+0	27288	"Symbol.species
+0	27344	"Symbol.split
+0	27400	"Symbol.toPrimitive
+0	27464	"Symbol.unscopables
+0	27528	"Symbol.hasInstance
+0	27592	"Symbol.isConcatSpreadable
+0	27664	"Symbol.toStringTag
+0	32816	"$
+0	32888	"Array Iterator.prototype.next
+0	33000	"Date.prototype [ @@toPrimitive ]
+0	33048	"[Generator].prototype.next
+0	33096	"[Generator].prototype.return
+0	33144	"[Generator].prototype.throw
+0	33192	"Map.prototype.set
+0	33232	"Map.prototype.delete
+0	33272	"Map.prototype.get
+0	33312	"Map.prototype.has
+0	33352	"Map.prototype.entries
+0	33392	"get Map.prototype.size
+0	33432	"Map.prototype.forEach
+0	33472	"Map.prototype.keys
+0	33512	"Map.prototype.values
+0	33552	"Map Iterator.prototype.next
+0	33600	"[object 
+0	33624	"]
+0	33648	"RegExp.prototype.compile
+0	33688	"Set.prototype.has
+0	33728	"Set.prototype.add
+0	33768	"Set.prototype.delete
+0	33808	"Set.prototype.entries
+0	33848	"get Set.prototype.size
+0	33888	"Set.prototype.forEach
+0	33928	"Set.prototype.values
+0	33968	"Set Iterator.prototype.next
+0	34016	"Atomics.load
+0	34048	"Atomics.store
+0	34080	"Atomics.exchange
+0	34112	"Atomics.add
+0	34144	"Atomics.sub
+0	34176	"Atomics.and
+0	34208	"Atomics.or
+0	34240	"Atomics.xor
+0	34272	"g
+0	34296	"u
+0	34320	"String.prototype.matchAll
+0	34368	"RegExp.prototype.@@matchAll
+0	34416	"String.prototype.replace
+0	34472	"String.prototype.split
+0	34512	"TypedArray
+0	34544	"get TypedArray.prototype.byteLength
+0	34600	"get TypedArray.prototype.byteOffset
+0	34656	"get TypedArray.prototype.length
+0	34704	"%TypedArray%.prototype.map
+0	34752	"WeakMap.prototype.get
+0	34792	"WeakMap.prototype.has
+0	34832	"WeakMap.prototype.set
+0	34872	"WeakMap.prototype.delete
+0	34912	"WeakSet.prototype.has
+0	34952	"WeakSet.prototype.add
+0	34992	"WeakSet.prototype.delete
+0	35032	"[AsyncGenerator].prototype.next
+0	35080	"[AsyncGenerator].prototype.return
+0	35136	"[AsyncGenerator].prototype.throw
+0	35184	"[Async-from-Sync Iterator].prototype.next
+0	35248	"[Async-from-Sync Iterator].prototype.throw
+0	35312	"[Async-from-Sync Iterator].prototype.return
+0	35376	"[AsyncModule].evaluate
+0	35416	"Array.prototype.every
+0	35456	"Torque assert 'Convert<uintptr>(endIndex) <= Convert<uintptr>(this.length) && Convert<uintptr>(startIndex) <= Convert<uintptr>(endIndex)' failed [src/builtins/torque-internal.tq:133]
+0	35656	"Array.prototype.filter
+0	35696	"Array.prototype.find
+0	35736	"Array.prototype.findIndex
+0	35784	"Array.prototype.findLast
+0	35824	"Array.prototype.findLastIndex
+0	35872	"Array.prototype.forEach
+0	35912	"toLocaleString
+0	35960	",
+0	36000	"join
+0	36024	"%TypedArray%.prototype.join
+0	36072	"%TypedArray%.prototype.toLocaleString
+0	36128	"Array.prototype.map
+0	36168	"Array.prototype.reduceRight
+0	36216	"Array.prototype.reduce
+0	36256	"Array.prototype.some
+0	36328	"get ArrayBuffer.prototype.byteLength
+0	36384	"get ArrayBuffer.prototype.maxByteLength
+0	36440	"get ArrayBuffer.prototype.resizable
+0	36496	"get SharedArrayBuffer.prototype.maxByteLength
+0	36560	"get SharedArrayBuffer.prototype.growable
+0	36688	"Boolean.prototype.toString
+0	36736	"Boolean.prototype.valueOf
+0	36784	"String.prototype.toString
+0	36832	"String.prototype.valueOf
+0	36872	"String.prototype.charAt
+0	36912	"String.prototype.charCodeAt
+0	36960	"String.prototype.codePointAt
+0	37008	"String.prototype.concat
+0	37064	"ToObject
+0	37088	"get DataView.prototype.buffer
+0	37136	"get DataView.prototype.byte_length
+0	37192	"DateView.prototype.byteLength
+0	37240	"get DataView.prototype.byte_offset
+0	37296	"DateView.prototype.byteOffset
+0	37344	"DataView.prototype.getUint8
+0	37392	"DataView.prototype.getInt8
+0	37440	"DataView.prototype.getUint16
+0	37488	"DataView.prototype.getInt16
+0	37536	"DataView.prototype.getUint32
+0	37584	"DataView.prototype.getInt32
+0	37632	"DataView.prototype.getFloat32
+0	37680	"DataView.prototype.getFloat64
+0	37728	"DataView.prototype.getBigUint64
+0	37776	"DataView.prototype.getBigInt64
+0	37824	"DataView.prototype.setUint8
+0	37872	"DataView.prototype.setInt8
+0	37920	"DataView.prototype.setUint16
+0	37968	"DataView.prototype.setInt16
+0	38016	"DataView.prototype.setUint32
+0	38064	"DataView.prototype.setInt32
+0	38112	"DataView.prototype.setFloat32
+0	38160	"DataView.prototype.setFloat64
+0	38208	"DataView.prototype.setBigUint64
+0	38256	"DataView.prototype.setBigInt64
+0	38304	"FinalizationRegistry.prototype.register
+0	38360	"FinalizationRegistry.prototype.cleanupSome
+0	38488	"Number.prototype.toString
+0	38536	"Number.prototype.valueOf
+0	38576	"Object.setPrototypeOf
+0	38616	"Object.prototype.toLocaleString
+0	38664	"PromiseReject
+0	38696	"all
+0	38720	"Promise.all
+0	38752	"Torque assert 'remainingElementsCount >= 0' failed [src/builtins/promise-all.tq:278]
+0	38856	"Promise.allSettled
+0	38896	"Torque assert 'remainingElementsCount >= 0' failed [src/builtins/promise-all-element-closure.tq:162]
+0	39016	"status
+0	39040	"fulfilled
+0	39072	"rejected
+0	39096	"reason
+0	39120	"any
+0	39144	"Promise.any
+0	39176	"Torque assert 'errors.length == index - 1' failed [src/builtins/promise-any.tq:321]
+0	39280	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-constructor.tq:105]
+0	39392	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-finally.tq:175]
+0	39496	"Promise.prototype.finally
+0	39544	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-race.tq:18]
+0	39648	"Promise.race
+0	39680	"PromiseResolve
+0	39712	"Promise.prototype.then
+0	39752	"Proxy.revocable
+0	39784	"Reflect.isExtensible
+0	39824	"Reflect.preventExtensions
+0	39872	"Reflect.getPrototypeOf
+0	39912	"Reflect.setPrototypeOf
+0	39952	"Reflect.deleteProperty
+0	39992	"RegExp.prototype.exec
+0	40032	"%RegExpStringIterator%.prototype.next
+0	40088	"RegExp.prototype.@@match
+0	40128	"RegExp.prototype.@@replace
+0	40176	"RegExp.prototype.@@search
+0	40224	"RegExp.prototype.source
+0	40264	"RegExp.prototype.@@split
+0	40304	"RegExp.prototype.test
+0	40344	"RegExp.prototype.global
+0	40384	"RegExp.prototype.ignoreCase
+0	40432	"RegExp.prototype.multiline
+0	40480	"RegExp.prototype.hasIndices
+0	40528	"RegExp.prototype.linear
+0	40568	"RegExp.prototype.dotAll
+0	40608	"RegExp.prototype.sticky
+0	40648	"RegExp.prototype.unicode
+0	40688	"RegExp.prototype.flags
+0	40728	"String.prototype.at
+0	40768	"String.prototype.endsWith
+0	40816	"<
+0	40840	" 
+0	40864	"="
+0	40888	""
+0	40912	">
+0	40936	"</
+0	40960	"String.prototype.anchor
+0	41000	"a
+0	41024	"String.prototype.big
+0	41064	"big
+0	41088	"String.prototype.blink
+0	41128	"blink
+0	41152	"String.prototype.bold
+0	41192	"b
+0	41216	"String.prototype.fontcolor
+0	41264	"font
+0	41288	"color
+0	41312	"String.prototype.fontsize
+0	41360	"size
+0	41384	"String.prototype.fixed
+0	41424	"tt
+0	41448	"String.prototype.italics
+0	41488	"i
+0	41512	"String.prototype.link
+0	41552	"href
+0	41576	"String.prototype.small
+0	41616	"small
+0	41640	"String.prototype.strike
+0	41680	"strike
+0	41704	"String.prototype.sub
+0	41744	"sub
+0	41768	"String.prototype.sup
+0	41808	"sup
+0	41832	"String.prototype.includes
+0	41880	"String.prototype.indexOf
+0	41920	"String.prototype[Symbol.iterator]
+0	41976	"String Iterator.prototype.next
+0	42024	"String.prototype.match
+0	42064	"String.prototype.search
+0	42104	"String.prototype.padStart
+0	42152	"String.prototype.padEnd
+0	42192	"String.prototype.repeat
+0	42232	"String.prototype.replaceAll
+0	42280	"String.prototype.slice
+0	42320	"String.prototype.startsWith
+0	42368	"String.prototype.substr
+0	42408	"String.prototype.substring
+0	42456	"String.prototype.trim
+0	42496	"String.prototype.trimLeft
+0	42544	"String.prototype.trimRight
+0	42592	"Symbol.prototype.description
+0	42640	"Symbol.prototype [ @@toPrimitive ]
+0	42696	"Symbol.prototype.toString
+0	42744	"Symbol.prototype.valueOf
+0	42784	"%TypedArray%.prototype.at
+0	42832	"Construct
+0	42864	"start offset
+0	42896	"byte length
+0	42928	"%TypedArray%.prototype.every
+0	42976	"%TypedArray%.prototype.entries
+0	43024	"%TypedArray%.prototype.filter
+0	43072	"%TypedArray%.prototype.find
+0	43120	"%TypedArray%.prototype.findIndex
+0	43168	"%TypedArray%.prototype.findLast
+0	43216	"%TypedArray%.prototype.findIndexLast
+0	43272	"%TypedArray%.prototype.forEach
+0	43320	"%TypedArray%.from
+0	43360	"%TypedArray%.prototype.keys
+0	43408	"%TypedArray%.of
+0	43440	"%TypedArray%.prototype.reduce
+0	43488	"%TypedArray%.prototype.reduceRight
+0	43544	"%TypedArray%.prototype.set
+0	43592	"%TypedArray%.prototype.slice
+0	43640	"%TypedArray%.prototype.some
+0	43688	"%TypedArray%.prototype.sort
+0	43736	"%TypedArray%.prototype.subarray
+0	43784	"%TypedArray%.prototype.values
+0	43832	"WeakRef.prototype.deref
+0	43944	"Intl.ListFormat.prototype.format
+0	43992	"Intl.ListFormat.prototype.formatToParts
+0	44048	"String.prototype.toLowerCase

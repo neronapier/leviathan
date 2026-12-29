@@ -405,7 +405,7 @@ ascii_rs_string	"\x1e
 ascii_us_string	"\x1f
 space_string	" 
 exclamation_mark_string	"!
-double_quotes_string	"\
+double_quotes_string	"\"
 hash_string	"#
 dollar_string	"$
 percent_sign_string	"%
@@ -2391,11 +2391,11 @@ JsonParseBadEscapedCharacter	Bad escaped character in JSON at position % (line %
 JsonParseBadControlCharacter	Bad control character in string literal in JSON at position % (line % column %)
 JsonParseBadUnicodeEscape	Bad Unicode escape in JSON at position % (line % column %)
 JsonParseNoNumberAfterMinusSign	No number after minus sign in JSON at position % (line % column %)
-JsonParseShortString	\ is not valid JSON
-JsonParseUnexpectedTokenShortString	Unexpected token '%', \ is not valid JSON
-JsonParseUnexpectedTokenSurroundStringWithContext	Unexpected token '%', ...\... is not valid JSON
-JsonParseUnexpectedTokenEndStringWithContext	Unexpected token '%', ...\ is not valid JSON
-JsonParseUnexpectedTokenStartStringWithContext	Unexpected token '%', \... is not valid JSON
+JsonParseShortString	\"%\" is not valid JSON
+JsonParseUnexpectedTokenShortString	Unexpected token '%', \"%\" is not valid JSON
+JsonParseUnexpectedTokenSurroundStringWithContext	Unexpected token '%', ...\"%\"... is not valid JSON
+JsonParseUnexpectedTokenEndStringWithContext	Unexpected token '%', ...\"%\" is not valid JSON
+JsonParseUnexpectedTokenStartStringWithContext	Unexpected token '%', \"%\"... is not valid JSON
 LabelRedeclaration	Label '%' has already been declared
 LabelledFunctionDeclaration	Labelled function declaration not allowed as the body of a control flow structure
 MalformedArrowFunParamList	Malformed arrow function parameter list
@@ -3050,3 +3050,924 @@ TypeOf	Undefined
 TypeOf	Function
 TypeOf	Object
 TypeOf	Other
+[lectura]
+suma	910766686
+0	35920	"Symbol.asyncIterator
+0	35984	"IntlLegacyConstructedSymbol
+0	36056	"Symbol.match
+0	36112	"Symbol.search
+0	36168	"Symbol.unscopables
+0	36232	"Symbol.dispose
+0	36288	"Symbol.asyncDispose
+0	36352	"Symbol.hasInstance
+0	36416	"Symbol.toStringTag
+0	36456	"Symbol.toPrimitive
+0	36496	"Symbol.isConcatSpreadable
+0	38184	"10
+0	38208	"11
+0	38232	"12
+0	38256	"13
+0	38280	"14
+0	38304	"15
+0	38328	"16
+0	38352	"17
+0	38376	"18
+0	38400	"19
+0	38424	"20
+0	38448	"21
+0	38472	"22
+0	38496	"23
+0	38520	"24
+0	38544	"25
+0	38568	"26
+0	38592	"27
+0	38616	"28
+0	38640	"29
+0	38664	"30
+0	38688	"31
+0	38712	"32
+0	38736	"33
+0	38760	"34
+0	38784	"35
+0	38808	"36
+0	38832	"37
+0	38856	"38
+0	38880	"39
+0	38904	"40
+0	38928	"41
+0	38952	"42
+0	38976	"43
+0	39000	"44
+0	39024	"45
+0	39048	"46
+0	39072	"47
+0	39096	"48
+0	39120	"49
+0	39144	"50
+0	39168	"51
+0	39192	"52
+0	39216	"53
+0	39240	"54
+0	39264	"55
+0	39288	"56
+0	39312	"57
+0	39336	"58
+0	39360	"59
+0	39384	"60
+0	39408	"61
+0	39432	"62
+0	39456	"63
+0	39480	"64
+0	39504	"65
+0	39528	"66
+0	39552	"67
+0	39576	"68
+0	39600	"69
+0	39624	"70
+0	39648	"71
+0	39672	"72
+0	39696	"73
+0	39720	"74
+0	39744	"75
+0	39768	"76
+0	39792	"77
+0	39816	"78
+0	39840	"79
+0	39864	"80
+0	39888	"81
+0	39912	"82
+0	39936	"83
+0	39960	"84
+0	39984	"85
+0	40008	"86
+0	40032	"87
+0	40056	"88
+0	40080	"89
+0	40104	"90
+0	40128	"91
+0	40152	"92
+0	40176	"93
+0	40200	"94
+0	40224	"95
+0	40248	"96
+0	40272	"97
+0	40296	"98
+0	40320	"99
+6	632	"Array Iterator.prototype.next
+6	680	"Date.prototype [ @@toPrimitive ]
+6	728	"[Generator].prototype.next
+6	776	"[Generator].prototype.return
+6	824	"[Generator].prototype.throw
+6	872	"Map.prototype.set
+6	912	"Map.prototype.delete
+6	952	"Map.prototype.get
+6	992	"Map.prototype.has
+6	1032	"Map.prototype.getOrInsert
+6	1080	"Map.prototype.getOrInsertComputed
+6	1136	"Map.prototype.entries
+6	1176	"get Map.prototype.size
+6	1216	"Map.prototype.forEach
+6	1256	"Map.prototype.keys
+6	1296	"Map.prototype.values
+6	1336	"Map Iterator.prototype.next
+6	1384	"[object 
+6	1408	"Object.prototype.toString
+6	1456	"RegExp.prototype.compile
+6	1496	"Set.prototype.has
+6	1536	"Set.prototype.add
+6	1576	"Set.prototype.delete
+6	1616	"TaggedNotEqual(key, HashTableHoleConstant()) [../deps/v8/src/builtins/builtins-collections-gen.cc:2111]
+6	1736	"Set.prototype.entries
+6	1776	"get Set.prototype.size
+6	1816	"Set.prototype.forEach
+6	1856	"Set.prototype.values
+6	1896	"Set Iterator.prototype.next
+6	1944	"ShadowRealm.prototype.importValue
+6	2000	"Atomics.load
+6	2032	"Atomics.store
+6	2064	"Atomics.exchange
+6	2096	"Atomics.add
+6	2128	"Atomics.sub
+6	2160	"Atomics.and
+6	2192	"Atomics.or
+6	2224	"Atomics.xor
+6	2256	"String.prototype.matchAll
+6	2304	"RegExp.prototype.@@matchAll
+6	2352	"String.prototype.replace
+6	2392	"String.prototype.split
+6	2432	"TypedArray
+6	2464	"get TypedArray.prototype.byteLength
+6	2520	"get TypedArray.prototype.byteOffset
+6	2576	"%TypedArray%.prototype.map
+6	2624	"Torque assert '(paramType & kValueTypeIsRefBit) != 0' failed [src/builtins/wasm-to-js.tq:158]
+6	2736	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/wasm-to-js.tq:261]
+6	2848	"WeakMap.prototype.get
+6	2888	"WeakMap.prototype.has
+6	2928	"WeakMap.prototype.set
+6	2968	"WeakMap.prototype.getOrInsert
+6	3016	"WeakMap.prototype.getOrInsertComputed
+6	3072	"WeakMap.prototype.delete
+6	3112	"TaggedNotEqual(key, TheHoleConstant()) [../deps/v8/src/builtins/builtins-collections-gen.cc:3148]
+6	3232	"WeakSet.prototype.has
+6	3272	"WeakSet.prototype.add
+6	3312	"WeakSet.prototype.delete
+6	3352	"TaggedNotEqual(value, TheHoleConstant()) [../deps/v8/src/builtins/builtins-collections-gen.cc:3262]
+6	3472	"[AsyncGenerator].prototype.next
+6	3520	"[AsyncGenerator].prototype.return
+6	3576	"[AsyncGenerator].prototype.throw
+6	3664	"Expected type: : 
+6	3704	"Actual type: : 
+6	3736	"[AsyncModule].evaluate
+6	3776	"Array.prototype.every
+6	3816	"Array.prototype.filter
+6	3856	"Torque assert 'Convert<uintptr>(endIndex) <= Convert<uintptr>(this.length) && Convert<uintptr>(startIndex) <= Convert<uintptr>(endIndex)' failed [src/builtins/torque-internal.tq:150]
+6	4056	"Array.prototype.find
+6	4096	"Array.prototype.findIndex
+6	4144	"Array.prototype.findLast
+6	4184	"Array.prototype.findLastIndex
+6	4232	"Array.prototype.forEach
+6	4272	"Array.fromAsync
+6	4304	"%Array%.from
+6	4336	"toLocaleString
+6	4368	"join
+6	4392	"%TypedArray%.prototype.join
+6	4440	"%TypedArray%.prototype.toLocaleString
+6	4496	"Array.prototype.map
+6	4536	"Array.prototype.reduceRight
+6	4584	"Array.prototype.reduce
+6	4624	"Array.prototype.some
+6	4664	"get ArrayBuffer.prototype.byteLength
+6	4720	"get ArrayBuffer.prototype.maxByteLength
+6	4776	"get ArrayBuffer.prototype.resizable
+6	4832	"get ArrayBuffer.prototype.detached
+6	4888	"get ArrayBuffer.prototype.immutable
+6	4944	"get SharedArrayBuffer.prototype.maxByteLength
+6	5008	"get SharedArrayBuffer.prototype.growable
+6	5064	"Boolean.prototype.toString
+6	5112	"Boolean.prototype.valueOf
+6	5160	"String.prototype.toString
+6	5208	"String.prototype.valueOf
+6	5248	"String.prototype.charAt
+6	5288	"String.prototype.charCodeAt
+6	5336	"String.prototype.codePointAt
+6	5384	"String.prototype.concat
+6	5424	"ToObject
+6	5448	"get DataView.prototype.buffer
+6	5496	"get DataView.prototype.byteLength
+6	5552	"get DataView.prototype.byteOffset
+6	5608	"DataView.prototype.getUint8
+6	5656	"DataView.prototype.getInt8
+6	5704	"DataView.prototype.getUint16
+6	5752	"DataView.prototype.getInt16
+6	5800	"DataView.prototype.getUint32
+6	5848	"DataView.prototype.getInt32
+6	5896	"DataView.prototype.getFloat16
+6	5944	"DataView.prototype.getFloat32
+6	5992	"DataView.prototype.getFloat64
+6	6040	"DataView.prototype.getBigUint64
+6	6088	"DataView.prototype.getBigInt64
+6	6136	"DataView.prototype.setUint8
+6	6184	"DataView.prototype.setInt8
+6	6232	"DataView.prototype.setUint16
+6	6280	"DataView.prototype.setInt16
+6	6328	"DataView.prototype.setUint32
+6	6376	"DataView.prototype.setInt32
+6	6424	"DataView.prototype.setFloat16
+6	6472	"DataView.prototype.setFloat32
+6	6520	"DataView.prototype.setFloat64
+6	6568	"DataView.prototype.setBigUint64
+6	6616	"DataView.prototype.setBigInt64
+6	6664	"FinalizationRegistry.prototype.register
+6	6720	"set Iterator.prototype[Symbol.toStringTag]
+6	6784	"set Iterator.prototype.constructor
+6	6840	"Iterator.from
+6	6872	"%WrapForValidIteratorPrototype%.next
+6	6928	"%WrapForValidIteratorPrototype%.return
+6	6984	"Iterator Helper.prototype.next
+6	7032	"Iterator Helper.prototype.return
+6	7080	"Iterator.prototype.map
+6	7120	"Iterator.prototype.filter
+6	7168	"Iterator.prototype.take
+6	7208	"Iterator.prototype.drop
+6	7248	"Iterator.prototype.flatMap
+6	7296	"Iterator.prototype.reduce
+6	7344	"Iterator.prototype.toArray
+6	7392	"Iterator.prototype.forEach
+6	7440	"Iterator.prototype.some
+6	7480	"Iterator.prototype.every
+6	7520	"Iterator.prototype.find
+6	7560	"Iterator.concat
+6	7592	"Map.groupBy
+6	7624	"Number.prototype.toString
+6	7672	"Number.prototype.valueOf
+6	7712	"Object.groupBy
+6	7744	"Object.setPrototypeOf
+6	7784	"Object.prototype.toLocaleString
+6	7832	"PromiseReject
+6	7864	"Promise.all
+6	7896	"all
+6	7920	"Torque assert 'remainingElementsCount >= 0' failed [src/builtins/promise-all.tq:286]
+6	8024	"Promise.allSettled
+6	8064	"Torque assert 'value != PromiseHole' failed [src/builtins/promise-all-element-closure.tq:15]
+6	8176	"Torque assert 'remainingElementsCount >= 0' failed [src/builtins/promise-all-element-closure.tq:140]
+6	8296	"status
+6	8320	"fulfilled
+6	8352	"rejected
+6	8376	"reason
+6	8400	"Promise.any
+6	8432	"any
+6	8456	"Torque assert 'errors.length == index - 1' failed [src/builtins/promise-any.tq:329]
+6	8560	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-constructor.tq:95]
+6	8672	"Promise.prototype.finally
+6	8720	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-finally.tq:175]
+6	8824	"Promise.race
+6	8856	"Torque assert 'Is<NativeContext>(context)' failed [src/builtins/promise-race.tq:17]
+6	8960	"PromiseResolve
+6	8992	"Promise.prototype.then
+6	9032	"Promise.try
+6	9064	"Promise.withResolvers
+6	9104	"Proxy.revocable
+6	9136	"Reflect.isExtensible
+6	9176	"Reflect.preventExtensions
+6	9224	"Reflect.getPrototypeOf
+6	9264	"Reflect.setPrototypeOf
+6	9304	"Reflect.deleteProperty
+6	9344	"Reflect.getOwnPropertyDescriptor
+6	9392	"RegExp.prototype.exec
+6	9432	"%RegExpStringIterator%.prototype.next
+6	9488	"RegExp.prototype.@@match
+6	9528	"RegExp.prototype.@@replace
+6	9576	"RegExp.prototype.@@search
+6	9624	"RegExp.prototype.source
+6	9664	"RegExp.prototype.@@split
+6	9704	"RegExp.prototype.test
+6	9744	"RegExp.prototype.global
+6	9784	"RegExp.prototype.ignoreCase
+6	9832	"RegExp.prototype.multiline
+6	9880	"RegExp.prototype.hasIndices
+6	9928	"RegExp.prototype.linear
+6	9968	"RegExp.prototype.dotAll
+6	10008	"RegExp.prototype.sticky
+6	10048	"RegExp.prototype.unicode
+6	10088	"RegExp.prototype.unicodeSets
+6	10136	"RegExp.prototype.flags
+6	10176	"Set.prototype.difference
+6	10216	"Set.prototype.intersection
+6	10264	"Set.prototype.isDisjointFrom
+6	10312	"Set.prototype.isSubsetOf
+6	10352	"Set.prototype.isSupersetOf
+6	10400	"Set.prototype.symmetricDifference
+6	10456	"Set.prototype.union
+6	10496	"String.prototype.at
+6	10536	"String.prototype.endsWith
+6	10584	"="
+6	10608	"</
+6	10632	"String.prototype.anchor
+6	10672	"String.prototype.big
+6	10712	"big
+6	10736	"String.prototype.blink
+6	10776	"blink
+6	10800	"String.prototype.bold
+6	10840	"String.prototype.fontcolor
+6	10888	"font
+6	10912	"color
+6	10936	"String.prototype.fontsize
+6	10984	"String.prototype.fixed
+6	11024	"tt
+6	11048	"String.prototype.italics
+6	11088	"String.prototype.link
+6	11128	"href
+6	11152	"String.prototype.small
+6	11192	"small
+6	11216	"String.prototype.strike
+6	11256	"strike
+6	11280	"String.prototype.sub
+6	11320	"sub
+6	11344	"String.prototype.sup
+6	11384	"sup
+6	11408	"String.prototype.includes
+6	11456	"String.prototype.indexOf
+6	11496	"String.prototype.isWellFormed
+6	11544	"String.prototype[Symbol.iterator]
+6	11600	"String Iterator.prototype.next
+6	11648	"String.prototype.match
+6	11688	"String.prototype.search
+6	11728	"String.prototype.padStart
+6	11776	"String.prototype.padEnd
+6	11816	"String.prototype.repeat
+6	11856	"String.prototype.replaceAll
+6	11904	"String.prototype.slice
+6	11944	"String.prototype.startsWith
+6	11992	"String.prototype.substr
+6	12032	"String.prototype.substring
+6	12080	"String.prototype.toWellFormed
+6	12128	"String.prototype.trim
+6	12168	"String.prototype.trimLeft
+6	12216	"String.prototype.trimRight
+6	12264	"Symbol.prototype.description
+6	12312	"Symbol.prototype [ @@toPrimitive ]
+6	12368	"Symbol.prototype.toString
+6	12416	"Symbol.prototype.valueOf
+6	12456	"%TypedArray%.prototype.at
+6	12504	"start offset
+6	12536	"Construct
+6	12568	"byte length
+6	12600	"TypedArray's constructor
+6	12640	"%TypedArray%.prototype.every
+6	12688	"%TypedArray%.prototype.entries
+6	12736	"%TypedArray%.prototype.filter
+6	12784	"%TypedArray%.prototype.find
+6	12832	"%TypedArray%.prototype.findIndex
+6	12880	"%TypedArray%.prototype.findLast
+6	12928	"%TypedArray%.prototype.findIndexLast
+6	12984	"%TypedArray%.prototype.forEach
+6	13032	"%TypedArray%.from
+6	13072	"%TypedArray%.prototype.keys
+6	13120	"%TypedArray%.of
+6	13152	"%TypedArray%.prototype.reduce
+6	13200	"%TypedArray%.prototype.reduceRight
+6	13256	"%TypedArray%.prototype.set
+6	13304	"%TypedArray%.prototype.slice
+6	13352	"%TypedArray%.prototype.some
+6	13400	"%TypedArray%.prototype.sort
+6	13448	"%TypedArray%.prototype.subarray
+6	13496	"%TypedArray%.prototype.toReversed
+6	13552	"%TypedArray%.prototype.toSorted
+6	13600	"%TypedArray%.prototype.values
+6	13648	"%TypedArray%.prototype.with
+6	13696	"Torque assert 'result == kStoreSucceded' failed [src/builtins/typed-array.tq:115]
+6	13800	"WeakRef.prototype.deref
+6	13952	"Node id: 
+6	13984	"Actual value: 
+6	14016	"Expected type: 
+6	14048	"Actual value (high): 
+6	14088	"Actual vlaue (low): 
+6	14128	"a == 1
+6	14152	"a == -1
+6	14176	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:571]
+6	14288	"Torque assert '(paramType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:748]
+6	14400	"Torque assert 'this.paramBufferEnd == 0 || this.nextStack <= this.paramBufferEnd' failed [src/builtins/js-to-wasm.tq:379]
+6	14544	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:955]
+6	14656	"Torque assert '(retType & kValueTypeIsRefBit) != 0' failed [src/builtins/js-to-wasm.tq:1071]
+6	14768	"String.prototype.toLowerCase
+6	14816	"Intl.ListFormat.prototype.format
+6	14864	"Intl.ListFormat.prototype.formatToParts
+6	14920	"String.prototype.toLocaleLowerCase
+6	14976	"() {}
+6	15000	"[Symbol.iterator]
+6	15040	"GeneratorFunction
+6	15080	"[Symbol.asyncIterator]
+6	15120	"Async-from-Sync Iterator
+6	15160	"AsyncGeneratorFunction
+6	15200	"AsyncGenerator
+6	15232	"AsyncFunction
+6	15264	"assign
+6	15288	"getOwnPropertyDescriptors
+6	15336	"getOwnPropertyNames
+6	15376	"getOwnPropertySymbols
+6	15416	"hasOwn
+6	15440	"is
+6	15464	"seal
+6	15488	"create
+6	15512	"defineProperties
+6	15544	"freeze
+6	15568	"isFrozen
+6	15592	"isSealed
+6	15616	"entries
+6	15640	"fromEntries
+6	15672	"values
+6	15696	"groupBy
+6	15720	"__defineGetter__
+6	15752	"__defineSetter__
+6	15784	"hasOwnProperty
+6	15816	"__lookupGetter__
+6	15848	"__lookupSetter__
+6	15880	"isPrototypeOf
+6	15912	"propertyIsEnumerable
+6	15952	"get __proto__
+6	15984	"set __proto__
+6	16016	"call
+6	16040	"[Symbol.hasInstance]
+6	16080	"get arguments
+6	16112	"set arguments
+6	16144	"get caller
+6	16176	"set caller
+6	16208	"get [Symbol.species]
+6	16248	"isArray
+6	16272	"fromAsync
+6	16304	"of
+6	16328	"at
+6	16352	"concat
+6	16376	"copyWithin
+6	16408	"fill
+6	16432	"find
+6	16456	"findIndex
+6	16488	"findLast
+6	16512	"findLastIndex
+6	16544	"lastIndexOf
+6	16576	"pop
+6	16600	"push
+6	16624	"reverse
+6	16648	"shift
+6	16672	"unshift
+6	16696	"slice
+6	16720	"sort
+6	16744	"splice
+6	16768	"includes
+6	16792	"indexOf
+6	16816	"forEach
+6	16840	"filter
+6	16864	"flat
+6	16888	"flatMap
+6	16912	"map
+6	16936	"every
+6	16960	"some
+6	16984	"reduce
+6	17008	"reduceRight
+6	17040	"toReversed
+6	17072	"toSorted
+6	17096	"toSpliced
+6	17128	"toExponential
+6	17160	"toFixed
+6	17184	"toPrecision
+6	17216	"isFinite
+6	17240	"isInteger
+6	17272	"isNaN
+6	17296	"isSafeInteger
+6	17328	"parseFloat
+6	17360	"parseInt
+6	17384	"MAX_VALUE
+6	17416	"MIN_VALUE
+6	17448	"NEGATIVE_INFINITY
+6	17488	"POSITIVE_INFINITY
+6	17528	"MAX_SAFE_INTEGER
+6	17560	"MIN_SAFE_INTEGER
+6	17592	"EPSILON
+6	17616	"fromCharCode
+6	17648	"fromCodePoint
+6	17680	"anchor
+6	17704	"bold
+6	17728	"charAt
+6	17752	"charCodeAt
+6	17784	"codePointAt
+6	17816	"endsWith
+6	17840	"fontcolor
+6	17872	"fontsize
+6	17896	"fixed
+6	17920	"isWellFormed
+6	17952	"italics
+6	17976	"link
+6	18000	"localeCompare
+6	18032	"match
+6	18056	"matchAll
+6	18080	"normalize
+6	18112	"padEnd
+6	18136	"padStart
+6	18160	"repeat
+6	18184	"replace
+6	18208	"replaceAll
+6	18240	"search
+6	18264	"split
+6	18288	"substr
+6	18312	"substring
+6	18344	"startsWith
+6	18376	"toWellFormed
+6	18408	"trim
+6	18432	"trimStart
+6	18464	"trimLeft
+6	18488	"trimEnd
+6	18512	"trimRight
+6	18544	"toLocaleLowerCase
+6	18584	"toLocaleUpperCase
+6	18624	"toLowerCase
+6	18656	"toUpperCase
+6	18688	"String Iterator
+6	18720	"StringIterator
+6	18752	"for
+6	18776	"keyFor
+6	18800	"asyncIterator
+6	18832	"hasInstance
+6	18864	"isConcatSpreadable
+6	18904	"iterator
+6	18928	"species
+6	18952	"toPrimitive
+6	18984	"toStringTag
+6	19016	"unscopables
+6	19048	"dispose
+6	19072	"asyncDispose
+6	19104	"description
+6	19136	"get description
+6	19168	"[Symbol.toPrimitive]
+6	19208	"now
+6	19232	"parse
+6	19256	"toDateString
+6	19288	"toTimeString
+6	19320	"toISOString
+6	19352	"toUTCString
+6	19384	"toGMTString
+6	19416	"getDate
+6	19440	"setDate
+6	19464	"getDay
+6	19488	"getFullYear
+6	19520	"setFullYear
+6	19552	"getHours
+6	19576	"setHours
+6	19600	"getMilliseconds
+6	19632	"setMilliseconds
+6	19664	"getMinutes
+6	19696	"setMinutes
+6	19728	"getMonth
+6	19752	"setMonth
+6	19776	"getSeconds
+6	19808	"setSeconds
+6	19840	"getTime
+6	19864	"setTime
+6	19888	"getTimezoneOffset
+6	19928	"getUTCDate
+6	19960	"setUTCDate
+6	19992	"getUTCDay
+6	20024	"getUTCFullYear
+6	20056	"setUTCFullYear
+6	20088	"getUTCHours
+6	20120	"setUTCHours
+6	20152	"getUTCMilliseconds
+6	20192	"setUTCMilliseconds
+6	20232	"getUTCMinutes
+6	20264	"setUTCMinutes
+6	20296	"getUTCMonth
+6	20328	"setUTCMonth
+6	20360	"getUTCSeconds
+6	20392	"setUTCSeconds
+6	20424	"getYear
+6	20448	"setYear
+6	20472	"toLocaleDateString
+6	20512	"toLocaleTimeString
+6	20552	"allSettled
+6	20584	"race
+6	20608	"withResolvers
+6	20640	"catch
+6	20664	"finally
+6	20688	"get dotAll
+6	20720	"get flags
+6	20752	"get global
+6	20784	"get hasIndices
+6	20816	"get ignoreCase
+6	20848	"get multiline
+6	20880	"get source
+6	20912	"get sticky
+6	20944	"get unicode
+6	20976	"get unicodeSets
+6	21008	"compile
+6	21032	"test
+6	21056	"[Symbol.match]
+6	21088	"[Symbol.matchAll]
+6	21128	"[Symbol.replace]
+6	21160	"[Symbol.search]
+6	21192	"[Symbol.split]
+6	21224	"get input
+6	21256	"set input
+6	21288	"$_
+6	21312	"get $_
+6	21336	"set $_
+6	21360	"lastMatch
+6	21392	"get lastMatch
+6	21424	"set lastMatch
+6	21456	"$&
+6	21480	"get $&
+6	21504	"set $&
+6	21528	"lastParen
+6	21560	"get lastParen
+6	21592	"set lastParen
+6	21624	"$+
+6	21648	"get $+
+6	21672	"set $+
+6	21696	"leftContext
+6	21728	"get leftContext
+6	21760	"set leftContext
+6	21792	"$`
+6	21816	"get $`
+6	21840	"set $`
+6	21864	"rightContext
+6	21896	"get rightContext
+6	21928	"set rightContext
+6	21960	"$'
+6	21984	"get $'
+6	22008	"set $'
+6	22032	"$1
+6	22056	"get $1
+6	22080	"set $1
+6	22104	"$2
+6	22128	"get $2
+6	22152	"set $2
+6	22176	"$3
+6	22200	"get $3
+6	22224	"set $3
+6	22248	"$4
+6	22272	"get $4
+6	22296	"set $4
+6	22320	"$5
+6	22344	"get $5
+6	22368	"set $5
+6	22392	"$6
+6	22416	"get $6
+6	22440	"set $6
+6	22464	"$7
+6	22488	"get $7
+6	22512	"set $7
+6	22536	"$8
+6	22560	"get $8
+6	22584	"set $8
+6	22608	"$9
+6	22632	"get $9
+6	22656	"set $9
+6	22680	"RegExp String Iterator
+6	22720	"RegExpStringIterator
+6	22760	"captureStackTrace
+6	22800	"JSON
+6	22824	"stringify
+6	22856	"isRawJSON
+6	22888	"Math
+6	22912	"abs
+6	22936	"acos
+6	22960	"acosh
+6	22984	"asin
+6	23008	"asinh
+6	23032	"atan
+6	23056	"atanh
+6	23080	"atan2
+6	23104	"cbrt
+6	23128	"expm1
+6	23152	"clz32
+6	23176	"cos
+6	23200	"cosh
+6	23224	"exp
+6	23248	"f16round
+6	23272	"fround
+6	23296	"hypot
+6	23320	"imul
+6	23344	"log
+6	23368	"log1p
+6	23392	"log2
+6	23416	"log10
+6	23440	"max
+6	23464	"min
+6	23488	"pow
+6	23512	"random
+6	23536	"round
+6	23560	"sin
+6	23584	"sinh
+6	23608	"sqrt
+6	23632	"tan
+6	23656	"tanh
+6	23680	"LN10
+6	23704	"LN2
+6	23728	"LOG10E
+6	23752	"LOG2E
+6	23776	"PI
+6	23800	"SQRT1_2
+6	23824	"SQRT2
+6	23848	"Intl
+6	23872	"getCanonicalLocales
+6	23912	"supportedValuesOf
+6	23952	"DateTimeFormat
+6	23984	"supportedLocalesOf
+6	24024	"Intl.DateTimeFormat
+6	24064	"resolvedOptions
+6	24096	"formatToParts
+6	24128	"get format
+6	24160	"formatRange
+6	24192	"formatRangeToParts
+6	24232	"NumberFormat
+6	24264	"Intl.NumberFormat
+6	24304	"Collator
+6	24328	"Intl.Collator
+6	24360	"get compare
+6	24392	"v8BreakIterator
+6	24424	"get adoptText
+6	24456	"get first
+6	24488	"get next
+6	24512	"get current
+6	24544	"get breakType
+6	24576	"PluralRules
+6	24608	"Intl.PluralRules
+6	24640	"select
+6	24664	"selectRange
+6	24696	"RelativeTimeFormat
+6	24736	"Intl.RelativeTimeFormat
+6	24776	"ListFormat
+6	24808	"Intl.ListFormat
+6	24840	"Locale
+6	24864	"Intl.Locale
+6	24896	"maximize
+6	24920	"minimize
+6	24944	"get language
+6	24976	"get script
+6	25008	"get region
+6	25040	"get baseName
+6	25072	"get calendar
+6	25104	"get caseFirst
+6	25136	"get collation
+6	25168	"get firstDayOfWeek
+6	25208	"get hourCycle
+6	25240	"get numeric
+6	25272	"get numberingSystem
+6	25312	"getCalendars
+6	25344	"getCollations
+6	25376	"getHourCycles
+6	25408	"getNumberingSystems
+6	25448	"getTimeZones
+6	25480	"getTextInfo
+6	25512	"getWeekInfo
+6	25544	"DisplayNames
+6	25576	"Intl.DisplayNames
+6	25616	"Segmenter
+6	25648	"Intl.Segmenter
+6	25680	"containing
+6	25712	"Segmenter String Iterator
+6	25760	"DurationFormat
+6	25792	"Intl.DurationFormat
+6	25832	"isView
+6	25856	"get byteLength
+6	25888	"arrayBufferConstructor_DoNotInitialize
+6	25944	"get maxByteLength
+6	25984	"get resizable
+6	26016	"resize
+6	26040	"transfer
+6	26064	"transferToFixedLength
+6	26104	"get detached
+6	26136	"get growable
+6	26168	"grow
+6	26192	"Atomics
+6	26216	"load
+6	26240	"store
+6	26264	"and
+6	26288	"or
+6	26312	"xor
+6	26336	"exchange
+6	26360	"compareExchange
+6	26392	"isLockFree
+6	26424	"wait
+6	26448	"waitAsync
+6	26480	"notify
+6	26504	"get buffer
+6	26536	"get byteOffset
+6	26568	"get length
+6	26600	"[Symbol.toStringTag]
+6	26640	"get [Symbol.toStringTag]
+6	26680	"subarray
+6	26704	"BYTES_PER_ELEMENT
+6	26744	"DataView
+6	26768	"getInt8
+6	26792	"setInt8
+6	26816	"getUint8
+6	26840	"setUint8
+6	26864	"getInt16
+6	26888	"setInt16
+6	26912	"getUint16
+6	26944	"setUint16
+6	26976	"getInt32
+6	27000	"setInt32
+6	27024	"getUint32
+6	27056	"setUint32
+6	27088	"getFloat16
+6	27120	"setFloat16
+6	27152	"getFloat32
+6	27184	"setFloat32
+6	27216	"getFloat64
+6	27248	"setFloat64
+6	27280	"getBigInt64
+6	27312	"setBigInt64
+6	27344	"getBigUint64
+6	27376	"setBigUint64
+6	27408	"delete
+6	27432	"clear
+6	27456	"get size
+6	27480	"asUintN
+6	27504	"asIntN
+6	27528	"difference
+6	27560	"intersection
+6	27592	"isSubsetOf
+6	27624	"isSupersetOf
+6	27656	"isDisjointFrom
+6	27688	"symmetricDifference
+6	27728	"union
+6	27752	"Iterator Helper
+6	27784	"toArray
+6	27808	"set [Symbol.toStringTag]
+6	27848	"get constructor
+6	27880	"set constructor
+6	27912	"take
+6	27936	"drop
+6	27960	"revocable
+6	27992	"Reflect
+6	28016	"register
+6	28040	"unregister
+6	28072	"deref
+6	28096	"SetIterator
+6	28128	"MapIterator
+6	28160	"CallSite
+6	28184	"getColumnNumber
+6	28216	"getEnclosingColumnNumber
+6	28256	"getEnclosingLineNumber
+6	28296	"getEvalOrigin
+6	28328	"getFileName
+6	28360	"getFunction
+6	28392	"getFunctionName
+6	28424	"getLineNumber
+6	28456	"getMethodName
+6	28488	"getPosition
+6	28520	"getPromiseIndex
+6	28552	"getScriptNameOrSourceURL
+6	28592	"getScriptHash
+6	28624	"getThis
+6	28648	"getTypeName
+6	28680	"isAsync
+6	28704	"isConstructor
+6	28736	"isEval
+6	28760	"isNative
+6	28784	"isPromiseAll
+6	28816	"isToplevel
+6	28848	"decodeURI
+6	28880	"decodeURIComponent
+6	28920	"encodeURI
+6	28952	"encodeURIComponent
+6	28992	"escape
+6	29016	"unescape
+6	29040	"isTraceCategoryEnabled
+6	29080	"trace
+6	29104	"getContinuationPreservedEmbedderData
+6	29160	"setContinuationPreservedEmbedderData
+6	29216	"debug
+6	29240	"info
+6	29264	"warn
+6	29288	"dir
+6	29312	"dirxml
+6	29336	"table
+6	29360	"groupCollapsed
+6	29392	"groupEnd
+6	29416	"count
+6	29440	"countReset
+6	29472	"profile
+6	29496	"profileEnd
+6	29528	"time
+6	29552	"timeLog
+6	29576	"timeEnd
+6	29600	"timeStamp
+6	29632	"context
+6	29656	"validate
+6	29680	"instantiate
+6	29712	"imports
+6	29736	"exports
+6	29760	"customSections
+6	29792	"Instance
+6	29816	"get exports
+6	29848	"Table
+6	29872	"Memory
+6	29896	"Global
+6	29920	"get value
+6	29952	"set value
+6	29984	"Tag
+6	30008	"JSTag
+6	30032	"Exception
+6	30064	"getArg
+6	30088	"get stack

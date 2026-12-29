@@ -20,3 +20,7 @@ opt-level = 1
 
 [dev-dependencies]
 memchr = "2.8.4"
+
+[[example]]
+name = "lectura_v8"
+required-features = ["traza"]
