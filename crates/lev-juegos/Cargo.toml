@@ -6,6 +6,7 @@ description = "Reconoce el motor de un juego, abre sus contenedores y recupera s
 
 [dependencies]
 # Todas son Rust puro.
+bzip2 = "0.6.1"
 flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 lev-comun = { path = "../lev-comun" }

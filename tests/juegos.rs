@@ -2,6 +2,8 @@
 use leviathan::analisis::{analizar, Contenido, Control, Documento};
 use leviathan::verificar::Opciones;
 use std::path::Path;
+#[path = "../crates/lev-juegos/tests/comun/gm.rs"]
+mod gm;
 
 fn crc(b: &[u8]) -> u32 {
     !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
@@ -73,4 +75,22 @@ fn rpg_maker() {
     std::fs::write(d.path().join("Weapons.rxdata"), b"\x04\x08[\x07i\x06T").unwrap();
     abrir(&d.path().join("Weapons.rxdata"), &d.path().join("s"));
     assert_eq!(lee(&d.path().join("s/juego/fuentes"), "Weapons.rxdata.json"), "[1,true]\n");
+}
+
+#[test]
+fn gamemaker() {
+    let c = gm::Codigo { nombre: "gml_Object_oPuerta_Create_0", texto: "
+        push.e 3
+        pop.v.e -1 llaves
+    " };
+    let b = gm::juego(17, &[c], &[]);
+    let comprueba = |docs: &[Documento], f: &Path, r: &str| {
+        assert_eq!(docs[0].nombre, "Juego de GameMaker");
+        assert_eq!(notas(&docs[0]), Vec::<String>::new());
+        assert_eq!(lee(f, &format!("{r}/codigo/objetos/oPuerta/Create_0.gml")), "llaves = 3;\n");
+    };
+    carpeta_y_zip(&[("assets/game.droid", b.clone())], &|docs, f| comprueba(docs, f, "assets/game.droid"));
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("data.win"), b).unwrap();
+    comprueba(&abrir(&d.path().join("data.win"), &d.path().join("s")), &d.path().join("s/juego/fuentes"), "data.win");
 }
