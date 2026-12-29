@@ -96,7 +96,9 @@ pub fn preparar(bin: &Path, d: &Path, mias: &[String]) -> Injertos {
     let imagen = d.join("imagen");
     std::fs::write(&imagen, im).unwrap();
     let dirs: BTreeMap<&str, u64> = p.funciones.iter().map(|f| (&f.id[..], f.dir)).collect();
-    let nuevas = e.symbols().filter_map(|s| Some((*dirs.get(s.name().ok()?.strip_prefix("inj_")?)?, s.address()))).collect();
+    // El salto que las desvía ocupa 5 bytes en x86: en una más corta pisaría la siguiente.
+    let cabe = |d: u64| arm || propias.range(d + 1..).next().is_none_or(|x| x - d >= 5);
+    let nuevas = e.symbols().filter_map(|s| Some((*dirs.get(s.name().ok()?.strip_prefix("inj_")?)?, s.address()))).filter(|x: &(u64, u64)| cabe(x.0)).collect();
     Injertos { p, informes, nuevas, imagen, no_compila }
 }
 
@@ -195,6 +197,27 @@ fn la_cuenta_de_ceros_se_devuelve() { con_todos("ceros", 4) }
 /// Un real pasa por varias funciones sin volverse entero, y un campo que es puntero o real se lee por sus bits.
 #[test]
 fn los_reales_que_solo_se_pasan_siguen_siendo_reales() { con_todos("reales", 7) }
+/// Un puntero a un texto se compara con ese objeto, no con otra copia; y un real que pasa por el registro de los enteros se devuelve.
+#[test]
+fn los_textos_que_se_comparan_son_el_mismo_objeto() { con_todos("nombres", 5) }
+/// Lo que una función recibe en la pila y su firma no dice se le pierde a quien la llama, y también a quien llama a esta:
+/// si el C de alguna no hace lo mismo, lo tiene que decir.
+#[test]
+fn los_argumentos_perdidos_se_avisan() {
+    for con in ["gcc", "clang"] {
+        for op in ["-O0", "-O2", "-O3"] {
+            let d = tempfile::tempdir().unwrap();
+            let bin = compila(d.path(), "zona", con, op);
+            let (fs, i) = medir(&bin, "$P", d.path(), &[]);
+            assert!(i.no_compila.is_empty(), "{}: {:?}", bin.display(), i.no_compila);
+            let mal: Vec<_> = fs.iter().filter(|f| !f.igual && !avisa(&f.informe)).map(|f| format!("{} ({:?}): {}", f.nombre, f.informe.nivel, f.ve)).collect();
+            assert!(mal.is_empty(), "{}: {mal:#?}", bin.display());
+            let mal: Vec<_> = fs.iter().filter(|f| f.informe.limitaciones.iter().any(|l| l.contains("error interno"))).map(|f| &f.nombre).collect();
+            assert!(mal.is_empty(), "{}: {mal:?}", bin.display());
+            assert!(fs.iter().filter(|f| f.veces > 0).count() >= 8, "{}", bin.display());
+        }
+    }
+}
 /// Un `float` no se convierte por llevar restos encima, y un entero sacado de comparar reales es un entero.
 #[test]
 fn los_float_con_restos_no_se_convierten() { con_todos("simples", 4) }

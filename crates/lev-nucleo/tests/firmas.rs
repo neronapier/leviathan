@@ -133,7 +133,7 @@ fn los_votos_tardios_cuentan_en_cualquier_orden() {
                 _ => vec![],
             };
             let firma = Firma { nombre: p.funcion(d), params: vec![], ret, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false };
-            Some(Resumen { firma, llama: if d == 0 { vec![] } else { vec![0] }, retornos_usados, real: (Real::Quiza, vec![]), quiza: 0, puestos: vec![], fija_segundo: false, pisa_real: false, niega: vec![] })
+            Some(Resumen { firma, zona: false, llama: if d == 0 { vec![] } else { vec![0] }, retornos_usados, real: (Real::Quiza, vec![]), quiza: 0, puestos: vec![], fija_segundo: false, pisa_real: false, niega: vec![] })
         };
         assert!(estabilizar_con(&p, orden, &|d| p.funcion(d), &p.firmas, &p.exigidos, &resumen) < 50);
         p.firma(0).unwrap().ret

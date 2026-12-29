@@ -599,6 +599,7 @@ fn lineas(origen: Vec<(usize, u64)>) -> Vec<Linea> {
 fn construir_con_duda(p: &Prog, d: u64) -> Result<Func, String> {
     let mut f = construir_seguro(p, d)?;
     if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }
+    if f.pierde_argumentos(p) { f.dudas.insert(lev_nucleo::func::PIERDE_ARGUMENTOS.into()); }
     Ok(f)
 }
 /// Lo que se ejecutó del original al comprobar el C sin tipos, y en qué se apoya: sirve para comprobar otro C de la misma

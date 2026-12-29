@@ -24,6 +24,8 @@ pub struct Resumen {
     pub retornos_usados: Vec<(u64, Ret)>,
     pub real: (Real, Vec<u64>),
     pub quiza: u8,
+    /// `Func::toma_zona`.
+    pub zona: bool,
     pub puestos: Vec<(u64, u8, bool)>,
     pub fija_segundo: bool,
     pub pisa_real: bool,
@@ -36,7 +38,7 @@ pub fn resumir(e: &dyn Entorno, d: u64, nombre: String) -> Option<Resumen> {
         Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
         _ => None,
     }).collect();
-    Some(Resumen { firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, real: f.real, quiza: f.quiza, puestos: f.puestos, fija_segundo: f.fija_segundo, pisa_real: f.pisa_real, niega: f.niega })
+    Some(Resumen { zona: f.toma_zona(), firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, real: f.real, quiza: f.quiza, puestos: f.puestos, fija_segundo: f.fija_segundo, pisa_real: f.pisa_real, niega: f.niega })
 }
 
 /// Deduce las firmas de todas las funciones hasta que dejan de cambiar. Devuelve las rondas.
@@ -77,8 +79,10 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         let mut cambian: Vec<u64> = vec![];
         let mut fs = firmas.write().unwrap();
         for (d, r) in res {
-            let nueva = r.map(|Resumen { firma: mut f, llama, retornos_usados: ret, real, quiza, puestos: pone, fija_segundo: segundo, pisa_real: pisa, niega: no }| {
+            let nueva = r.map(|Resumen { firma: mut f, zona, llama, retornos_usados: ret, real, quiza, puestos: pone, fija_segundo: segundo, pisa_real: pisa, niega: no }| {
                 reales.insert(d, real);
+                let marca = zona.then(|| Firma { nombre: String::new(), params: vec![], ret: Ret::Desconocido, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false });
+                if match marca { Some(m) => fs.insert(d | ZONA, m).is_none(), None => ronda <= 8 && fs.remove(&(d | ZONA)).is_some() } { cambian.push(d); }
                 if quiza > 0 { quizas.insert(d, quiza); }
                 if pone.is_empty() { puestos.remove(&d); } else { puestos.insert(d, pone); }
                 llamadas.insert(d, llama.clone());

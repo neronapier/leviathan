@@ -185,6 +185,8 @@ pub(crate) struct Vista<'a> {
     d: &'a Datos,
     rip: BTreeSet<u64>,
     numeros: FxHashSet<u64>,
+    /// Las que se comparan con otro valor, se restan o son del mismo texto.
+    comparadas: FxHashSet<u64>,
     /// Direcciones que se han citado por su nombre.
     pub citados: RefCell<BTreeSet<u64>>,
 }
@@ -203,7 +205,26 @@ impl<'a> Vista<'a> {
             // Las direcciones se calculan siempre a partir de la de la instrucción (ADRP y ADR, o AUIPC) o de `gp`.
             rip.extend((0..f.g.tam() as u32).map(Id).filter(|i| f.g.w(*i) == 64).filter_map(|i| f.g.constante(i)).filter(|c| p.bin.region(*c).is_some()));
         }
-        Vista { p, d, rip, numeros, citados: RefCell::default() }
+        let mut pend: Vec<Id> = (0..f.g.tam() as u32).map(Id).filter_map(|i| if let Nodo::Bin(B::Eq | B::Ult | B::Sub, a, b) = f.g.n(i) { Some([a, b]) } else { None }).flatten().collect();
+        let (mut visto, mut comparadas) = (FxHashSet::default(), FxHashSet::default());
+        while let Some(i) = pend.pop() {
+            match f.g.n(i) {
+                Nodo::Const(c) if f.g.w(i) == 64 => { comparadas.insert(c); }
+                Nodo::Phi(q) if visto.insert(i) => pend.extend(f.phis.get(&q).into_iter().flat_map(|x| &x.args)),
+                // La resta de dos punteros se guarda a menudo en 32 bits.
+                Nodo::Un(U::Trunc, x) => pend.push(x),
+                _ => {}
+            }
+        }
+        // Si se usa también una dirección de dentro de un texto, los dos punteros tienen que ser del mismo.
+        let usadas: BTreeSet<u64> = (0..f.g.tam() as u32).map(Id).filter(|i| f.g.w(*i) == 64).filter_map(|i| f.g.constante(i)).filter(|c| *c >= 0x100).collect();
+        for c in &usadas {
+            let Some(k) = p.cadenas.get(c) else { continue };
+            let mut dentro = usadas.range(c + 1..=c + p.bin.cadenas[*k].texto.len() as u64).copied().peekable();
+            if dentro.peek().is_some() { comparadas.insert(*c); }
+            comparadas.extend(dentro);
+        }
+        Vista { p, d, rip, numeros, comparadas, citados: RefCell::default() }
     }
     fn es_direccion(&self, c: u64) -> bool {
         if c < 0x100 {
@@ -268,7 +289,8 @@ impl Nombres for Vista<'_> {
         if let Some((n, k)) = self.d.copia(c) {
             return Some(if k == 0 { format!("&{n}") } else { format!("&{n}[{k}]") });
         }
-        if let Some(l) = self.d.literal(self.p, c) {
+        // Si se compara con un puntero o se resta importa dónde está, no lo que dice: otra copia del texto no serviría.
+        if let Some(l) = self.d.literal(self.p, c).filter(|_| !self.comparadas.contains(&c)) {
             return Some(l);
         }
         self.citados.borrow_mut().insert(c);
