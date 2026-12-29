@@ -86,6 +86,12 @@ fn un_de(g: &mut Grafo, op: U, a: Id, w: u8) -> Id {
                     return bin(g, B::Shl, x, k);
                 }
             }
+            // AH, CH: el resto del registro no cuenta.
+            Nodo::Bin(B::Shr, x, k) if g.constante(k).is_some() && matches!(g.n(x), Nodo::Bin(B::Or | B::And, ..)) => {
+                if posibles(g, a, 8) & masc(w) == 0 { return g.k(0, w) }
+                let x = sin_ajenos(g, a, masc(w), &mut 48);
+                if x != a { return un(g, op, x, w) }
+            }
             Nodo::Un(o @ (U::Not | U::Neg), x) => {
                 let x = un(g, U::Trunc, x, w);
                 return un(g, o, x, w);

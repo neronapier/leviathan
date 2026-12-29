@@ -1,6 +1,5 @@
 //! De la función en SSA a C estructurado.
 use crate::c::*;
-use crate::convenio::Arq;
 use crate::func::*;
 use crate::ir::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -101,7 +100,7 @@ pub fn generar(f: &Func, nom: &dyn Nombres) -> Result<FuncionC, String> {
     auxiliares(&cuerpo, &mut g.vars);
     let mut registros: Vec<_> = usadas.iter().filter_map(|n| Some((n.clone(), Reg(n.strip_prefix("registro_")?.parse().ok()?)))).collect();
     registros.sort_by_key(|r| r.1);
-    Ok(FuncionC { varios: if let Ret::Varios(e, f) = f.ret { Some((e, f)) } else { None }, base_hilo: None, variadica: f.variadica(), par: f.ret == Ret::Par, par_doble: f.ret == Ret::ParFlot, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
+    Ok(FuncionC { varios: if let Ret::Varios(e, f) = f.ret { Some((e, f)) } else { None }, base_hilo: None, ptr32: f.conv.ptr == 32, variadica: f.variadica(), par: f.ret == Ret::Par, par_doble: f.ret == Ret::ParFlot, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
 }
 
 impl Gen<'_> {
@@ -166,13 +165,17 @@ impl Gen<'_> {
 
     fn parametros(&mut self) -> Vec<(String, Ty)> {
         let us = self.usos_de_hojas();
-        self.f.parametros().into_iter().enumerate().map(|(k, (l, _))| {
+        self.f.parametros().into_iter().enumerate().map(|(k, (l, w))| {
             let nodo = Nodo::Reg(self.f.conv.registro(l));
             let flot = matches!(l, Lugar::Flotante(_));
             // Un `_Bool` recibiría si el argumento es distinto de cero, y un `double` llegaría en otro registro. En la pila, un real
-            // también son bits; en x86 de 32 bits y ARM64 se queda declarado como real, y el verificador lo avisa.
-            let bits = matches!(l, Lugar::Entero(_)) || !flot && !matches!(self.f.conv.arq, Arq::X86 | Arq::Arm64);
-            let t = match self.tipo_hoja(us.get(&nodo), flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if bits => Ty::N(w), t => t };
+            // también son bits: quien llama no sabe que lo es, y C convertiría el número.
+            let bits = !flot;
+            // El que no se usa también ocupa su sitio, y con 64 bits ocuparía el de dos.
+            let ancho = if us.contains_key(&nodo) { 64 } else { self.f.conv.ptr };
+            let t = match self.tipo_hoja(us.get(&nodo), flot, ancho) { Ty::Bool => Ty::N(8), Ty::F(w) if bits => Ty::N(w), t => t };
+            // En los de 32 bits el registro se modela con 64, pero lo que llega son 32.
+            let t = if self.f.conv.ptr == 32 && w <= 32 && !flot && matches!(t, Ty::N(64) | Ty::I(64)) { Ty::N(32) } else { t };
             let v = (format!("param_{}", k + 1), t);
             for i in 0..self.f.g.tam() as u32 {
                 if self.f.g.n(Id(i)) == nodo {
@@ -707,6 +710,8 @@ impl Gen<'_> {
                         Objetivo::Indirecto(x) => Dest::Puntero(self.a(*x, Ty::N(64))),
                     };
                     let (mut r, mut r2) = (self.var_tmp(*t).filter(|_| !self.f.es_resto(*t) || self.var_tmp(*flot).is_none()).or(self.var_tmp(*flot)), self.var_tmp(*seg).map(|v| v.0));
+                    // Con un resultado real, el segundo registro de los enteros es un resto: C no puede recoger los dos.
+                    if matches!(r, Some((_, Ty::F(_)))) && r2.as_ref().is_some_and(|n| !n.ends_with("d.b")) { r2 = None }
                     if st.iter().any(|t| self.var_tmp(*t).is_some()) {
                         (r, r2) = (Some((format!("r{}l.p.m", st[0]), Ty::N(64))), Some(format!("r{}l.p.se", st[0])));
                     }

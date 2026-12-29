@@ -136,6 +136,8 @@ pub struct FuncionC {
     pub registros: Vec<(String, crate::ir::Reg)>,
     /// Expresión de C que da la base de los datos propios de cada hilo (FS en Linux), si se conoce.
     pub base_hilo: Option<String>,
+    /// Es de un programa con punteros de 32 bits.
+    pub ptr32: bool,
     pub cuerpo: Vec<S>,
     /// Parámetros y variables de 64 bits que se declaran como punteros: (nombre, tipo de C).
     pub punteros: Vec<(String, Arc<str>)>,
@@ -153,6 +155,12 @@ pub const PRELUDIO: &str = include_str!("preludio.h");
 pub fn en_preludio(n: &str) -> bool {
     let palabra = |t: &str| t.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == n);
     PRELUDIO.split("/*").enumerate().any(|(k, t)| palabra(if k == 0 { t } else { t.split_once("*/").map_or("", |x| x.1) }))
+}
+
+/// Parámetros de las ayudas del preludio que son macros con el nombre de una función de la biblioteca.
+pub fn en_macro(n: &str) -> Option<usize> {
+    let (_, r) = PRELUDIO.split_once(&format!("#define {n}("))?;
+    Some(r.split(')').next()?.split(',').count())
 }
 
 fn numero(v: u64, t: Ty) -> String {
@@ -412,6 +420,19 @@ fn sin_convertir(a: &E, b: &E) -> bool {
     }
 }
 
+/// Al ampliar un puntero de 32 bits a un entero de 64, gcc y clang extienden su signo, y las direcciones no lo tienen. Se pasa
+/// antes por `uintptr_t`, salvo donde la conversión que hay fuera ya se queda con la mitad baja.
+fn sin_signo(s: &str) -> String {
+    let (mut r, mut i) = (String::with_capacity(s.len()), 0);
+    for (p, t) in s.match_indices("(uint64_t)") {
+        let q = p + t.len();
+        if !s[q..].starts_with(['&', '"']) { continue }
+        r.push_str(&s[i..q]);
+        i = q;
+        if !["(unsigned)", "(int)", "*)(", "*)"].iter().any(|a| s[..p].ends_with(a)) { r.push_str("(uintptr_t)") }
+    }
+    r + &s[i..]
+}
 impl FuncionC {
     /// Tipo con el que se declara un parámetro o una variable, con el espacio que lo separa del nombre.
     fn declarado(&self, n: &str, t: Ty) -> String {
@@ -448,13 +469,13 @@ impl FuncionC {
             i = p;
             (linea, d)
         }).collect();
-        (s, origen)
+        (if self.ptr32 { sin_signo(&s) } else { s }, origen)
     }
     fn texto(&self, sitios: &mut Vec<(usize, u64)>, firmas: &Firmas) -> String {
         let mut s = String::new();
         let ps: Vec<_> = self.params.iter().map(|(n, t)| format!("{}{n}", self.declarado(n, *t))).collect();
         // Con argumentos variables cada llamada pasa los que quiere: la forma antigua no fija cuántos.
-        let lista = if ps.is_empty() { "void".into() } else if self.variadica {
+        let lista = if ps.is_empty() { if self.variadica { "" } else { "void" }.into() } else if self.variadica {
             format!("{}) {}", self.params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "), ps.iter().map(|p| format!("{p};")).collect::<Vec<_>>().join(" "))
         } else { ps.join(", ") + ")" };
         let lista = if ps.is_empty() { lista + ")" } else { lista };
@@ -542,6 +563,9 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
             S::Llama { r, r2, a, args, ret, .. } => {
                 let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
                 let doble = if largo { "long double" } else if r2.as_ref().is_some_and(|n| n.ends_with("d.b")) { "par_doble" } else { "par64" };
+                // En 32 bits los dos registros son un entero de 64: una estructura iría en memoria, con su dirección por delante.
+                let mitades = cx.f.ptr32 && r2.is_some() && doble == "par64" && *ret != crate::func::Ret::Par;
+                let doble = if mitades { "uint64_t" } else { doble };
                 // Lo que se recoge no es lo que la función declara: se lee del registro en que está, sin convertir su valor.
                 let otro = crate::maquina::sin_prototipo(a, r.as_ref(), r2.as_ref(), *ret);
                 let f = match a {
@@ -559,6 +583,8 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                     }
                     Dest::Puntero(e) => format!("(*(funcion *)({}))", esc(e, 0)),
                 };
+                // La función de verdad, con sus argumentos por partes (un `double` en la pila de 32 bits), y no la ayuda.
+                let f = if en_macro(&f).is_some_and(|n| n != args.len()) { format!("({f})") } else { f };
                 let con_tipo = f.starts_with("((") && f.contains("_t");
                 let vs: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
                     // La conversión de la propia llamada borra su prototipo, o da otro con enteros.
@@ -571,7 +597,8 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 let pt = r.as_ref().filter(|_| r2.is_none()).and_then(|r| cx.puntero(&r.0)).map_or(String::new(), |t| format!("({t})"));
                 let pt = if r2.is_none() && !otro && crate::maquina::sin_signo(a, r.as_ref(), *ret) { pt + "(unsigned)" } else { pt };
                 let r = r.as_ref().map(|r| &r.0).or(r2.as_ref()).map_or(String::new(), |n| format!("{} = ", if r2.is_some() { n.split('.').next().unwrap().to_string() + if largo { ".x" } else { "" } } else { n.clone() }));
-                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", vs.join(", "), if !otro && matches!(ret, crate::func::Ret::Par | crate::func::Ret::ParFlot) && r2.is_none() && !r.is_empty() { ".a" } else { "" });
+                let (abre, cierra) = if mitades { ("en_par(", ")") } else { ("", "") };
+                let _ = writeln!(s, "{sg}{r}{pt}{abre}{f}({}){cierra}{};", vs.join(", "), if !otro && matches!(ret, crate::func::Ret::Par | crate::func::Ret::ParFlot) && r2.is_none() && !r.is_empty() { ".a" } else { "" });
             }
             S::Si(c, a, b) => {
                 let _ = writeln!(s, "{sg}if ({}) {{", esc(c, 0));
