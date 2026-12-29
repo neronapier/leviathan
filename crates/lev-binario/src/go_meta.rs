@@ -160,6 +160,8 @@ pub fn leer(bin: &Binario) -> Option<Go> {
 fn nombre_dep(dep: &Depuracion, t: Option<IdTipo>, prof: u32) -> String {
     let Some(x) = t.and_then(|t| dep.tipos.get(t as usize)).filter(|_| prof < 16) else { return "unsafe.Pointer".into() };
     match x {
+        // Un tipo repetido en otra unidad queda como un alias sin nombre del primero.
+        Tipo::Alias { nombre, tipo } if nombre.is_empty() => nombre_dep(dep, *tipo, prof + 1),
         Tipo::Base { nombre, .. } | Tipo::Agregado { nombre, .. } | Tipo::Enumeracion { nombre, .. } | Tipo::Alias { nombre, .. } => nombre.clone(),
         Tipo::Puntero(None) => "unsafe.Pointer".into(),
         Tipo::Puntero(x) => match x.and_then(|x| dep.tipos.get(x as usize)) {
