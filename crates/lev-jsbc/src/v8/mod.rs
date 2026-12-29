@@ -76,7 +76,29 @@ pub fn versiones(hash: u32) -> Vec<[u32; 4]> {
     if let Ok(mut v) = VISTAS.lock() && !v.iter().any(|x| x.0 == hash) { if v.len() >= 64 { v.remove(0); } v.push((hash, r.clone())) }
     r
 }
+
+/// Hash desde la 15 (comprobado con la 15.6): los números pasan por la mezcla de rapidhash y detrás van, uno a uno, los
+/// bytes de lo que añade quien integra el motor (`-electron.0`).
+fn hash_nuevo(s: u64, x: u32) -> u64 {
+    let p = (x as u64 ^ 0x2d35_8dcc_aa6c_78a5) as u128 * (x as u64 ^ 0x8bb8_4b93_962e_acc9) as u128;
+    combina(s, (p as u64 ^ (p >> 64) as u64) as u32 as u64)
+}
+fn con_cola(s: u64, cola: &str) -> u32 { cola.bytes().fold(s, |s, c| combina(s, c as u64)) as u32 }
+
+/// Versiones de V8 cuyo añadido es una huella de los parches de Electron: no se puede deducir, pero es pública.
+/// (versión, hash, publicaciones de Electron).
+fn huellas() -> &'static [([u32; 4], u32, &'static str)] {
+    static H: std::sync::OnceLock<Vec<([u32; 4], u32, &'static str)>> = std::sync::OnceLock::new();
+    H.get_or_init(|| include_str!("tablas/huellas.txt").lines().filter(|l| !l.starts_with('#')).filter_map(|l| {
+        let mut c = l.split('\t');
+        let v: Vec<u32> = c.next()?.split('.').filter_map(|x| x.parse().ok()).collect();
+        let v: [u32; 4] = v.try_into().ok()?;
+        Some((v, con_cola(v.iter().fold(0, |s, x| hash_nuevo(s, *x)), c.next()?), c.next()?))
+    }).collect())
+}
+
 fn busca_versiones(hash: u32) -> Vec<[u32; 4]> {
+    if let Some(h) = huellas().iter().find(|h| h.1 == hash) { return vec![h.0] }
     let mut r = vec![];
     let finales: Vec<u64> = (0..150).map(mezcla).collect();
     for a in 5..20 { for b in 0..10 {
@@ -93,6 +115,11 @@ fn busca_versiones(hash: u32) -> Vec<[u32; 4]> {
             for a in 5..13 { if combina(s, finales[a as usize]) as u32 == hash && !r.contains(&[a, b, c, d]) { r.push([a, b, c, d]) } }
         }
     } }
+    if !r.is_empty() { return r }
+    for a in 14..20 { for b in 0..10 { for c in 0..700 {
+        let s = [a, b, c].iter().fold(0, |s, x| hash_nuevo(s, *x));
+        for d in 0..150 { let s = hash_nuevo(s, d); if s as u32 == hash || con_cola(s, "-electron.0") == hash { r.push([a, b, c, d]) } }
+    } } }
     r
 }
 
@@ -134,38 +161,51 @@ pub fn explicar(b: &[u8]) -> String {
     let Some(c) = cache(b) else { return "no es bytecode de V8".into() };
     let vs: Vec<String> = versiones(c.hash_version).iter().map(|v| v.map(|x| x.to_string()).join(".")).collect();
     let v = match &vs[..] {
+        [] if c.fuente.is_none() => "de una versión que no se ha podido deducir (desde la 15, Electron mezcla en ella una huella de sus parches, distinta en cada publicación: solo se reconocen las de la lista incluida)".into(),
         [] => "de una versión que no se ha podido deducir".into(),
         [v] => format!("de la versión {v}, deducida de su hash"),
         l => format!("de una de estas versiones, deducidas de su hash: {}", l.join(", ")),
     };
     let de = c.fuente.map_or(String::new(), |f| format!("; {} original de {} caracteres", if f >> 31 == 1 { "módulo" } else { "guion" }, f & 0x7fff_ffff));
-    let no = if let Some((n, m)) = admitida(&c).and_then(|a| otra_disposicion(b, &c, a.1)) {
-        return format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}). Su primer objeto ocupa {n} palabras y no {m}: la escribió una compilación con otra disposición de la memoria (lo habitual, con punteros comprimidos, como Electron en 64 bits desde su versión 14), que no se ha contrastado: no se decompila, para no inventar código", c.hash_version, c.hash_opciones);
-    } else if admitida(&c).is_some() { "La versión se admite, pero sin los datos completos no se decompila" } else { "El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código" };
+    let no = match admitida(b, &c) {
+        Admitida::Otra(n, m) => return format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}). Su primer objeto ocupa {n} palabras y no {m}: la escribió una compilación con otra disposición de la memoria (cambia, por ejemplo, con punteros comprimidos), que no se ha contrastado: no se decompila, para no inventar código", c.hash_version, c.hash_opciones),
+        Admitida::Si(..) => "La versión se admite, pero sin los datos completos no se decompila",
+        Admitida::No => "El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código",
+    };
     let mal = if c.datos.is_none() { ". Además, el archivo está cortado o dañado: su tamaño no es el que declara" } else { "" };
     format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}, número mágico {:08x}{de}){mal}. {no}", c.hash_version, c.hash_opciones, c.magia)
 }
 
-/// Versión de la caché y su tabla, si está entre las admitidas.
-fn admitida(c: &Cache) -> Option<([u32; 4], &'static tabla::Tabla)> { versiones(c.hash_version).into_iter().find_map(|v| Some((v, tabla::Tabla::de(v)?))) }
-
-/// El primer objeto es siempre la función principal. Si no mide lo que debe, la compilación de V8 coloca la memoria de
-/// otra forma (punteros comprimidos, como en Electron de 64 bits): (palabras que ocupa, palabras esperadas).
-fn otra_disposicion(b: &[u8], c: &Cache, t: &tabla::Tabla) -> Option<(usize, usize)> {
+/// Palabras que ocupa el primer objeto, que es siempre la función principal.
+fn primer_objeto(b: &[u8], c: &Cache) -> Option<usize> {
     let mut p = c.datos?;
     if *b.get(p)? > 3 { return None }
     p += 1;
-    let (n, m) = (memoria::uint30(b, &mut p)? as usize, t.palabras("SharedFunctionInfo"));
-    (n != m).then_some((n, m))
+    Some(memoria::uint30(b, &mut p)? as usize)
+}
+
+/// Versión de la caché y su tabla, si está entre las admitidas. Una misma versión coloca la memoria de una forma u otra
+/// según se compile (punteros comprimidos o no): la distingue lo que mide el primer objeto. Si no es ninguna, (palabras que
+/// ocupa, palabras esperadas).
+#[derive(Clone, Copy)]
+enum Admitida { Si([u32; 4], &'static tabla::Tabla), Otra(usize, usize), No }
+fn admitida(b: &[u8], c: &Cache) -> Admitida {
+    let n = primer_objeto(b, c);
+    let mut r = Admitida::No;
+    for v in versiones(c.hash_version) { for t in tabla::Tabla::de(v) {
+        let m = t.palabras("SharedFunctionInfo");
+        match n { Some(n) if n != m => r = if matches!(r, Admitida::No) { Admitida::Otra(n, m) } else { r }, _ => return Admitida::Si(v, t) }
+    } }
+    r
 }
 
 /// ¿Se puede intentar decompilar?
-pub fn legible(b: &[u8]) -> bool { let b = sin_envoltura(b); instantanea(b).is_none() && cache(b).is_some_and(|c| c.datos.is_some() && admitida(&c).is_some_and(|a| otra_disposicion(b, &c, a.1).is_none())) }
+pub fn legible(b: &[u8]) -> bool { let b = sin_envoltura(b); instantanea(b).is_none() && cache(b).is_some_and(|c| c.datos.is_some() && matches!(admitida(b, &c), Admitida::Si(..))) }
 
 /// Los objetos de una caché, si su versión tiene tabla.
 fn objetos(b: &[u8]) -> Result<memoria::Memoria, String> {
     let c = cache(b).ok_or("no es una caché")?;
-    let (v, t) = admitida(&c).ok_or("versión sin tabla")?;
+    let Admitida::Si(v, t) = admitida(b, &c) else { return Err("versión sin tabla".into()) };
     memoria::Memoria::leer(t, b.get(c.datos.unwrap_or(b.len())..).unwrap_or(&[]), v, c.suma)
 }
 
@@ -174,7 +214,8 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
     if !legible(b) { return Err(explicar(b)) }
     let ar = funciones::leer(objetos(b).map_err(|e| format!("{}: {e}", nombre(b)))?)?;
     let total = ar.funciones.len();
-    let mut notas = vec![format!("{}, caché de código: {total} funciones", nombre(b))];
+    let de = huellas().iter().find(|h| Some(h.1) == u32e(b, 4)).map_or(String::new(), |h| format!(" (Electron {})", h.2.replace(' ', ", ")));
+    let mut notas = vec![format!("{}{de}, caché de código: {total} funciones", nombre(b))];
     let nombre_de = |f: &funciones::Funcion| { let n = String::from_utf16_lossy(&f.nombre); if n.is_empty() { "(sin nombre)".to_string() } else { n } };
     let faltan: Vec<String> = ar.funciones.iter().filter(|f| matches!(f.codigo, Ok(None)) && !f.clase.starts_with("kDefault")).map(|f| format!("{} [{}, {})", nombre_de(f), f.ini, f.fin)).collect();
     if !faltan.is_empty() {
@@ -261,10 +302,11 @@ pub fn instrucciones(b: &[u8]) -> Result<String, String> {
 
 /// Para `examples/lectura_v8.rs`: elementos de la matriz literal más larga que están en el montón de solo lectura (índice, página, desplazamiento).
 #[cfg(feature = "traza")]
-pub fn lecturas(b: &[u8]) -> Result<Vec<(usize, u32, u32)>, String> {
+#[allow(clippy::type_complexity)]
+pub fn lecturas(b: &[u8]) -> Result<(Option<u32>, Vec<(usize, u32, u32)>), String> {
     let m = objetos(b)?;
-    let v = m.mayor_matriz();
-    Ok(v.into_iter().enumerate().filter_map(|(i, v)| if let memoria::Val::Lectura(a, b) = v { Some((i, a, b)) } else { None }).collect())
+    let suma = cache(b).and_then(|c| c.suma).filter(|_| m.t.version >= [11, 4]);
+    Ok((suma, m.mayor_matriz().into_iter().enumerate().filter_map(|(i, v)| if let memoria::Val::Lectura(a, b) = v { Some((i, a, b)) } else { None }).collect()))
 }
 
 #[cfg(test)]
@@ -276,6 +318,9 @@ mod pruebas {
         // Y por Node 18.20.8 (V8 10.2.154.26).
         assert_eq!(super::hash_version([10, 2, 154, 26], true), 0x3569_a082);
         assert!(super::versiones(0x3569_a082).contains(&[10, 2, 154, 26]));
+        // Electron 45.8.2, y 45.6.1 leída de una caché ajena.
+        assert_eq!(super::versiones(0x1af0_d2ff), [[15, 6, 75, 113]]);
+        assert_eq!(super::versiones(0xa8f9_71f4), [[15, 6, 75, 95]]);
         assert!(super::versiones(0x97ff_bd52).contains(&[14, 6, 202, 34]));
     }
 }
