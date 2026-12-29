@@ -71,7 +71,10 @@ fn demuestra_y_rechaza() {
         let (p, fs) = abre(&ruta);
         let fuente = include_str!("funciones.c");
         let mias: Vec<_> = fs.iter().filter(|x| fuente.contains(&format!(" {}(", p.func[&x.0]))).collect();
-        assert!(mias.len() >= 44, "solo {} funciones", mias.len());
+        // Ninguna función del fuente se queda fuera por no poder recuperarse.
+        let faltan: Vec<_> = p.func.iter().filter(|x| fuente.contains(&format!(" {}(", x.1)) && !mias.iter().any(|m| m.0 == *x.0)).map(|x| x.1).collect();
+        assert!(faltan.is_empty(), "no se recuperan {faltan:?}");
+        assert!(mias.len() >= 47, "solo {} funciones", mias.len());
         let r: Vec<_> = mias.par_iter().map(|(d, f, c)| {
             let n = &p.func[d];
             let r = demostrar_funcion(&p, f, c, esfuerzo());
