@@ -34,7 +34,7 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
     let mut negados: FxHashSet<(u64, u8)> = FxHashSet::default();
     let mut pend: Vec<u64> = dirs.to_vec();
     for ronda in 1..=RONDAS {
-        let res: Vec<_> = pend.par_iter().map(|&d| {
+        let res: Vec<_> = pend.par_iter().with_max_len(1).map(|&d| {
             let Ok(f) = construir_seguro(e, d) else { return (d, None) };
             let llama: Vec<u64> = f.b.iter().flat_map(|b| &b.ef).filter_map(|x| match x.1 {
                 Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),

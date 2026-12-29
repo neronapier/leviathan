@@ -533,7 +533,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     estabilizar(&p, &dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
     let datos = material::Datos::nuevo(&p, b);
     ctl.fijar(format!("Decompilando {nombre}"), dirs.len())?;
-    let hechas: Vec<_> = dirs.par_iter().map(|&d| {
+    let hechas: Vec<_> = dirs.par_iter().with_max_len(1).map(|&d| {
         if ctl.cancelar.load(Relaxed) {
             return None;
         }
@@ -586,7 +586,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     drop(previa);
     let ts = para_tipar(&tipos);
     ctl.fijar(format!("Verificando {nombre}"), hechas.len())?;
-    let usa_tipos = hechas.par_iter_mut().map(|h| {
+    let usa_tipos = hechas.par_iter_mut().with_max_len(1).map(|h| {
         if ctl.cancelar.load(Relaxed) { return false }
         let r = h.6.as_ref().map(|c| evidencia(&p, h.0.dir, c, &h.0.nombre, &ts, op));
         ctl.hechas.fetch_add(1, Relaxed);
