@@ -55,6 +55,13 @@ fn de_estado(c: &Cod) -> bool {
     let v = |p: u32| p & 0x0fef_0fff == 0x0ee1_0a10 && p >> 12 & 15 != 15;
     c.ps.iter().any(|(p, n)| *n == 4 && v(*p))
 }
+/// Longitud, paso y trampas: el procesador del oráculo no los tiene, así que no se le escriben.
+fn posibles(c: &Cod, r: &mut Regs) {
+    if !de_estado(c) { return }
+    for (p, n) in &c.ps {
+        if *n == 4 && p & 0x0fff_0fff == 0x0ee1_0a10 { r[Reg::x((p >> 12 & 15) as u8).0 as usize] &= 0xf000_0000 | BITS }
+    }
+}
 fn estado_inicial(r: &Regs, ptr: u8, mayor: bool) -> impl Iterator<Item = (u64, u8)> {
     let v = r[ESTADO] as u32;
     let b = if mayor { v.to_be_bytes() } else { v.to_le_bytes() };
@@ -481,7 +488,8 @@ fn semantica_igual_al_oraculo() {
                 let i = sig.fetch_add(1, Relaxed) as usize;
                 if let Some((f, c)) = lista.get(i) {
                     for k in 0..var("LEV_VECES", 5) as u64 {
-                        let r = registros(c, mez(k ^ (c.ps[0].0 as u64) << 8));
+                        let mut r = registros(c, mez(k ^ (c.ps[0].0 as u64) << 8));
+                        posibles(c, &mut r);
                         if excepcion(c, &r) {
                             saltados.fetch_add(1, Relaxed);
                             continue;
@@ -562,9 +570,7 @@ fn estado_de_coma_flotante() {
         let p = (if cond == 15 { 14 } else { cond }) << 28 | 0x0ee1_0a10 | (z >> 12 & 1) << 20 | rt << 12;
         let c = Cod::una(thumb, p);
         let mut r = registros(&c, mez(i ^ 0x55));
-        // Longitud, paso y trampas: este procesador no los tiene.
-        let x = &mut r[Reg::x(rt as u8).0 as usize];
-        *x &= 0xf000_0000 | BITS;
+        posibles(&c, &mut r);
         assert_eq!(compara(&c, &r), None, "{p:08x} {thumb}");
     }
 }
