@@ -194,7 +194,9 @@ fn main() -> Result<()> {
     let git = || { let mut c = Command::new("git"); c.arg("-C").arg(raiz); c };
     let commit = texto(git().args(["rev-parse", "--verify", &format!("{commit}^{{commit}}")]))?;
     let fecha = texto(git().args(["show", "-s", "--format=%ct", &commit]))?.parse()?;
-    let trabajo = std::path::absolute(trabajo.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("target/instalables")))?;
+    let cache = || std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")));
+    let trabajo = std::path::absolute(trabajo.or_else(|| Some(cache()?.join("leviathan-instalables"))).context("falta HOME")?)?;
+    ensure!(!trabajo.to_string_lossy().contains(char::is_whitespace), "la carpeta de trabajo no puede llevar espacios: {} (--trabajo elige otra)", trabajo.display());
     let fuente = trabajo.join("fuente").join(&commit);
     if !fuente.exists() {
         // Con otro nombre hasta que esté entero: si se corta, se repite.

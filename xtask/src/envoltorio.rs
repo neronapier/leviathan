@@ -1,7 +1,8 @@
 //! El propio programa hace de `rustc` y de enlazador, según el nombre con el que se le llame: así no hacen falta guiones
 //! ni opciones que cambien con el equipo.
+use anyhow::{Context, Result};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub const RUSTC: &str = "lev-rustc";
 pub const ENLAZA: &str = "lev-enlaza-";
@@ -23,6 +24,9 @@ pub fn papel() -> Option<i32> {
         c
     } else {
         let destino = yo.strip_prefix(ENLAZA)?.to_owned();
+        if std::env::args_os().any(|a| a == A53) {
+            return Some(con_a53(&destino).unwrap_or_else(|e| { eprintln!("{e:#}"); 1 }));
+        }
         let mut c = Command::new(std::env::var_os(ZIG)?);
         c.args(["cc", "-target", &destino]).args(args.filter_map(|a| filtra(a, destino.contains("windows"))));
         c
@@ -34,6 +38,23 @@ pub fn papel() -> Option<i32> {
             Some(1)
         }
     }
+}
+/// Rodeo de un fallo del Cortex-A53 (Raspberry Pi 3 y otros): sin él, un salto puede ir a una dirección equivocada.
+const A53: &str = "-Wl,--fix-cortex-a53-843419";
+/// `zig cc` no admite esa opción, pero el enlazador que lleva dentro sí: se le repite su última orden con ella.
+fn con_a53(destino: &str) -> Result<i32> {
+    let zig = std::env::var_os(ZIG).context("falta zig")?;
+    let args: Vec<_> = std::env::args_os().skip(1).filter(|a| a != A53).filter_map(|a| filtra(a, false)).collect();
+    let o = Command::new(&zig).args(["cc", "-target", destino]).args(args).env("ZIG_VERBOSE_LINK", "1").stdout(Stdio::inherit()).output()?;
+    let t = String::from_utf8(o.stderr)?;
+    if !o.status.success() {
+        eprint!("{t}");
+        return Ok(o.status.code().unwrap_or(1));
+    }
+    // La orden viene separada por espacios: una ruta con ellos no se podría leer, y entonces lld no encuentra el archivo.
+    let orden = t.lines().rfind(|l| l.starts_with("ld.lld ")).context("zig no ha dicho cómo enlaza")?;
+    let s = Command::new(&zig).args(orden.split(' ')).arg(&A53[4..]).status()?;
+    Ok(s.code().unwrap_or(1))
 }
 /// Lo que rustc pide al enlazador de GNU y zig resuelve por su cuenta o no admite.
 fn filtra(a: std::ffi::OsString, windows: bool) -> Option<std::ffi::OsString> {
