@@ -53,14 +53,12 @@ pub fn recuperar(brutos: Vec<Bruto>, incrustados: Vec<(String, lev_recursos::Rec
             let original = Some(escribir(destino, &b.ruta, &b.datos, &mut usadas)?);
             v.push(match r {
                 Ok(r) => guardar(&b.ruta, r, original, destino, &mut usadas)?,
-                Err(e) => Recurso {
-                    ruta: b.ruta.clone(),
-                    formato: lev_recursos::reconocer(&b.datos).unwrap_or("Desconocido").into(),
-                    metadatos: vec![],
-                    original,
-                    abiertos: vec![],
-                    notas: vec![e],
-                },
+                Err(e) => {
+                    // Un texto o un archivo vacío no son recursos dañados.
+                    let f = lev_recursos::reconocer(&b.datos);
+                    let otro = crate::identificar::parece(&b.datos).map(|x| x.0).filter(|n| f.is_none() && ["Texto", "Vacío"].contains(n));
+                    Recurso { ruta: b.ruta.clone(), formato: f.or(otro).unwrap_or("Desconocido").into(), metadatos: vec![], original, abiertos: vec![], notas: if otro.is_some() { vec![] } else { vec![e] } }
+                }
             });
         }
     }

@@ -566,7 +566,7 @@ fn contenido(m: &Mpq, s: &mut Salida) -> Res<()> {
         }
     }
     if sin_clave > 0 {
-        s.aviso(format!("{sin_clave} archivos cifrados sin abrir: su clave sale de su nombre, que no consta aquí"));
+        s.aviso(format!("{sin_clave} archivos cifrados sin abrir: su clave sale de su nombre, que no consta aquí; LEVIATHAN_NOMBRES puede dar un archivo con la lista de nombres, uno por línea"));
     }
     fallos.into_iter().for_each(|(n, e)| s.aviso(format!("{}: {e}", sanear(&n))));
     if sueltos > 0 {

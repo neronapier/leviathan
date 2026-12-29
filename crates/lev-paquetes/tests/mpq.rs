@@ -136,7 +136,7 @@ fn nombres_que_salen_del_contenido() {
     let n: Vec<&str> = m.keys().map(|k| &**k).collect();
     assert_eq!(n, ["ReplaceableTextures/CommandButtonsDisabled/DISBTNTorre.blp", "Texturas/piedra.blp", "file00000005.blp", "war3map.j", "war3mapImported/Torre.mdx"]);
     assert_eq!((&m["Texturas/piedra.blp"], &m["file00000005.blp"]), (&blp, &blp));
-    assert_eq!(a, ["1 archivos cifrados sin abrir: su clave sale de su nombre, que no consta aquí"]);
+    assert_eq!(a, ["1 archivos cifrados sin abrir: su clave sale de su nombre, que no consta aquí; LEVIATHAN_NOMBRES puede dar un archivo con la lista de nombres, uno por línea"]);
 }
 #[test]
 fn estropeado_a_proposito() {

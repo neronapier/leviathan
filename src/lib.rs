@@ -17,6 +17,7 @@ pub mod memoria;
 pub mod modelo;
 pub mod motores;
 pub mod nativo;
+pub mod pegados;
 pub mod persistencia;
 pub mod recursos;
 pub mod verificar;
