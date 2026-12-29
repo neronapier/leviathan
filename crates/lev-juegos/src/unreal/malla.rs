@@ -339,10 +339,12 @@ fn numeros(p: &Paquete, e: &Exporta) -> Vec<(i32, usize)> {
         for i in 0..b.len().saturating_sub(16).min(1 << 20) {
             let n = en(i) as usize;
             if !(1..=1024).contains(&n) || !(es_material(p, en(i + 4)) || en(i + 4) == 0 && n > 1) || nombre(i + 8).is_none() { continue }
-            let hay = (28..=72).step_by(4).filter(|t| i + 4 + n * t <= b.len()).find(|t| (0..n).all(|k| {
+            // Con un tamaño equivocado, unos ceros parecen una ranura vacía: vale el que da más materiales.
+            let llenas = |t: &usize| (0..n).filter(|k| en(i + 4 + k * t) != 0).count();
+            let hay = (7..=18).rev().map(|k| k * 4).filter(|t| i + 4 + n * t <= b.len()).filter(|t| (0..n).all(|k| {
                 let j = i + 4 + k * t;
                 (en(j) == 0 || es_material(p, en(j))) && nombre(j + 4).is_some()
-            }) && (0..n).any(|k| en(i + 4 + k * t) != 0));
+            })).max_by_key(llenas).filter(|t| llenas(t) > 0);
             if let Some(t) = hay && (n > 1 || es_material(p, en(i + 4))) { return (0..n).map(|k| i + 4 + k * t).map(|j| (en(j), j + 4)).collect() }
         }
         return vec![];

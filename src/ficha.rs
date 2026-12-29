@@ -150,6 +150,8 @@ pub fn analizar(b: &[u8]) -> Ficha {
             let leng = d.first().map_or("No identificado", |d| d.lenguaje);
             f.compilador = compilador(b, &v, leng);
             f.pistas = d.first().map(|d| d.pistas.clone()).unwrap_or_default();
+            // Los que envuelven a otro programa ya lo dicen.
+            if ![lenguaje::PYINSTALLER, lenguaje::JAR, lenguaje::BUNDLE].contains(&leng) && let Some(p) = crate::pegados::buscar(b) { f.pistas.push(p.describir(b.len())) }
             // Sin excepciones, RTTI ni biblioteca estándar, C++ no se distingue de C.
             let nombre = lenguaje::nombre(&d).unwrap_or_else(|| leng.into());
             f.lenguaje = match leng {
@@ -168,6 +170,7 @@ pub fn analizar(b: &[u8]) -> Ficha {
             };
         }
         Clase::Bytecode => {
+            if b.starts_with(b"MZ") && let Some(p) = crate::pegados::buscar(b) { f.pistas.push(p.describir(b.len())) }
             if let Some(m) = t.motor {
                 (f.lenguaje, f.compilador, f.decompilable) = (m.lenguaje.into(), m.compilador.into(), format!("Sí, a {}", m.salida));
                 if let Some((c, falta)) = lev_jsbc::describir(b) {

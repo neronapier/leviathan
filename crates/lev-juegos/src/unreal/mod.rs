@@ -1,5 +1,13 @@
 //! Unreal Engine 4 y 5: archivos .pak, contenedores IoStore y paquetes, con el código de sus Blueprints.
+#[cfg(not(feature = "libre"))]
 mod bink;
+/// La edición libre reconoce el sonido Bink Audio, pero no lo convierte.
+#[cfg(feature = "libre")]
+mod bink {
+    pub fn wav(propio: &[u8], _: impl FnOnce() -> Option<Vec<u8>>) -> Option<crate::util::Res<Vec<u8>>> {
+        memchr::memmem::find(propio, b"ABEU").map(|_| Err("Bink Audio, que la edición libre de Leviathan no convierte (la normal sí): queda el original".into()))
+    }
+}
 pub mod blueprint;
 mod flujo;
 pub mod iostore;

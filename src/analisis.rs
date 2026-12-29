@@ -6,6 +6,7 @@ use crate::identificar::{identificar_bytes, Clase};
 use crate::modelo::Programa;
 use crate::juegos;
 use crate::motores::{self, Salida};
+use crate::pegados;
 use lev_juegos::{Arbol, Carpeta, Memoria, Suelto};
 use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
@@ -100,6 +101,14 @@ struct Unidad {
 /// Paquetes dentro de paquetes que se siguen.
 const NIVELES: u32 = 4;
 
+/// Los archivos de datos de un juego se entregan enteros: en ellos importa también lo que no es programa ni recurso conocido.
+fn de_datos(formato: &str) -> bool {
+    matches!(formato, "MPQ" | "Mapa de Warcraft III")
+}
+fn sin_formato(b: &[u8]) -> bool {
+    identificar_bytes(b).clase == Clase::Desconocido && lev_paquetes::reconocer(b).is_none() && lev_recursos::reconocer(b).is_none()
+}
+
 /// Abre paquetes hasta encontrar programas. Lo ilegible se anota y no detiene el resto.
 fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>, rs: &mut Vec<Bruto>, avisos: &mut Vec<String>, ctl: &Control) -> Result<()> {
     ctl.comprobar()?;
@@ -111,8 +120,14 @@ fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>,
         match lev_paquetes::abrir_con(&datos, lev_paquetes::Limites::default()) {
             Ok(a) => {
                 avisos.extend(a.avisos.into_iter().map(|x| format!("{ruta}: {x}")));
+                // Un ejecutable comprimido también puede llevar algo detrás.
+                if a.formato == "UPX" && let Some(p) = pegados::buscar(&datos) { avisos.push(format!("{ruta}: {}", p.describir(datos.len()))) }
                 drop(datos);
                 for e in a.entradas {
+                    if de_datos(a.formato) && sin_formato(&e.datos) {
+                        rs.push(Bruto { ruta: format!("{ruta}/{}", e.ruta), datos: e.datos });
+                        continue;
+                    }
                     desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, nivel + 1, us, rs, avisos, ctl)?;
                 }
                 return Ok(());
@@ -131,6 +146,12 @@ fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>,
         }
     }
     if matches!(t.clase, Clase::Nativo | Clase::Bytecode) {
+        if let Some(p) = pegados::buscar(&datos) {
+            avisos.push(format!("{ruta}: {}", p.describir(datos.len())));
+            if let Some(i) = p.abre.filter(|_| nivel < NIVELES) {
+                desempaquetar(format!("{ruta}.pegado"), datos[i..p.desde + p.largo].to_vec(), nivel + 1, us, rs, avisos, ctl)?;
+            }
+        }
         us.push(Unidad { ruta, datos, formato: t.formato, motor: t.motor });
     } else if lev_recursos::reconocer(&datos).is_some() {
         rs.push(Bruto { ruta, datos });
@@ -205,6 +226,8 @@ fn reconstruir(nombre: &str, docs: &mut [Documento], salida: &Path, ctl: &Contro
 /// Como `analizar`, con las conclusiones sobre el proyecto entero.
 pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Control) -> Result<(Vec<Documento>, Option<Reconstruido>)> {
     prioridad_baja();
+    // Lista de nombres para los MPQ que no llevan la suya.
+    if let Some(l) = std::env::var_os("LEVIATHAN_NOMBRES").and_then(|n| std::fs::read(n).ok()) { let _ = lev_paquetes::NOMBRES_MPQ.set(l); }
     let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
     ctl.fijar(format!("Identificando {nombre}"), 0)?;
     let (mut us, mut rs, mut avisos, mut juego, mut ms) = (vec![], vec![], vec![], None, vec![]);
@@ -259,6 +282,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
             match lev_paquetes::abrir_con(&b, lev_paquetes::Limites::default()) {
                 Ok(p) => {
                     avisos.extend(p.avisos.into_iter().map(|x| format!("{nombre}: {x}")));
+                    let todo = de_datos(p.formato);
                     let a = Memoria::nueva(p.entradas.into_iter().map(|e| (e.ruta, e.datos)));
                     juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
                     // Un APK o un JAR también son paquetes, pero su motor los entiende enteros.
@@ -309,6 +333,10 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                                     Clase::Nativo => { nativos += 1; continue }
                                     _ => continue,
                                 }
+                            }
+                            if todo && sin_formato(&d) {
+                                rs.push(Bruto { ruta: format!("{nombre}/{r}"), datos: d });
+                                continue;
                             }
                             desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
                         }
@@ -368,7 +396,9 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     if !rs.is_empty() || !incrustados.is_empty() {
         ctl.fijar(format!("Interpretando los recursos de {nombre}"), 0)?;
         let dir = salida.join("recursos");
-        let r = recursos::recuperar(rs, incrustados, &dir);
+        // Sin ningún programa, los avisos no tienen otro sitio.
+        let propio = (docs.is_empty() && !avisos.is_empty()).then(|| Recurso { ruta: nombre.clone(), formato: "Paquete".into(), metadatos: vec![], original: None, abiertos: vec![], notas: std::mem::take(&mut avisos) });
+        let r = recursos::recuperar(rs, incrustados, propio, &dir);
         let contenido = r.map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Recursos);
         docs.push(Documento { nombre: "Recursos".into(), origen: ruta.into(), dir, ficha: ficha::de_recursos(), contenido });
     }

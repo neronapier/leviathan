@@ -123,6 +123,9 @@ pub static FIRMAS: &[Firma] = &[
     f(0, b"StuffIt (c)1997-", "StuffIt", Comprimido, NO_ABRE, FILE),
     f(0, b"MSWIM\0\0\0", "Imagen de Windows (WIM)", Comprimido, NO_ABRE, FILE),
     f(0, b"\xef\xbe\xad\xdeNullsoftInst", "Datos de un instalador de NSIS", Comprimido, NO_ABRE, "NSIS, fileform.h (FH_SIG)"),
+    f(0, b"HM3W", "Mapa de Warcraft III", Juego, ABRE, "StormLib, SFileOpenArchive.cpp"),
+    f(0, b"MPQ\x1a", "MPQ", Juego, ABRE, "StormLib, StormLib.h (ID_MPQ)"),
+    f(0, b"MPQ\x1b", "MPQ", Juego, ABRE, "StormLib, StormLib.h (ID_MPQ_USERDATA)"),
     f(0, b"070701", "CPIO", Comprimido, ABRE, "cpio(5), New ASCII"),
     f(0, b"070702", "CPIO", Comprimido, ABRE, "cpio(5), New CRC"),
 

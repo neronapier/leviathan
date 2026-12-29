@@ -23,6 +23,9 @@ Interfaz pública de Java (jdk25.idx) | módulos de Eclipse Temurin 25.0.5.1+2, 
 Descompresor de Oodle Kraken (kraken.rs) | escrito para Leviathan, sin que conste de dónde salió el conocimiento del formato
     Coincide en fórmulas, constantes y límites con https://github.com/powzix/ooz (GPL-3.0 o posterior), aunque su organización
     es otra. No se puede presentar como escrito sin conocer ese programa.
+Sonido Bink Audio 2 de Unreal (bink.rs) | escrito para Leviathan con https://wiki.multimedia.cx/index.php/Bink_Audio
+    No lleva código de RAD, de Epic ni de otros descodificadores: el resto del formato se dedujo de los archivos. Pero es un
+    formato propio de RAD Game Tools, sin especificación pública ni permiso expreso para descodificarlo.
 Orden de los campos de los objetos de Unity (campos.txt) | escrito para Leviathan consultando la tabla de tipos de UnityPy 1.25.4
     UnityPy (https://github.com/K0lb3/UnityPy) y AssetRipper.Tpk (https://github.com/AssetRipper/Tpk), de donde sale su tabla,
     declaran MIT; pero los volcados de los que parte esa tabla, https://github.com/AssetRipper/TypeTreeDumps, no declaran

@@ -12,6 +12,7 @@ mod dmg;
 mod envoltorios;
 mod hfs;
 mod iso;
+mod mpq;
 mod msi_;
 mod rpm;
 mod siete;
@@ -22,6 +23,7 @@ mod util;
 mod zip;
 
 pub use clave::{Clave, Pega};
+pub use mpq::NOMBRES as NOMBRES_MPQ;
 use util::Salida;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +90,8 @@ const FORMATOS: &[(&str, Reconoce, Abre)] = &[
     ("CPIO", tar::es_cpio, tar::abrir_cpio),
     ("TAR", tar::es, tar::abrir),
     ("SquashFS", squash::es, squash::abrir),
+    ("Mapa de Warcraft III", mpq::es_mapa, mpq::abrir),
+    ("MPQ", mpq::es, mpq::abrir),
     ("ISO 9660", iso::es, iso::abrir),
     ("Volumen HFS+", hfs::es, hfs::abrir),
     ("Contenedor APFS", apfs::es, apfs::abrir),
