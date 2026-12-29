@@ -222,7 +222,7 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
     dinamico(c, &e);
 
     for s in &e.secs {
-        if (s.nombre.starts_with(".plt") || s.nombre == ".MIPS.stubs") && s.marcas & 4 != 0 {
+        if (s.nombre.starts_with(".plt") || s.nombre == ".iplt" || s.nombre == ".MIPS.stubs") && s.marcas & 4 != 0 {
             c.trampolines.push((s.dir, s.dir.saturating_add(s.tam)));
         }
         if s.nombre == ".eh_frame" && s.tipo != 8 {
@@ -235,6 +235,7 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
             simbolos_estaticos(c, &e, s);
         }
     }
+    elegidas(c);
     if c.eh_frame.is_empty()
         && let Some(h) = e.segs.iter().find(|s| s.tipo == 0x6474_e550)
         && let Some(dir) = eh_frame_desde_hdr(c, h.dir)
@@ -267,6 +268,15 @@ fn mips(c: &mut Carga, e: &Elf, marcas: u32, x64: bool) -> Result<(Arquitectura,
     let real = e.segs.iter().find(|s| s.tipo == 0x7000_0003).and_then(|s| trozo(e.b, s.pos, s.en_archivo).get(7)).copied();
     let abi = Mips { x64, mayor: e.o.mayor, suave: real == Some(3), fr: x64 || matches!(real, Some(4 | 6 | 7)), nan2008: marcas & 0x400 != 0 };
     Ok((if x64 { Arquitectura::Mips64 } else { Arquitectura::Mips32 }, Abi::Mips(abi)))
+}
+
+/// Las funciones que se eligen al cargar (`memcpy` en un programa estático) son como las de otra biblioteca: se sabe su
+/// nombre, si queda el símbolo de quien las elige, pero no cuál toca.
+fn elegidas(c: &mut Carga) {
+    for (ranura, a) in std::mem::take(&mut c.elegidas) {
+        let nombre = c.resolutores.iter().filter(|r| r.0 == a).map(|r| &r.1).min_by_key(|n| (n.starts_with('_'), n.len(), *n)).cloned();
+        c.importacion(nombre.unwrap_or_else(|| format!("elegida_{a:x}")), String::new(), Some(ranura), None);
+    }
 }
 
 /// Tabla de excepciones de ARM: una entrada por función, en orden, con su dirección relativa.
@@ -336,6 +346,9 @@ fn anotar_simbolo(c: &mut Carga, s: &Sim, dinamico: bool) {
     // En ARM, el bit 0 de una función dice que es de Thumb.
     let inicio = if c.bin.arquitectura == Arquitectura::Arm32 { s.valor & !1 } else { s.valor };
     let es_codigo = c.bin.es_codigo(s.valor);
+    if tipo == 10 {
+        c.resolutores.push((s.valor, s.nombre.clone()));
+    }
     let es_funcion = es_codigo && (matches!(tipo, 2 | 10) || (tipo == 0 && s.info >> 4 == 1 && s.nombre == "_start"));
     if es_funcion {
         if es_trozo(&s.nombre) {
@@ -541,7 +554,7 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     use Arquitectura::*;
     enum Que {
         Relativa,
-        Simbolo { con_sumando: bool, ranura: bool },
+        Simbolo { con_sumando: bool },
         Copia,
         Resolutor,
         Tls,
@@ -554,28 +567,28 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     let que = match (m, tipo) {
         (_, 0) => return,
         (Sparc32 | Sparc64 | M68k, 22) => Relativa,
-        (Sparc32, 3 | 23) | (Sparc64, 32 | 54) | (M68k, 1) => Simbolo { con_sumando: true, ranura: false },
-        (Sparc32 | Sparc64, 20) | (M68k, 20 | 21) => Simbolo { con_sumando: false, ranura: true },
+        (Sparc32, 3 | 23) | (Sparc64, 32 | 54) | (M68k, 1) => Simbolo { con_sumando: true },
+        (Sparc32 | Sparc64, 20) | (M68k, 20 | 21) => Simbolo { con_sumando: false },
         (Sparc32 | Sparc64 | M68k, 19) => Copia,
         (Sparc32 | Sparc64, 249) => Resolutor,
         (Sparc32 | Sparc64, 74..=79) | (M68k, 40..=42) => Tls,
         (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) | (Arm32, 23) | (Ppc32 | Ppc64, 22) => Relativa,
-        (Mips32 | Mips64, 3) => if s.is_some() { Simbolo { con_sumando: true, ranura: false } } else { Relativa },
-        (Mips32 | Mips64, 51 | 127) => Simbolo { con_sumando: false, ranura: true },
+        (Mips32 | Mips64, 3) => if s.is_some() { Simbolo { con_sumando: true } } else { Relativa },
+        (Mips32 | Mips64, 51 | 127) => Simbolo { con_sumando: false },
         (Mips32 | Mips64, 126) => Copia,
         (Mips32 | Mips64, 128) => Resolutor,
         (Mips32 | Mips64, 38..=50) => Tls,
-        (X86_64, 1) | (Ppc32, 1) | (Ppc64, 38) => Simbolo { con_sumando: true, ranura: false },
-        (Ppc32 | Ppc64, 20 | 21) => Simbolo { con_sumando: false, ranura: true },
+        (X86_64, 1) | (Ppc32, 1) | (Ppc64, 38) => Simbolo { con_sumando: true },
+        (Ppc32 | Ppc64, 20 | 21) => Simbolo { con_sumando: false },
         (Ppc32 | Ppc64, 19) => Copia,
         (Ppc32 | Ppc64, 248) => Resolutor,
         (Ppc32 | Ppc64, 67..=94) => Tls,
-        (X86, 1) | (Arm32, 2) => Simbolo { con_sumando: true, ranura: false },
-        (Arm64, 257) => Simbolo { con_sumando: true, ranura: false },
-        (Riscv64, 2) | (Riscv32, 1) => Simbolo { con_sumando: true, ranura: false },
-        (Riscv64 | Riscv32, 5) => Simbolo { con_sumando: true, ranura: true },
-        (X86_64 | X86, 6 | 7) => Simbolo { con_sumando: false, ranura: true },
-        (Arm64, 1025 | 1026) | (Arm32, 21 | 22) => Simbolo { con_sumando: false, ranura: true },
+        (X86, 1) | (Arm32, 2) => Simbolo { con_sumando: true },
+        (Arm64, 257) => Simbolo { con_sumando: true },
+        (Riscv64, 2) | (Riscv32, 1) => Simbolo { con_sumando: true },
+        (Riscv64 | Riscv32, 5) => Simbolo { con_sumando: true },
+        (X86_64 | X86, 6 | 7) => Simbolo { con_sumando: false },
+        (Arm64, 1025 | 1026) | (Arm32, 21 | 22) => Simbolo { con_sumando: false },
         (X86_64 | X86, 5) | (Arm64, 1024) | (Riscv64 | Riscv32, 4) | (Arm32, 20) => Copia,
         (X86_64, 37) | (X86, 42) | (Arm64, 1032) | (Riscv64 | Riscv32, 58) | (Arm32, 160) => Resolutor,
         (X86_64, 16..=18 | 36) | (X86, 14 | 35..=37 | 41) | (Arm64, 1028..=1031) | (Riscv64 | Riscv32, 6..=12) | (Arm32, 13 | 17..=19) => Tls,
@@ -589,19 +602,23 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
             c.punteros.push(a);
         }
         Resolutor => {
-            c.escribir_puntero(dir, a);
+            c.escribir_puntero(dir, 0);
+            c.elegidas.push((dir, a));
             c.semilla(a, None, Origen::Inicializador);
         }
-        Simbolo { con_sumando, ranura } => {
+        Simbolo { con_sumando } => {
             let Some(s) = s else { return };
             let a = if con_sumando { a } else { 0 };
             if s.seccion != 0 {
+                if s.info & 15 == 10 {
+                    // Lo que llega a la ranura es la función que elija, no ella.
+                    c.escribir_puntero(dir, 0);
+                    c.elegidas.push((dir, s.valor));
+                    return c.semilla(s.valor, None, Origen::Inicializador);
+                }
                 let v = s.valor.wrapping_add(a);
                 c.escribir_puntero(dir, v);
                 c.punteros.push(v);
-                if ranura && s.info & 15 == 10 {
-                    c.semilla(s.valor, None, Origen::Inicializador);
-                }
             } else {
                 c.escribir_puntero(dir, 0);
                 let b = biblioteca(s);
