@@ -418,7 +418,7 @@ pub fn claves_pgp(b: &[u8]) -> bool {
         ([5, 6].contains(&t) && matches!(algoritmo, 1..=3 | 16..=19 | 22 | 25..=28)).then_some(sigue?)
     };
     let sigue = paquete_pgp(b, 0).and_then(clave).and_then(|i| paquete_pgp(b, i));
-    sigue.is_some_and(|x| [2, 5, 6, 7, 13, 14, 17].contains(&x.0))
+    sigue.is_some_and(|x| [2, 5, 6, 7, 12, 13, 14, 17].contains(&x.0))
 }
 fn pdf(b: &[u8]) -> Option<Cifra> {
     let i = memmem::rfind(b, b"/Encrypt")?;
