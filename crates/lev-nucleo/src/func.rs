@@ -3580,10 +3580,16 @@ impl Func {
         let k0 = if (ini[0]..ini[1]).any(|k| usa(en_pila(k))) { ini[0] } else { ini[1] };
         let ultimo = (k0..51).rev().find(|&k| usa(en_pila(k)));
         let ultimo_de = |rs: &[Reg]| rs.iter().rposition(|r| usa(*r)).map_or(0, |k| k + 1);
+        // Con posiciones comunes, un real puede ir en un registro donde un entero ya va en la pila.
+        let real = |k: i64| {
+            let n = conv.fijos + usize::try_from(k - ini[1]).ok()?;
+            conv.flotantes.get(n).filter(|r| conv.comunes && usa(**r) && !usa(en_pila(k))).map(|r| (Lugar::Flotante(n as u8), ancho(*r)))
+        };
+        let ultimo = ultimo.max((ini[1]..ini[1] + 16).rev().find(|k| real(*k).is_some()));
         let mut v = vec![];
         if conv.comunes {
             // Los cuatro primeros comparten posición entre enteros y flotantes.
-            let n = if ultimo.is_some() { regs.len() } else { ultimo_de(regs).max(ultimo_de(conv.flotantes)) };
+            let n = if ultimo.is_some() { regs.len() } else { ultimo_de(regs).max(ultimo_de(&conv.flotantes[..conv.fijos])) };
             for k in 0..n {
                 let x = conv.flotantes[k];
                 v.push(if usa(x) && !usa(regs[k]) { (Lugar::Flotante(k as u8), ancho(x)) } else { (Lugar::Entero(k as u8), ancho(regs[k])) });
@@ -3599,6 +3605,11 @@ impl Func {
         while ultimo.is_some_and(|n| k <= n) {
             // Entre la dirección del resultado y los argumentos está el sitio de los que van en registros.
             if matches!(conv.arq, Arq::Sparc(_)) && k < ini[1] && !usa(en_pila(k)) {
+                k += 1;
+                continue;
+            }
+            if let Some(p) = real(k) {
+                v.push(p);
                 k += 1;
                 continue;
             }

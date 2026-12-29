@@ -183,10 +183,6 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         if matches!(conv.arq, Arq::Ppc(_)) && flot == Some(32) {
             return None;
         }
-        // En SPARC de 64 bits siguen yendo en registros reales, que no se siguen.
-        if matches!(conv.arq, Arq::Sparc(m) if m.x64) && flot.is_some() && n >= conv.fijos {
-            return None;
-        }
         if conv.arq == Arq::X86 {
             // Todo va en la pila, en huecos de 4 bytes.
             for _ in 0..if w > 32 { 2 } else { 1 } {
@@ -229,7 +225,7 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         let lugar = if conv.comunes {
             // Cada posición tiene su registro, sea entero o flotante.
             match (n, flot) {
-                (n, Some(_)) if n < conv.fijos && !(conv.var_entera && p.variadica) => Lugar::Flotante(n as u8),
+                (n, Some(_)) if n < conv.flotantes.len() && !(conv.var_entera && p.variadica) => Lugar::Flotante(n as u8),
                 (n, _) if n < conv.fijos => Lugar::Entero(n as u8),
                 _ => Lugar::Pila(conv.pila0 + 8 * (n - conv.fijos) as i64),
             }

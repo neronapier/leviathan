@@ -429,3 +429,15 @@ fn la_constante_de_paso_de_un_real_no_es_un_entero_devuelto() {
     let (f, c) = texto(&p, 0);
     assert!(matches!(f.ret, Ret::Entero(_)), "{c}");
 }
+/// En SPARC V9 cada posición tiene su sitio: hasta la decimosexta, un real va en su registro, y un entero, de la séptima en adelante, en la pila.
+#[test]
+fn los_reales_de_sparc_tras_el_sexto_argumento() {
+    // faddd %f0, %f12, %f0. Y: ldx [%sp + 2047 + 128 + 56], %o0; std %f12, [%o0].
+    let (suma, guarda) = ([0x81c3e008, 0x81a0084c], [0xd05ba8b7, 0x81c3e008, 0xd93a2000]);
+    let p = palabras(&[&suma.map(u32::swap_bytes), &guarda.map(u32::swap_bytes)], None, &SPARC64);
+    let (f, c) = texto(&p, 0);
+    assert_eq!((f.ret, f.parametros().len()), (Ret::Flotante(64), 7), "{c}");
+    assert!(c.contains("return param_1 + param_7"), "{c}");
+    let (f, c) = texto(&p, 1);
+    assert_eq!(f.parametros()[6..], [(Lugar::Flotante(6), 64), (Lugar::Pila(184), 64)], "{c}");
+}

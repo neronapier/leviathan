@@ -1994,9 +1994,13 @@ impl Copia<'_, '_, '_> {
             let de_pila = conv.var_pila && (variadica || conv.fijos == 0);
             let mut escritos = u64::MAX;
             let ne = r.en.len();
+            // Y en la pila, la suya queda libre aunque el valor vaya en un registro.
+            if conv.comunes && n >= conv.fijos { pila = conv.pila0 + conv.hueco * (n - conv.fijos) as i64 }
             let (sitio, real) = if conv.comunes && n < conv.fijos {
                 // La posición es común a los dos bancos; una función variádica lee siempre el registro entero.
                 if flot && !variadica { (ne + n, Some(r.fl[n])) } else { (n, Some(r.en[n])) }
+            } else if conv.comunes && flot && !variadica && n < conv.flotantes.len() {
+                (ne + n, Some(r.fl[n]))
             } else if !conv.comunes && !de_pila && flot && j < conv.flotantes.len() {
                 j += 1;
                 (ne + j - 1, Some(r.fl[j - 1]))
