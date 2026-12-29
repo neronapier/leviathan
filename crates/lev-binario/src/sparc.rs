@@ -207,7 +207,7 @@ pub(crate) fn paso(cx: &Contexto, dir: u64, r: &mut Registros, tablas: &mut Vec<
         debug_assert_eq!(d, destino);
         let v = r.suma(r.val(n), Some(Valor::Const(dir)));
         r.llamada(1 << O7);
-        if let (None, Some(Valor::Const(v))) = (r.gp, v) { r.gp = Some(v) }
+        if let (None, Some(Valor::Const(v))) = (r.got, v) { r.got = Some(v) }
         r.pon(n, v);
         return x;
     }
