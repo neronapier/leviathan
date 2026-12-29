@@ -131,9 +131,9 @@ impl<'a> Modulo<'a> {
                 Ok(p) => p,
                 Err(e) => {
                     if m.funcs.is_empty() && m.exportes.is_empty() && m.interiores.is_empty() {
-                        return Err(format!("no es un módulo WebAssembly legible: {e}"));
+                        return Err(format!("no es un módulo WebAssembly legible: está cortado o dañado en el byte {}", e.offset()));
                     }
-                    m.notas.push(format!("módulo cortado o dañado: {e}"));
+                    m.notas.push(format!("módulo cortado o dañado en el byte {}: falta lo que iba detrás", e.offset()));
                     break;
                 }
             };

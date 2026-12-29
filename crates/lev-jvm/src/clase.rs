@@ -2,7 +2,8 @@
 use crate::lector::*;
 use crate::modelo::*;
 use crate::tipos::*;
-use std::sync::Arc;
+use crate::renombrar::Mapa;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Debug)]
 enum Cp {
@@ -27,6 +28,8 @@ pub struct Constantes {
     cp: Vec<Cp>,
     textos: Vec<Option<Nom>>,
     arranques: Vec<(u16, Vec<u16>)>,
+    /// Nombres nuevos para lo que citan las instrucciones; se pone cuando ya está todo leído.
+    mapa: OnceLock<Arc<Mapa>>,
 }
 
 #[derive(Clone, Debug)]
@@ -86,7 +89,7 @@ impl Constantes {
             }
         }
         let textos = cp.iter().map(|c| if let Cp::Utf(b) = c { Some(mutf8_texto(b).into()) } else { None }).collect();
-        Ok(Constantes { cp, textos, arranques: vec![] })
+        Ok(Constantes { cp, textos, ..Default::default() })
     }
     fn get(&self, i: u16) -> &Cp {
         self.cp.get(i as usize).unwrap_or(&Cp::Nada)
@@ -95,6 +98,10 @@ impl Constantes {
         self.textos.get(i as usize).and_then(|t| t.clone()).ok_or_else(|| format!("constante {i}: se esperaba texto"))
     }
     pub fn clase(&self, i: u16) -> R<Nom> {
+        let n = self.clase_leida(i)?;
+        Ok(match self.mapa.get() { Some(m) => m.clase(&n), None => n })
+    }
+    fn clase_leida(&self, i: u16) -> R<Nom> {
         match self.get(i) {
             Cp::Clase(n) => self.texto(*n),
             _ => Err(format!("constante {i}: se esperaba clase")),
@@ -110,20 +117,28 @@ impl Constantes {
         }
     }
     pub fn campo(&self, i: u16) -> R<RefC> {
+        let c = self.campo_leido(i)?;
+        Ok(match self.mapa.get() { Some(m) => m.ref_c(c), None => c })
+    }
+    pub fn metodo(&self, i: u16) -> R<RefM> {
+        let r = self.metodo_leido(i)?;
+        Ok(match self.mapa.get() { Some(m) => m.ref_m(r), None => r })
+    }
+    fn campo_leido(&self, i: u16) -> R<RefC> {
         match self.get(i) {
             Cp::Ref(9, c, nt) => {
                 let (n, d) = self.nom_tipo(*nt)?;
-                Ok(RefC { clase: self.clase(*c)?, nombre: n, tipo: tipo_desc(&d).ok_or("descriptor de campo no válido")? })
+                Ok(RefC { clase: self.clase_leida(*c)?, nombre: n, tipo: tipo_desc(&d).ok_or("descriptor de campo no válido")? })
             }
             _ => Err(format!("constante {i}: se esperaba campo")),
         }
     }
-    pub fn metodo(&self, i: u16) -> R<RefM> {
+    fn metodo_leido(&self, i: u16) -> R<RefM> {
         match self.get(i) {
             Cp::Ref(t @ (10 | 11), c, nt) => {
                 let (n, d) = self.nom_tipo(*nt)?;
                 Ok(RefM {
-                    clase: tipo_de_ref(&*self.clase(*c)?).ok_or("clase no válida")?,
+                    clase: tipo_de_ref(&*self.clase_leida(*c)?).ok_or("clase no válida")?,
                     nombre: n,
                     tipo: metodo_desc(&d).ok_or("descriptor de método no válido")?,
                     desc: d,
@@ -135,12 +150,20 @@ impl Constantes {
     }
     fn asa(&self, i: u16) -> R<Asa> {
         match self.get(i) {
-            Cp::Asa(k @ 1..=4, r) => Ok(Asa::Campo(*k, Arc::new(self.campo(*r)?))),
-            Cp::Asa(k @ 5..=9, r) => Ok(Asa::Metodo(*k, Arc::new(self.metodo(*r)?))),
+            Cp::Asa(k @ 1..=4, r) => Ok(Asa::Campo(*k, Arc::new(self.campo_leido(*r)?))),
+            Cp::Asa(k @ 5..=9, r) => Ok(Asa::Metodo(*k, Arc::new(self.metodo_leido(*r)?))),
             _ => Err(format!("constante {i}: se esperaba asa de método")),
         }
     }
     pub fn dinamica(&self, i: u16, prof: u32) -> R<Dinamica> {
+        let d = self.dinamica_leida(i, prof)?;
+        Ok(match self.mapa.get() { Some(m) => m.dinamica(d), None => d })
+    }
+    pub fn constante(&self, i: u16, prof: u32) -> R<Constante> {
+        let c = self.constante_leida(i, prof)?;
+        Ok(match self.mapa.get() { Some(m) => m.constante(c), None => c })
+    }
+    fn dinamica_leida(&self, i: u16, prof: u32) -> R<Dinamica> {
         let Cp::Din(b, nt) = self.get(i) else { return Err(format!("constante {i}: se esperaba dinámica")) };
         if prof > 8 {
             return Err("constantes dinámicas demasiado anidadas".into());
@@ -151,10 +174,10 @@ impl Constantes {
             nombre,
             desc,
             arranque: self.asa(*a)?,
-            args: args.iter().map(|x| self.constante(*x, prof + 1)).collect::<R<_>>()?,
+            args: args.iter().map(|x| self.constante_leida(*x, prof + 1)).collect::<R<_>>()?,
         })
     }
-    pub fn constante(&self, i: u16, prof: u32) -> R<Constante> {
+    fn constante_leida(&self, i: u16, prof: u32) -> R<Constante> {
         Ok(Constante::Lit(match self.get(i) {
             Cp::Int(v) => Lit::Int(*v),
             Cp::Float(v) => Lit::Float(*v),
@@ -167,9 +190,18 @@ impl Constantes {
             Cp::Clase(u) => Lit::Clase(tipo_de_ref(&*self.texto(*u)?).ok_or("clase no válida")?),
             Cp::Asa(..) => return Ok(Constante::Asa(self.asa(i)?)),
             Cp::TipoMetodo(u) => return Ok(Constante::TipoMetodo(self.texto(*u)?)),
-            Cp::Din(..) => return Ok(Constante::Dinamica(Arc::new(self.dinamica(i, prof)?))),
+            Cp::Din(..) => return Ok(Constante::Dinamica(Arc::new(self.dinamica_leida(i, prof)?))),
             _ => return Err(format!("constante {i} no cargable")),
         }))
+    }
+}
+
+impl CodigoJvm {
+    pub fn renombrar(&mut self, m: &Arc<Mapa>) {
+        // Todos los métodos de una clase comparten las constantes.
+        let _ = self.cons.mapa.set(m.clone());
+        for t in &mut self.tabla { t.3 = t.3.as_ref().map(|n| m.clase(n)) }
+        for v in &mut self.vars { (v.tipo, v.desc) = (m.tipo(&v.tipo), m.tipo(&v.desc)) }
     }
 }
 

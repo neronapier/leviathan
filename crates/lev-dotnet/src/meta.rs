@@ -332,6 +332,10 @@ impl<'a> Meta<'a> {
         }
     }
 
+    /// El texto que trae el archivo, sin los nombres sustituidos.
+    pub fn leido(&self, t: usize, fila: u32, col: usize) -> &str {
+        self.cadena(self.celda(t, fila, col))
+    }
     pub fn texto(&self, t: usize, fila: u32, col: usize) -> &str {
         if !self.nuevos.is_empty() {
             if let Some(s) = self.nuevos.get(&(t, fila, col)) {

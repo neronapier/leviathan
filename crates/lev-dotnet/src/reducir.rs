@@ -550,12 +550,17 @@ impl<'m, 'a> Reductor<'m, 'a> {
             return false;
         }
         let tv = l.t.clone();
-        let mut e = (**r).clone();
+        let respaldo = c.dirs > 0;
+        // Solo se copia si puede hacer falta volver atrás: con expresiones hondas la copia es lo que más cuesta.
+        let mut e = match sal.last_mut() {
+            Some(Sent::Expr(Expr { k: K::Asig(_, r), .. })) if !respaldo => r.tomar(),
+            Some(Sent::Expr(Expr { k: K::Asig(_, r), .. })) => (**r).clone(),
+            _ => return false,
+        };
         // El temporal de pila puede tener un tipo más preciso que la expresión (literales de bool, enum...).
         if e.t != tv {
             e = crate::ajuste::adoptar(self.m, e, &tv);
         }
-        let respaldo = c.dirs > 0;
         if respaldo {
             let mut copia = sig.clone();
             if !sustituir(self.m, &mut copia, t, e) {

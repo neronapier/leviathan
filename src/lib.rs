@@ -1,5 +1,6 @@
 pub mod analisis;
 pub mod bruto;
+pub mod consola;
 pub mod consultar;
 pub mod correcciones;
 pub mod exportar;

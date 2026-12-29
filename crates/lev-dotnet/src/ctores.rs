@@ -148,10 +148,14 @@ pub fn iniciales_tardias(m: &Modulo, f: &mut Func, v: &mut Vec<Sent>, estructura
         for s in l.iter_mut() {
             cada_lista_mut(s, &mut |l| lista(m, f, l, total, est));
         }
-        let mut i = 0;
-        while i < l.len() {
+        // Sin una propiedad así más adelante no hay nada que hacer, y mirar cada sentencia cuesta recorrer la lista entera.
+        let ultima = |l: &[Sent]| l.iter().rposition(|s| matches!(s, Sent::Expr(Expr { k: K::Asig(d, _), .. }) if matches!(&d.k, K::Prop { m: mm, .. } if crate::iniciales::es_init(m, mm) || crate::iniciales::obligada(m, mm))));
+        let (mut i, mut n) = (0, l.len());
+        let mut hasta = ultima(l);
+        while hasta.is_some_and(|h| i < h) {
             una(m, f, l, i, total, est);
             i += 1;
+            if l.len() != n { (n, hasta) = (l.len(), ultima(l)) }
         }
     }
     fn una(m: &Modulo, f: &Func, l: &mut Vec<Sent>, i: usize, total: &[usize], est: bool) {

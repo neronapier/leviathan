@@ -249,18 +249,7 @@ pub fn plan(m: &Modulo, origen: Option<&str>) -> Option<Plan> {
             }
         }
     }
-    // Citas desde el propio módulo a miembros de sus tipos genéricos.
-    for f in 1..=me.filas(t::MEMBERREF) {
-        let tok = (t::MEMBERREF as u32) << 24 | f;
-        let s = if me.blob_de(t::MEMBERREF, f, 2).first() == Some(&6) {
-            m.campo(tok).filter(|c| c.def != 0).map(|c| x.final_(t::FIELD, c.def, 1))
-        } else {
-            m.metodo(tok).filter(|c| c.def != 0).map(|c| x.final_(t::METHOD, c.def, 3))
-        };
-        if let Some(s) = s {
-            x.pon(t::MEMBERREF, f, 1, s);
-        }
-    }
+    citas(&mut x);
     let mut miembros = HashMap::new();
     for d in 1..=m.n_tipos() {
         for f in m.campos_de(d) {
@@ -276,6 +265,23 @@ pub fn plan(m: &Modulo, origen: Option<&str>) -> Option<Plan> {
     }
     let cuantos = x.r.keys().filter(|k| k.0 != t::MEMBERREF && !(k.0 == t::TYPEDEF && k.2 == 2)).count();
     Some(Plan { nuevos: x.r, tipos: (1..=m.n_tipos()).map(|d| (m.nom_def(d).completo(), d)).collect(), miembros, cuantos })
+}
+
+/// Citas desde el propio módulo a miembros de sus tipos genéricos.
+fn citas(x: &mut Datos) {
+    let m = x.m;
+    let me = &m.meta;
+    for f in 1..=me.filas(t::MEMBERREF) {
+        let tok = (t::MEMBERREF as u32) << 24 | f;
+        let s = if me.blob_de(t::MEMBERREF, f, 2).first() == Some(&6) {
+            m.campo(tok).filter(|c| c.def != 0).map(|c| x.final_(t::FIELD, c.def, 1))
+        } else {
+            m.metodo(tok).filter(|c| c.def != 0).map(|c| x.final_(t::METHOD, c.def, 3))
+        };
+        if let Some(s) = s {
+            x.pon(t::MEMBERREF, f, 1, s);
+        }
+    }
 }
 
 fn tipos(x: &mut Datos) {
@@ -350,32 +356,12 @@ fn genericos(x: &mut Datos) {
     }
 }
 
-/// Métodos, propiedades y eventos. Los virtuales que se redefinen o implementan entre sí comparten nombre.
-fn miembros(x: &mut Datos, explicitos: &HashSet<u32>, delegado: &dyn Fn(u32) -> bool) {
-    let m = x.m;
+type Explicitas = BTreeMap<u32, crate::modulo::RefMetodo>;
+/// Qué métodos, propiedades y eventos han de llamarse igual: el nodo de un método es su fila; detrás van las propiedades y los
+/// eventos. Aparte, los métodos que implementan de forma explícita otro.
+fn familias(m: &Modulo, delegado: &dyn Fn(u32) -> bool) -> (Explicitas, Conjuntos) {
     let me = &m.meta;
     let (n_met, n_prop, n_ev) = (me.filas(t::METHOD), me.filas(t::PROPERTY), me.filas(t::EVENT));
-    // Nombres atados desde fuera: métodos de las bases y las interfaces ajenas.
-    let mut fuera: HashSet<String> = HashSet::new();
-    let mut desconocido = false;
-    let mut vistos: HashSet<Tipo> = HashSet::new();
-    let mut cola: Vec<Tipo> = Vec::new();
-    for d in 1..=m.n_tipos() {
-        let i = m.info_def(d);
-        cola.extend(i.base.iter().chain(&i.interfaces).filter(|b| b.nom().is_none_or(|n| n.def == 0)).cloned());
-    }
-    while let Some(b) = cola.pop() {
-        let b = b.nom().map_or(b.clone(), |n| Tipo::N(n.clone(), sin_args()));
-        if vistos.len() > 5000 || !vistos.insert(b.clone()) {
-            continue;
-        }
-        let Some(i) = m.info(&b) else {
-            desconocido = true;
-            continue;
-        };
-        fuera.extend(i.metodos.iter().filter(|(_, v)| i.clase == Clase::Interfaz || v.iter().any(|y| y.virtual_)).map(|(n, _)| n.to_string()));
-        cola.extend(i.base.iter().chain(&i.interfaces).cloned());
-    }
     // Implementaciones explícitas: privadas y asociadas por MethodImpl a un método de interfaz.
     let mut explicita: BTreeMap<u32, crate::modulo::RefMetodo> = BTreeMap::new();
     for i in 1..=me.filas(t::METHODIMPL) {
@@ -429,6 +415,36 @@ fn miembros(x: &mut Datos, explicitos: &HashSet<u32>, delegado: &dyn Fn(u32) -> 
             u.unir(np(*tb, *p), *f as usize);
         }
     }
+    (explicita, u)
+}
+
+/// Métodos, propiedades y eventos. Los virtuales que se redefinen o implementan entre sí comparten nombre.
+fn miembros(x: &mut Datos, explicitos: &HashSet<u32>, delegado: &dyn Fn(u32) -> bool) {
+    let m = x.m;
+    let me = &m.meta;
+    let (n_met, n_prop, n_ev) = (me.filas(t::METHOD), me.filas(t::PROPERTY), me.filas(t::EVENT));
+    // Nombres atados desde fuera: métodos de las bases y las interfaces ajenas.
+    let mut fuera: HashSet<String> = HashSet::new();
+    let mut desconocido = false;
+    let mut vistos: HashSet<Tipo> = HashSet::new();
+    let mut cola: Vec<Tipo> = Vec::new();
+    for d in 1..=m.n_tipos() {
+        let i = m.info_def(d);
+        cola.extend(i.base.iter().chain(&i.interfaces).filter(|b| b.nom().is_none_or(|n| n.def == 0)).cloned());
+    }
+    while let Some(b) = cola.pop() {
+        let b = b.nom().map_or(b.clone(), |n| Tipo::N(n.clone(), sin_args()));
+        if vistos.len() > 5000 || !vistos.insert(b.clone()) {
+            continue;
+        }
+        let Some(i) = m.info(&b) else {
+            desconocido = true;
+            continue;
+        };
+        fuera.extend(i.metodos.iter().filter(|(_, v)| i.clase == Clase::Interfaz || v.iter().any(|y| y.virtual_)).map(|(n, _)| n.to_string()));
+        cola.extend(i.base.iter().chain(&i.interfaces).cloned());
+    }
+    let (explicita, mut u) = familias(m, delegado);
     let mut grupos: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for n in 1..=(n_met + n_prop + n_ev) as usize {
         let r = u.raiz(n);
@@ -504,4 +520,206 @@ fn miembros(x: &mut Datos, explicitos: &HashSet<u32>, delegado: &dyn Fn(u32) -> 
             }
         }
     }
+}
+
+// ---- Los que pone el usuario ----
+
+/// Identidad en el grafo → nombre nuevo.
+pub type Pedidos = BTreeMap<String, String>;
+/// Lo que no se puede cambiar, y por qué.
+pub type Rechazos = Vec<(String, String)>;
+
+/// Miembros que C# usa sin que se nombren: `foreach`, `await`, la deconstrucción, los inicializadores…
+const POR_SU_NOMBRE: &[&str] = &[
+    "GetEnumerator", "GetAsyncEnumerator", "MoveNext", "MoveNextAsync", "Current", "Dispose", "DisposeAsync", "GetAwaiter", "GetResult", "IsCompleted", "OnCompleted", "UnsafeOnCompleted", "Deconstruct",
+    "GetPinnableReference", "Add", "AppendLiteral", "AppendFormatted", "Slice", "Count", "Length", "Item", "Finalize",
+];
+
+/// Qué cambia en los metadatos con lo que se pide. `m`: el módulo con los nombres que se leerían sin pedir nada; `de`: el plan
+/// con que se abrió, si lo hubo.
+pub fn pedido(m: &Modulo, ids: &crate::relaciones::Ids, pedidos: &Pedidos, de: Option<&Renombres>) -> (Plan, Rechazos) {
+    let me = &m.meta;
+    let mut no: Rechazos = vec![];
+    let mut x = Datos { m, ajeno: true, gastados: HashSet::new(), usados: HashSet::new(), r: de.cloned().unwrap_or_default() };
+    let fila = |v: &[String]| -> HashMap<String, u32> { v.iter().enumerate().skip(1).filter(|i| !i.1.is_empty()).map(|(k, i)| (i.clone(), k as u32)).collect() };
+    let (de_tipo, de_metodo, de_campo) = (fila(&ids.tipo), fila(&ids.metodo), fila(&ids.campo));
+    let delegado = |d: u32| m.info_def(d).clase == Clase::Delegado;
+    let completo = |d: u32| m.nom_def(d).completo().replace('/', ".");
+    let malo = |n: &str| (!valido(n) || crate::nombres::id(n) != n).then(|| format!("«{n}» no sirve como nombre en C#"));
+    // Los tipos del módulo de los que hereda cada uno, y si por encima hay alguno que no se conoce.
+    let bases = |d: u32| -> Vec<u32> {
+        let (mut v, mut i) = (vec![d], 0);
+        while i < v.len() && v.len() < 1000 {
+            let t = m.info_def(v[i]);
+            for b in t.base.iter().chain(&t.interfaces).filter_map(|b| b.nom()).filter(|n| n.def != 0) { if !v.contains(&b.def) { v.push(b.def) } }
+            i += 1;
+        }
+        v
+    };
+    let mut linajes: HashMap<u32, Vec<u32>> = HashMap::new();
+    if pedidos.keys().any(|k| !k.starts_with("t@")) { for d in 1..=m.n_tipos() { linajes.insert(d, bases(d)); } }
+    let cerca = |suyos: &[u32]| -> Vec<u32> { (1..=m.n_tipos()).filter(|j| suyos.iter().any(|s| linajes.get(j).is_some_and(|l| l.contains(s)) || linajes.get(s).is_some_and(|l| l.contains(j)))).collect() };
+    // Lo que declara un tipo con ese nombre: qué es, y con cuántos parámetros si es un método.
+    let mut puestos: HashMap<(u32, String), Option<usize>> = HashMap::new();
+    let declara = |x: &Datos, puestos: &HashMap<(u32, String), Option<usize>>, d: u32, n: &str, args: Option<usize>| -> bool {
+        let choca = |k: Option<usize>| args.is_none() || k.is_none() || k == args;
+        sin_aridad(&x.final_(t::TYPEDEF, d, 1)) == n
+            || puestos.get(&(d, n.to_string())).is_some_and(|k| choca(*k))
+            || m.campos_de(d).any(|f| me.texto(t::FIELD, f, 1) == n)
+            || m.propiedades.get(&d).cloned().unwrap_or(0..0).any(|p| me.texto(t::PROPERTY, p, 1) == n)
+            || m.eventos.get(&d).cloned().unwrap_or(0..0).any(|p| me.texto(t::EVENT, p, 1) == n)
+            || m.hijos[d as usize].iter().any(|h| sin_aridad(me.texto(t::TYPEDEF, *h, 1)) == n)
+            || m.metodos_de(d).any(|f| me.texto(t::METHOD, f, 3) == n && choca(m.firma_metodo(f).map(|s| s.params.len())))
+    };
+
+    for (id, n) in pedidos.iter().filter(|p| p.0.starts_with("t@")) {
+        let Some(&d) = de_tipo.get(id) else { no.push((id.clone(), "ya no está en el programa".into())); continue };
+        let (viejo, p) = (me.texto(t::TYPEDEF, d, 1), m.padre[d as usize]);
+        let a = m.nom_def(d).aridad();
+        let motivo = if viejo.starts_with('<') {
+            Some("lo escribe el compilador y no tiene nombre en C#".to_string())
+        } else if let Some(e) = malo(n) {
+            Some(e)
+        } else if (1..=m.n_tipos()).any(|o| o != d && m.padre[o as usize] == p && m.nom_def(o).aridad() == a && (p != 0 || me.texto(t::TYPEDEF, o, 2) == me.texto(t::TYPEDEF, d, 2)) && sin_aridad(&x.final_(t::TYPEDEF, o, 1)).eq_ignore_ascii_case(n)) {
+            Some(format!("ya hay un tipo que se llama {n} en el mismo sitio"))
+        } else if p != 0 && declara(&x, &puestos, p, n, None) || declara(&x, &puestos, d, n, None) && sin_aridad(viejo) != n {
+            Some(format!("ya hay un miembro que se llama {n} en {}", completo(if p != 0 { p } else { d })))
+        } else { None };
+        match motivo {
+            Some(e) => no.push((id.clone(), e)),
+            None => { let s = format!("{n}{}", viejo.find('`').map_or("", |i| &viejo[i..])); x.r.insert((t::TYPEDEF, d, 1), s); }
+        }
+    }
+    let mut eventos: Vec<(String, &String)> = vec![];
+    for (id, n) in pedidos.iter().filter(|p| p.0.starts_with("k@")) {
+        let Some(&f) = de_campo.get(id) else { no.push((id.clone(), "ya no está en el programa".into())); continue };
+        let d = m.duenio_campo[f as usize];
+        let viejo = me.texto(t::FIELD, f, 1);
+        // Un evento sencillo guarda sus suscriptores en un campo que se llama igual: cambiar uno es cambiar el otro.
+        if let Some(e) = m.eventos.get(&d).cloned().unwrap_or(0..0).find(|e| me.texto(t::EVENT, *e, 1) == viejo) {
+            if let Some(a) = m.semantica.get(&(t::EVENT, e)).and_then(|v| v.first()) { eventos.push((ids.metodo[a.1 as usize].clone(), n)) }
+            continue;
+        }
+        let motivo = if viejo.starts_with('<') || viejo == "value__" { Some("lo escribe el compilador y no aparece en el código".into()) } else { malo(n) }
+            .or_else(|| cerca(&[d]).into_iter().find(|j| declara(&x, &puestos, *j, n, None)).map(|j| format!("ya hay algo que se llama {n} en {}", completo(j))));
+        if let Some(e) = motivo { no.push((id.clone(), e)); continue }
+        puestos.insert((d, n.clone()), None);
+        x.r.insert((t::FIELD, f, 1), n.clone());
+    }
+
+    let (n_met, n_prop) = (me.filas(t::METHOD), me.filas(t::PROPERTY));
+    let hay_metodos = !eventos.is_empty() || pedidos.keys().any(|k| k.starts_with("f@"));
+    let (explicita, mut u) = if hay_metodos { familias(m, &delegado) } else { (Default::default(), Conjuntos(vec![])) };
+    let mut hechos: HashMap<usize, String> = HashMap::new();
+    for (id, n) in eventos.iter().map(|x| (&x.0, x.1)).chain(pedidos.iter().filter(|p| p.0.starts_with("f@"))) {
+        let Some(&f) = de_metodo.get(id) else { no.push((id.clone(), "ya no está en el programa".into())); continue };
+        let viejo = me.texto(t::METHOD, f, 3);
+        let r = u.raiz(f as usize);
+        let grupo: Vec<u32> = (1..u.0.len()).filter(|k| u.raiz(*k) == r).map(|k| k as u32).collect();
+        let mets: Vec<u32> = grupo.iter().copied().filter(|k| *k <= n_met).collect();
+        let pes: Vec<(usize, u32)> = grupo.iter().filter(|k| **k > n_met).map(|k| k - n_met).map(|k| if k <= n_prop { (t::PROPERTY, k) } else { (t::EVENT, k - n_prop) }).collect();
+        // Quien lee o asigna una propiedad se llama como ella: `get_Total`.
+        let n = if pes.is_empty() { n.as_str() } else { sin_prefijo(n) };
+        let corto = if pes.is_empty() { viejo } else { sin_prefijo(viejo) };
+        let suyos: Vec<u32> = mets.iter().map(|f| m.duenio_metodo[*f as usize]).filter(|d| *d != 0).collect();
+        let args = pes.is_empty().then(|| m.firma_metodo(f).map_or(0, |s| s.params.len()));
+        let virtual_ = mets.iter().any(|f| me.celda(t::METHOD, *f, 2) & 0x40 != 0);
+        let alrededor = cerca(&suyos);
+        let indice = pes.iter().any(|(a, b)| *a == t::PROPERTY && m.firma_propiedad(*b).is_some_and(|f| !f.params.is_empty()));
+        // Un antepasado de fuera que ya lo declara lo seguirá llamando por el nombre de siempre.
+        let ajeno = || -> Option<String> {
+            let mut cola: Vec<Tipo> = alrededor.iter().filter(|j| suyos.iter().any(|s| linajes[*j].contains(s))).flat_map(|j| linajes[j].iter().flat_map(|b| { let i = m.info_def(*b); i.base.iter().chain(&i.interfaces).filter(|b| b.nom().is_none_or(|n| n.def == 0)).cloned().collect::<Vec<_>>() })).collect();
+            let (mut vistos, mut nadie) = (HashSet::new(), None);
+            while let Some(b) = cola.pop() {
+                let b = b.nom().map_or(b.clone(), |n| Tipo::N(n.clone(), sin_args()));
+                if vistos.len() > 5000 || !vistos.insert(b.clone()) { continue }
+                let nom = b.nom().map_or_else(|| "System.Object".into(), |n| n.completo().replace('/', "."));
+                let Some(i) = m.info(&b) else { nadie = Some(nom); continue };
+                if i.metodos.get(viejo).is_some_and(|v| i.clase == Clase::Interfaz || v.iter().any(|y| y.virtual_)) { return Some(format!("redefine {nom}.{corto}, que es de una biblioteca")) }
+                cola.extend(i.base.iter().chain(&i.interfaces).cloned());
+            }
+            // De lo que no se conoce solo se sabe que puede ser: hace falta que el método no abra ranura, o que cierre una.
+            nadie.filter(|_| virtual_ && mets.iter().any(|f| { let b = me.celda(t::METHOD, *f, 2); b & 0x100 == 0 && matches!(m.redefinido(*f), Err(false)) || b & 0x120 == 0x120 })).map(|q| format!("puede redefinir uno de {q}, que no está en el programa"))
+        };
+        let motivo = if viejo == ".ctor" {
+            Some("un constructor se llama como su clase: cambia el nombre de la clase".to_string())
+        } else if viejo == ".cctor" {
+            Some("el código que prepara la clase no tiene nombre en C#".into())
+        } else if viejo.starts_with("op_") && me.celda(t::METHOD, f, 2) & 0x800 != 0 {
+            Some("es un operador: C# lo escribe con su signo".into())
+        } else if indice {
+            Some("es un indizador: C# lo escribe this[…]".into())
+        } else if viejo.starts_with('<') || delegado(m.duenio_metodo[f as usize]) {
+            Some("lo escribe el compilador y no aparece en el código".into())
+        } else if mets.iter().any(|f| explicita.contains_key(f)) {
+            Some("implementa un miembro de una interfaz: cambia el de la interfaz".into())
+        } else if crate::clases::entrada(m) == f || viejo == "Main" {
+            Some("es por donde empieza el programa: en C# se llama Main".into())
+        } else if let Some(e) = malo(n) {
+            Some(e)
+        } else if POR_SU_NOMBRE.contains(&corto) || matches!(corto, "PrintMembers" | "EqualityContract") {
+            Some("C# lo busca por su nombre".into())
+        } else if hechos.get(&r).is_some_and(|p| p != n) {
+            Some(format!("es el mismo que otro al que has llamado {}", hechos[&r]))
+        } else if let Some(j) = alrededor.iter().find(|j| declara(&x, &puestos, **j, n, args)) {
+            Some(format!("ya hay algo que se llama {n} en {}", completo(*j)))
+        } else if virtual_ { ajeno() } else { None };
+        if let Some(e) = motivo { no.push((id.clone(), e)); continue }
+        hechos.insert(r, n.into());
+        for d in &suyos { puestos.insert((*d, n.to_string()), args); }
+        for (tb, p) in &pes {
+            let viejo = me.texto(*tb, *p, 1);
+            x.r.insert((*tb, *p, 1), n.to_string());
+            let d = mets.iter().find(|f| m.accesores.get(f).is_some_and(|a| (a.1, a.2) == (*tb, *p))).map_or(0, |f| m.duenio_metodo[*f as usize]);
+            if d == 0 { continue }
+            // El campo que hay detrás, por cuyo nombre se reconoce la propiedad automática o el evento sencillo.
+            for c in m.campos_de(d) {
+                let s = me.texto(t::FIELD, c, 1);
+                if *tb == t::PROPERTY && s == format!("<{viejo}>k__BackingField") { x.r.insert((t::FIELD, c, 1), format!("<{n}>k__BackingField")); }
+                if *tb == t::EVENT && s == viejo { x.r.insert((t::FIELD, c, 1), n.to_string()); }
+            }
+            // Los componentes de un registro son también los parámetros de su constructor, y del de los que lo heredan.
+            let registro = |d: u32| m.metodos_de(d).any(|f| matches!(me.texto(t::METHOD, f, 3), "<Clone>$" | "PrintMembers"));
+            for d in (1..=m.n_tipos()).filter(|j| *tb == t::PROPERTY && linajes[j].contains(&d) && registro(*j)) {
+                for f in m.metodos_de(d).filter(|f| matches!(me.texto(t::METHOD, *f, 3), ".ctor" | "Deconstruct")) {
+                    for q in me.rango(t::METHOD, f, 5, t::PARAM) { if me.texto(t::PARAM, q, 2) == viejo { x.r.insert((t::PARAM, q, 2), n.to_string()); } }
+                }
+            }
+        }
+        for f in &mets {
+            let p = m.accesores.get(f).filter(|_| !pes.is_empty()).and_then(|a| PREFIJOS.iter().find(|p| p.1 == a.0)).map_or("", |p| p.0);
+            x.r.insert((t::METHOD, *f, 3), format!("{p}{n}"));
+        }
+    }
+    // `Interfaz.Miembro`, con los nombres de ahora.
+    for (f, r) in explicita.iter().filter(|(_, r)| r.def != 0) {
+        if !x.r.contains_key(&(t::METHOD, r.def, 3)) { continue }
+        let nuevo = x.final_(t::METHOD, r.def, 3);
+        let con = |viejo: &str, n: &str| viejo.rsplit_once('.').map_or(format!("I.{n}"), |v| format!("{}.{n}", v.0));
+        x.r.insert((t::METHOD, *f, 3), con(me.texto(t::METHOD, *f, 3), &nuevo));
+        if let Some((_, tb, p)) = m.accesores.get(f).copied().filter(|a| matches!(a.1, t::PROPERTY | t::EVENT)) {
+            let viejo = me.texto(tb, p, 1).to_string();
+            let s = con(&viejo, sin_prefijo(&nuevo));
+            for c in m.campos_de(m.duenio_metodo[*f as usize]) { if me.texto(t::FIELD, c, 1) == format!("<{viejo}>k__BackingField") { x.r.insert((t::FIELD, c, 1), format!("<{s}>k__BackingField")); } }
+            x.r.insert((tb, p, 1), s);
+        }
+    }
+    citas(&mut x);
+    // Los atributos citan tipos y miembros por escrito, con el nombre que trae el archivo.
+    let mut miembros = HashMap::new();
+    for d in 1..=m.n_tipos() {
+        for (tb, v) in [(t::FIELD, m.campos_de(d).collect::<Vec<_>>()), (t::PROPERTY, m.propiedades.get(&d).cloned().unwrap_or(0..0).collect())] {
+            for f in v { if let Some(s) = x.r.get(&(tb, f, 1)) { miembros.entry((d, me.leido(tb, f, 1).to_string())).or_insert(s.clone()); } }
+        }
+    }
+    let leido = |d: u32| -> String {
+        let (mut v, mut p) = (vec![me.leido(t::TYPEDEF, d, 1)], d);
+        while m.padre[p as usize] != 0 { p = m.padre[p as usize]; v.push(me.leido(t::TYPEDEF, p, 1)) }
+        v.reverse();
+        let (ns, s) = (me.leido(t::TYPEDEF, p, 2), v.join("/"));
+        if ns.is_empty() { s } else { format!("{ns}.{s}") }
+    };
+    let tipos = (1..=m.n_tipos()).flat_map(|d| [(leido(d), d), (m.nom_def(d).completo(), d)]).collect();
+    no.sort();
+    (Plan { nuevos: x.r, tipos, miembros, cuantos: 0 }, no)
 }
