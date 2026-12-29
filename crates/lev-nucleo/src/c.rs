@@ -147,9 +147,13 @@ pub struct FuncionC {
 /// la vuelta al desbordar: se compila con `-fwrapv -fno-strict-aliasing`.
 /// Nombre del dato que hace de registro de estado de coma flotante. No puede ser el de nada del programa.
 pub const ESTADO_FP: &str = "estado_fp()";
-// Un dato del programa no conserva su nombre si aparece en este texto, aunque sea en un comentario: que tengan pocas palabras.
 // `leer_estado_fp`: en un procesador sin ese registro es una variable que las cuentas no cambian.
 pub const PRELUDIO: &str = include_str!("preludio.h");
+/// ¿Es `n` un identificador del preludio? Sus comentarios no cuentan.
+pub fn en_preludio(n: &str) -> bool {
+    let palabra = |t: &str| t.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == n);
+    PRELUDIO.split("/*").enumerate().any(|(k, t)| palabra(if k == 0 { t } else { t.split_once("*/").map_or("", |x| x.1) }))
+}
 
 fn numero(v: u64, t: Ty) -> String {
     match t {
