@@ -167,3 +167,30 @@ fn la_consola_pregunta_y_exporta() {
     let j: serde_json::Value = serde_json::from_str(&exportar(g, Formato::Json)).unwrap();
     assert_eq!((j["nodos"].as_array().unwrap().len(), j["relaciones"].as_array().unwrap().len()), (g.nodos.len(), g.aristas.len()));
 }
+
+#[test]
+fn net_y_su_biblioteca_se_enlazan() {
+    let Some(sdk) = std::env::var_os("LEVIATHAN_DOTNET").map(PathBuf::from).filter(|p| p.join("dotnet").is_file()) else { return eprintln!("sin .NET: no se prueba P/Invoke") };
+    let en = |d: &str, n: &str| std::fs::read_dir(sdk.join(d)).unwrap().flatten().map(|e| e.path().join(n)).filter(|p| p.is_file()).max().unwrap_or_else(|| panic!("falta {n}"));
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path().join("app");
+    std::fs::create_dir(&d).unwrap();
+    corre(Command::new(sdk.join("dotnet")).env("DOTNET_CLI_TELEMETRY_OPTOUT", "1").env("DOTNET_CLI_HOME", t.path()).arg(en("sdk", "Roslyn/bincore/csc.dll"))
+        .args(["-noconfig", "-nostdlib", "-nologo", "-target:library", "-optimize"]).arg(format!("-r:{}", en("shared/Microsoft.NETCore.App", "System.Private.CoreLib.dll").display()))
+        .arg(format!("-out:{}", d.join("Caja.dll").display())).arg(fuente("grafo/Caja.cs")));
+    corre(Command::new("gcc").args(["-O2", "-w", "-s", "-shared", "-fPIC", "-o"]).arg(d.join("libcaja.so")).arg(fuente("grafo/caja.c")));
+    let a = abrir(&d, &t.path().join("salida"));
+    let g = a.grafo().unwrap();
+    let nativa = |n: &str| g.buscar(n).into_iter().find(|x| { let x = &g.nodos[*x as usize]; x.nombre == n && x.clase == Clase::Funcion && x.dir().is_some() }).unwrap_or_else(|| panic!("no está {n}"));
+    let gestionada = |n: &str| match g.buscar(n)[..] { [x] => x, ref v => panic!("{n}: {:?}", v.iter().map(|x| g.id(*x)).collect::<Vec<_>>()) };
+    let (pagar, recibo) = (gestionada("Caja.Pagar"), gestionada("Caja.Recibo"));
+    // `Abrir` tiene otro nombre al otro lado: lo dice su `EntryPoint`.
+    for n in ["cobrar", "caja_abrir"] {
+        let c = g.camino(pagar, nativa(n)).unwrap_or_else(|| panic!("no hay camino a {n}"));
+        assert!(c.iter().any(|p| p.que == Relacion::Enlaza) && c.iter().all(|p| p.certeza == Certeza::Segura), "{c:?}");
+        assert!(g.quien_llama(nativa(n)).iter().any(|u| u.quien == pagar), "{n}");
+        assert!(g.camino(recibo, nativa(n)).is_none());
+    }
+    // Lo que no está no se enlaza con nada.
+    assert_eq!(g.aristas.iter().filter(|a| a.que == Relacion::Enlaza).count(), 2);
+}

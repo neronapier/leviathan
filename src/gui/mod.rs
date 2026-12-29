@@ -3,6 +3,7 @@
 mod codigo;
 mod correcciones;
 mod datos;
+mod grafo;
 mod paneles;
 pub mod tema;
 pub use codigo::reservada;
@@ -30,6 +31,19 @@ enum Lista {
     Cadenas,
     Secciones,
 }
+/// Un sitio al que se puede volver.
+#[derive(Clone, PartialEq)]
+struct Lugar {
+    doc: usize,
+    donde: Donde,
+    /// Id del objeto cuyas referencias se miraban, si no es el del sitio.
+    foco: Option<String>,
+}
+#[derive(Clone, PartialEq)]
+enum Donde {
+    Funcion(usize),
+    Archivo(usize, Option<usize>),
+}
 #[derive(PartialEq, Clone, Copy)]
 enum Detalle {
     Evidencia,
@@ -42,6 +56,9 @@ enum Dialogo {
     Renombrar { objetivo: Objetivo, texto: String, error: Option<String> },
     Firma { dir: u64, texto: String, error: Option<String> },
     Comentar { dir: u64, texto: String, error: Option<String> },
+    Dato { dir: u64, texto: String, error: Option<String> },
+    /// `antes`: la que se cambia, si ya existía.
+    Estructura { antes: Option<String>, texto: String, error: Option<String> },
     Bruto { ruta: PathBuf, maquina: Maquina, base: String, error: Option<String> },
     Atajos,
 }
@@ -50,6 +67,7 @@ enum Aviso {
     AbrirBruto(PathBuf),
     Exportar(PathBuf),
     ExportarProyecto(PathBuf),
+    ExportarGrafo(PathBuf),
     Listo(correcciones::Origen, Result<Abierto>),
 }
 struct Tarea {
@@ -83,8 +101,11 @@ pub struct App {
     filtrados: ((usize, usize, String), Vec<usize>),
     /// Imagen del recurso abierto, ya en la tarjeta gráfica; `None` si no se puede dibujar.
     dibujo: (PathBuf, Option<egui::TextureHandle>),
-    historial: Vec<(usize, usize)>,
+    historial: Vec<Lugar>,
     pos: usize,
+    mapa: grafo::Mapa,
+    /// Se ve el grafo en lugar del desensamblado.
+    en_grafo: bool,
     lista: Lista,
     detalle: Detalle,
     filtro: String,
@@ -166,9 +187,13 @@ impl App {
         let pref = std::fs::read(base.join("preferencias.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self {
             vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
-            ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
+            ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, mapa: Default::default(), en_grafo: false, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
             busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], origenes: Default::default(), tx, rx, base, pref,
         }
+    }
+    /// De las posiciones del dibujo del grafo a las de la ventana.
+    pub fn escena(&self) -> egui::emath::TSTransform {
+        self.mapa.escala
     }
     pub fn ocupada(&self) -> bool {
         self.tarea.is_some()
@@ -241,6 +266,10 @@ impl App {
                         Err(e) => self.error = Some(format!("No se pudo exportar a {}: {e}", p.display())),
                     }
                 }
+                Aviso::ExportarGrafo(p) => match self.exportar_grafo(&p) {
+                    Ok(()) => self.consola.push((false, format!("Grafo exportado a {}", p.display()))),
+                    Err(e) => self.error = Some(format!("No se pudo exportar el grafo a {}: {e}", p.display())),
+                },
                 Aviso::Listo(origen, r) => {
                     let Some(tarea) = self.tarea.take() else { continue };
                     let (t, cancelado) = (tarea.inicio.elapsed().as_secs_f32(), tarea.ctl.cancelar.load(Relaxed));
@@ -254,6 +283,8 @@ impl App {
                             self.consola.extend(avisos.into_iter().map(|a| (true, a)));
                             self.recordar(&origen.ruta);
                             let sitio = tarea.correccion.and_then(|_| self.sitio());
+                            let foco = self.mapa.foco.take().map(|f| f.id);
+                            self.mapa.olvidar();
                             let sigue = self.cola.iter().any(|x| x.2.is_some());
                             let mut primero = None;
                             for d in docs {
@@ -274,6 +305,7 @@ impl App {
                             }
                             if let (Some(s), Some(de)) = (sitio, tarea.correccion) {
                                 self.volver(s);
+                                if let Some(id) = foco { self.recuperar_foco(&id) }
                                 self.contar(de);
                             } else if let Some(i) = primero {
                                 self.elegir_doc(i);
@@ -313,9 +345,8 @@ impl App {
     fn elegir_doc(&mut self, i: usize) {
         self.doc = i;
         (self.funcion, self.archivo, self.abierta, self.linea, self.instr, self.palabra) = (None, None, None, None, None, None);
-        (self.hallazgos, self.nivel) = (None, None);
-        self.filtro.clear();
         self.lista = Lista::Funciones;
+        self.soltar();
         let Some(v) = self.vista() else { return };
         if let Some(p) = v.programa() {
             let ini = ["main", "WinMain", "_main", "entry", "_start"].iter().find_map(|n| p.funciones.iter().position(|f| f.nombre == *n));
@@ -335,14 +366,64 @@ impl App {
         }
     }
 
+    /// Al cambiar de documento, lo que se buscaba en el otro ya no vale.
+    fn soltar(&mut self) {
+        (self.hallazgos, self.nivel, self.mapa.foco) = (None, None, None);
+        self.filtro.clear();
+        self.mapa.olvidar();
+    }
+    /// Dónde se está, para poder volver.
+    fn lugar(&self) -> Option<Lugar> {
+        let donde = match (self.funcion, self.archivo) {
+            (Some(f), _) => Donde::Funcion(f),
+            (_, Some(k)) => Donde::Archivo(k, self.linea),
+            _ => return None,
+        };
+        Some(Lugar { doc: self.doc, donde, foco: self.mapa.foco.as_ref().map(|f| f.id.clone()) })
+    }
+    fn apuntar(&mut self, l: Lugar) {
+        if let Some(x) = self.historial.get_mut(self.pos) {
+            if *x == l { return }
+            // El mismo sitio, con más detalle: no es un paso más.
+            if x.doc == l.doc && x.donde == l.donde && x.foco.is_none() { *x = l; return }
+        }
+        self.historial.truncate(self.pos + 1);
+        self.historial.push(l);
+        self.pos = self.historial.len() - 1;
+    }
+    /// Abre un sitio sin tocar el historial.
+    fn llegar(&mut self, l: Lugar) {
+        if l.doc >= self.vistas.len() { return }
+        if l.doc != self.doc {
+            self.doc = l.doc;
+            self.lista = Lista::Funciones;
+            self.soltar();
+        }
+        match l.donde {
+            Donde::Funcion(f) => {
+                if self.funcion == Some(f) && self.archivo.is_none() { self.ir_lista = true } else { self.mostrar(l.doc, f) }
+            }
+            Donde::Archivo(k, linea) => {
+                self.funcion = None;
+                self.abrir_archivo(k);
+                if let Some(i) = linea {
+                    self.marcar_linea(i);
+                    self.ir_linea = Some(i);
+                }
+            }
+        }
+        match l.foco { Some(id) => self.recuperar_foco(&id), None => self.seguir() }
+    }
     /// Abre una función y la añade al historial.
     fn ir_a(&mut self, doc: usize, f: usize) {
-        if self.historial.get(self.pos) != Some(&(doc, f)) {
-            self.historial.truncate(self.pos + 1);
-            self.historial.push((doc, f));
-            self.pos = self.historial.len() - 1;
-        }
+        self.apuntar(Lugar { doc, donde: Donde::Funcion(f), foco: None });
         self.mostrar(doc, f);
+        self.seguir();
+    }
+    /// Abre un archivo y lo añade al historial.
+    fn ir_a_archivo(&mut self, k: usize) {
+        self.apuntar(Lugar { doc: self.doc, donde: Donde::Archivo(k, None), foco: None });
+        self.abrir_archivo(k);
     }
     fn mostrar(&mut self, doc: usize, f: usize) {
         self.doc = doc;
@@ -355,9 +436,9 @@ impl App {
         self.abierta = self.funcion.and_then(|f| self.vista().map(|v| Rc::new(v.abrir(f))));
     }
     fn mover_historial(&mut self, paso: isize) {
-        if let Some(&(d, f)) = self.pos.checked_add_signed(paso).and_then(|p| self.historial.get(p)) {
+        if let Some(l) = self.pos.checked_add_signed(paso).and_then(|p| self.historial.get(p)).cloned() {
             self.pos = self.pos.saturating_add_signed(paso);
-            self.mostrar(d, f);
+            self.llegar(l);
         }
     }
     fn abrir_archivo(&mut self, k: usize) {
@@ -369,6 +450,7 @@ impl App {
         (self.linea, self.palabra, self.ir_linea) = (None, None, Some(0));
         let dirs = vec![vec![]; lineas.len()];
         self.abierta = Some(Rc::new(Abierta::nueva(lineas, dirs)));
+        self.seguir();
     }
 
     /// Va a una dirección (0x...) o a un símbolo por su nombre.
@@ -493,6 +575,19 @@ impl App {
         });
     }
 
+    fn pedir_exportar_grafo(&self, ctx: &egui::Context) {
+        let Some(v) = self.vista() else { return };
+        let (tx, ctx, n) = (self.tx.clone(), ctx.clone(), format!("{}.graphml", v.doc.nombre));
+        std::thread::spawn(move || {
+            let d = rfd::FileDialog::new().set_title("Exportar grafo").set_file_name(n);
+            // El último es el del nombre propuesto: va el primero.
+            if let Some(p) = lev_comun::grafo::Formato::TODOS.iter().rev().fold(d, |d, f| d.add_filter(f.descripcion(), &[f.extension()])).save_file() {
+                let _ = tx.send(Aviso::ExportarGrafo(p));
+                ctx.request_repaint();
+            }
+        });
+    }
+
     fn pedir_renombrar(&mut self) {
         let (Some(f), Some(v)) = (self.funcion, self.vista()) else { return };
         let w = self.palabra.clone().unwrap_or_else(|| v.programa().map_or(String::new(), |p| v.nombre(&p.funciones[f])));
@@ -548,6 +643,16 @@ impl App {
         if k(M::NONE, Key::Y) {
             self.pedir_firma();
         }
+        if k(M::NONE, Key::X) {
+            self.ver_referencias();
+        }
+        if k(M::NONE, Key::T) {
+            self.pedir_estructura();
+        }
+        // Con el foco del teclado en un control, el espacio lo pulsa.
+        if ctx.memory(|m| m.focused().is_none()) && self.hay_grafo() && k(M::NONE, Key::Space) {
+            self.en_grafo ^= true;
+        }
         if k(M::NONE, Key::Semicolon) {
             self.pedir_comentario();
         }
@@ -576,6 +681,11 @@ impl App {
         let d = self.abierta.as_ref().and_then(|a| a.dirs.get(i)?.first().copied());
         if let (Some(d), Some(f), Some(p)) = (d, self.funcion, self.vista().and_then(|v| v.programa())) {
             self.ir_instr = p.funciones[f].instrucciones.iter().position(|x| x.dir == d);
+        }
+        // En un archivo, la línea dice en qué función se está.
+        if self.archivo.is_some() {
+            self.palabra = None;
+            self.seguir();
         }
     }
 
@@ -772,6 +882,48 @@ mod tests {
         let n = antes.lines().count();
         let mal = (0..n).filter(|i| antes.lines().nth(*i).unwrap().contains("acumulado") != quien(&b, *i)).count();
         assert!(mal == 0, "el nombre ha ido a otra variable:\n{antes}\n---\n{}", b.vistas[0].abrir(f).lineas.join("\n"));
+    }
+
+    /// Una función a la que llaman todas, en un programa de miles: ni la lista ni el dibujo pueden notarlo.
+    #[test]
+    fn grafo_enorme_fluido() {
+        use lev_comun::grafo::{unir, Certeza, Clase, Fuente, Obra, Relacion};
+        let d = tempfile::tempdir().unwrap();
+        let p = programa();
+        let (base, total) = (p.funciones[0].dir, 60_000u64);
+        let mut o = Obra::default();
+        let ids: Vec<_> = (0..total).map(|k| {
+            let dir = p.funciones.get(k as usize).map_or(base + 0x100_0000 + k * 16, |f| f.dir);
+            o.nodo(Clase::Funcion, &format!("f@{dir:x}"), &format!("funcion_{k}"))
+        }).collect();
+        for k in 1..total {
+            o.une(ids[k as usize], Relacion::Llama, ids[0], if k % 3 == 0 { Certeza::Deducida } else { Certeza::Segura }, Fuente::Codigo);
+            o.une(ids[k as usize], Relacion::Llama, ids[(k * 7919 % total) as usize], Certeza::Segura, Fuente::Codigo);
+        }
+        let grafo = Box::new(unir(vec![("prueba.exe".into(), o)]));
+        let mut a = app(p, d.path());
+        a.vistas.push(Vista::nueva(Documento {
+            nombre: "Proyecto".into(), origen: "prueba.exe".into(), dir: d.path().join("proyecto"), ficha: crate::ficha::de_proyecto(),
+            contenido: Contenido::Proyecto { proyecto: Default::default(), programas: vec![d.path().into()], grafo },
+        }));
+        a.elegir_doc(0);
+        a.ir_a(0, 0);
+        a.detalle = Detalle::Referencias;
+        a.mapa.saltos = 3;
+        let mut h = Harness::builder().with_size([1440.0, 900.0]).build_ui_state(|ui, a: &mut App| { tema::instalar(ui.ctx()); a.pintar(ui) }, a);
+        let tope = if cfg!(debug_assertions) { 400 } else { 33 };
+        for grafo in [false, true] {
+            h.state_mut().en_grafo = grafo;
+            h.run_steps(2);
+            let mide = |h: &mut Harness<App>| { let t = Instant::now(); h.run_steps(1); t.elapsed().as_millis() };
+            let ms = (0..10).map(|_| mide(&mut h)).min().unwrap();
+            // Pasar a otra función rehace la lista y el dibujo.
+            let cambio = (0..6).map(|k| { h.state_mut().ir_a(0, (k + 1) % 2); mide(&mut h) }).skip(1).step_by(2).min().unwrap();
+            println!("{total} funciones, grafo {grafo}: {ms} ms por fotograma, {cambio} ms al cambiar de función");
+            assert!(ms < tope && cambio < 3 * tope, "{ms} y {cambio} ms");
+        }
+        let (v, _) = h.state().mapa.visibles();
+        assert!(v > 20 && v <= 1 + 6 * 14, "{v} nodos dibujados");
     }
 
     /// Un programa con decenas de miles de funciones debe seguir respondiendo al instante.

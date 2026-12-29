@@ -130,6 +130,10 @@ impl Grafo {
     }
     /// Lo que rodea a un nodo hasta `saltos` relaciones, sin pasar de `tope` nodos. Primero lo más cercano y lo más usado.
     pub fn vecindad(&self, centro: u32, saltos: u32, tope: usize, vale: impl Fn(&Arista) -> bool) -> Vecindad {
+        self.vecindad_por_lados(centro, saltos, tope, usize::MAX, vale)
+    }
+    /// Lo mismo, sin más de `lado` nodos a cada distancia: lo que cabe en una columna de un dibujo.
+    pub fn vecindad_por_lados(&self, centro: u32, saltos: u32, tope: usize, lado: usize, vale: impl Fn(&Arista) -> bool) -> Vecindad {
         if centro as usize >= self.nodos.len() { return Vecindad::default() }
         let mut dist: FxHashMap<u32, i32> = FxHashMap::from_iter([(centro, 0)]);
         let mut v = Vecindad { nodos: vec![(centro, 0)], ..Default::default() };
@@ -144,7 +148,7 @@ impl Grafo {
             }
             let hueco = tope.saturating_sub(v.nodos.len());
             lados.iter_mut().for_each(|l| l.sort_by_key(|x| (Reverse(x.0), x.1)));
-            let (a, b) = (lados[0].len(), lados[1].len());
+            let (a, b) = (lados[0].len().min(lado), lados[1].len().min(lado));
             let na = a.min((hueco / 2).max(hueco.saturating_sub(b)));
             let nb = b.min(hueco - na);
             capa.clear();

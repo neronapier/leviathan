@@ -1,5 +1,5 @@
 //! Preguntas al grafo del programa desde la consola, y lo que se exporta de él.
-use lev_comun::grafo::{exportar, Arista, Certeza, Formato, Grafo, Relacion, Uso, NADA};
+use lev_comun::grafo::{exportar, Arista, Certeza, Clase, Formato, Grafo, Relacion, Uso, NADA};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -64,7 +64,18 @@ pub fn describir(g: &Grafo, n: u32) -> String {
     r
 }
 fn uno(g: &Grafo, t: &str) -> Result<u32, String> {
-    match g.buscar(t)[..] {
+    elegir(g, t, |_| false)
+}
+/// Quien llama o es llamado: una cadena que diga lo mismo no estorba.
+fn funcion(g: &Grafo, t: &str) -> Result<u32, String> {
+    elegir(g, t, |c| matches!(c, Clase::Funcion | Clase::Importacion))
+}
+fn elegir(g: &Grafo, t: &str, mejor: impl Fn(Clase) -> bool) -> Result<u32, String> {
+    let mut v = g.buscar(t);
+    // `main.main` se escribe `main_main` en el C.
+    if v.is_empty() { v = g.buscar(&crate::modelo::sanear(t)) }
+    if v.len() > 1 && let [n] = v.iter().copied().filter(|n| mejor(g.nodos[*n as usize].clase)).collect::<Vec<_>>()[..] { return Ok(n) }
+    match v[..] {
         [] => Err(format!("No hay nada que se llame {t}.")),
         [n] => Ok(n),
         ref v => {
@@ -100,12 +111,12 @@ pub fn responder(g: &Grafo, p: &Pregunta) -> Result<Respuesta, String> {
         if v.len() > p.tope { let _ = writeln!(r, "  … y {} más", v.len() - p.tope); }
         return Ok(Respuesta { texto: r, nodos: v });
     }
-    if let Some(t) = &p.quien_llama { let n = uno(g, t)?; return Ok(usos("Llaman a", n, g.quien_llama(n))) }
-    if let Some(t) = &p.llama { let n = uno(g, t)?; return Ok(usos("Llamadas de", n, g.a_quien_llama(n))) }
+    if let Some(t) = &p.quien_llama { let n = funcion(g, t)?; return Ok(usos("Llaman a", n, g.quien_llama(n))) }
+    if let Some(t) = &p.llama { let n = funcion(g, t)?; return Ok(usos("Llamadas de", n, g.a_quien_llama(n))) }
     if let Some(t) = &p.quien_usa { let n = uno(g, t)?; return Ok(usos("Usan", n, g.quien_usa(n))) }
     if let Some(t) = &p.usa { let n = uno(g, t)?; return Ok(usos("Lo que usa", n, g.que_usa(n))) }
     if let Some([de, a]) = p.camino.as_deref() {
-        let (de, a) = (uno(g, de)?, uno(g, a)?);
+        let (de, a) = (funcion(g, de)?, funcion(g, a)?);
         let c = if p.solo_seguras { g.camino_seguro(de, a) } else { g.camino(de, a) };
         let Some(c) = c else { return Ok(Respuesta { texto: format!("No se conoce ningún camino de llamadas de {} a {}.\n", describir(g, de), describir(g, a)), nodos: vec![de, a] }) };
         let mut t = format!("{}\n", describir(g, de));
@@ -126,7 +137,7 @@ pub fn responder(g: &Grafo, p: &Pregunta) -> Result<Respuesta, String> {
     }
     // Sin pregunta, el resumen.
     let mut t = String::from("Se conoce:\n");
-    for c in lev_comun::grafo::Clase::TODAS {
+    for c in Clase::TODAS {
         let n = g.nodos.iter().filter(|x| x.clase == *c).count();
         if n > 0 { let _ = writeln!(t, "  {n:>8} {}", c.clave()); }
     }
@@ -157,4 +168,22 @@ pub fn consultar(g: &Grafo, p: &Pregunta) -> Result<String, String> {
         let _ = writeln!(r.texto, "Guardado en {}: {} nodos y {} relaciones", a.display(), g.nodos.len(), g.aristas.len());
     }
     Ok(r.texto)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lev_comun::grafo::{Fuente, Obra};
+    #[test]
+    fn una_cadena_no_estorba_a_la_funcion() {
+        let mut o = Obra::default();
+        let (a, b) = (o.nodo(Clase::Funcion, "f@10", "main_main"), o.nodo(Clase::Funcion, "f@20", "abrir"));
+        o.nodo(Clase::Cadena, "s@30", "abrir");
+        o.une(a, Relacion::Llama, b, Certeza::Segura, Fuente::Codigo);
+        let g = o.acabar();
+        let r = consultar(&g, &Pregunta { camino: Some(vec!["main.main".into(), "abrir".into()]), ..Default::default() }).unwrap();
+        assert!(r.contains("f@20"), "{r}");
+        // Quién usa «abrir» sí puede ser una u otra.
+        assert!(consultar(&g, &Pregunta { quien_usa: Some("abrir".into()), ..Default::default() }).is_err());
+    }
 }
