@@ -421,6 +421,8 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     let mut sin_vuelta = false;
     // Código que sigue en línea recta a una llamada desconocida -> esa llamada.
     let mut tras: FxHashMap<u64, u64> = FxHashMap::default();
+    // Constantes que ARM de 32 bits guarda entre el código, detrás de donde acaba el flujo.
+    let mut literales: FxHashSet<u64> = FxHashSet::default();
     loop {
         let Some(d) = pend.pop() else {
             let Some(o) = dudosos.pop() else { break };
@@ -439,6 +441,9 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         if tablas.datos.contains(&d) {
             return Err(no_es(format!("el flujo llega a una tabla de datos en 0x{d:x}")));
         }
+        if tras.contains_key(&d) && literales.contains(&(d & !1)) {
+            return Err(no_es(format!("el flujo llega a una constante en 0x{d:x}")));
+        }
         // Una entrada supuesta que cae a mitad de una instrucción ya vista no es de la tabla.
         if origen.is_some() && instr.range(..d).next_back().is_some_and(|(a, i): (&u64, &Instr)| a + i.len() as u64 > d) {
             return Err(no_es(format!("el flujo llega a mitad de una instrucción en 0x{d:x}")));
@@ -449,6 +454,9 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
             NoTraducida::SinSemantica(texto) => Fallo { texto, entrada: origen, llamada: None },
         })?;
         limpia = limpia.max(i.limpia());
+        if conv.arq == Arq::Arm32 {
+            literales.extend(ps.iter().flat_map(|p| &p.efectos).filter_map(|x| if let Efecto::Leer { dir, .. } = x { g.constante(*dir) } else { None }));
+        }
         for (k, p) in ps.into_iter().enumerate() {
             let mut destinos = vec![];
             match &p.fin {
