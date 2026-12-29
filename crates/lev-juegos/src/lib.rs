@@ -3,10 +3,17 @@
 #![forbid(unsafe_code)]
 
 mod arbol;
+mod catalogo;
+mod cocos;
+mod cry;
 mod deteccion;
 pub mod gamemaker;
 pub mod godot;
+mod guiones;
+pub mod kraken;
 pub mod renpy;
+pub mod rpgmaker;
+mod source;
 pub mod unity;
 pub mod unreal;
 mod util;
@@ -37,13 +44,14 @@ impl Informe {
 /// Abre todos los contenedores reconocidos y entrega cada archivo a `salida`, siempre en el mismo orden.
 pub fn extraer(a: &dyn Arbol, salida: &mut dyn FnMut(Extraido)) -> Informe {
     let mut inf = Informe::default();
-    if detectar(a).iter().any(|d| d.motor == Motor::RpgMaker && !d.cifrado.is_empty()) {
-        inf.nota("RPG Maker: hay recursos cifrados por el motor, que no se abren");
-    }
     unity::extraer(a, &mut inf, salida);
     godot::extraer(a, &mut inf, salida);
     renpy::extraer(a, &mut inf, salida);
     unreal::extraer(a, &mut inf, salida);
     gamemaker::extraer(a, &mut inf, salida);
+    rpgmaker::extraer(a, &mut inf, salida);
+    cocos::extraer(a, &mut inf, salida);
+    source::extraer(a, &mut inf, salida);
+    cry::extraer(a, &mut inf, salida);
     inf
 }

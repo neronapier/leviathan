@@ -8,14 +8,15 @@ use rayon::prelude::*;
 use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
 
 const FUENTE: &str = include_str!("comun/propio.c");
+const SOLAPES: &str = include_str!("comun/solapes.c");
 /// Mutantes que se prueban por función. Se sabe que escapa leer un elemento antes o después de una tabla (`busca`): solo se
 /// nota si ese vecino vale lo que se busca, y las lecturas que hace solo el C no se siguen.
 const MUTANTES: usize = 24;
 const CASOS: u64 = 200;
 
-fn compilar(destino: &[&str], optimiza: &str) -> tempfile::TempDir {
+fn compilar(fuente: &str, destino: &[&str], optimiza: &str) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
-    std::fs::write(d.path().join("p.c"), FUENTE).unwrap();
+    std::fs::write(d.path().join("p.c"), fuente).unwrap();
     let r = std::process::Command::new("clang").current_dir(d.path()).args(destino)
         .args([optimiza, "-nostdlib", "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-vectorize", "-fno-slp-vectorize", "-fuse-ld=lld", "-o", "p", "p.c"]).output().expect("hace falta clang");
     assert!(r.status.success(), "{destino:?}: {}", String::from_utf8_lossy(&r.stderr));
@@ -24,8 +25,11 @@ fn compilar(destino: &[&str], optimiza: &str) -> tempfile::TempDir {
 
 /// `exentas`: funciones que con razón se quedan en N1, siempre o solo con `-O0`.
 fn comprueba(destino: &[&str], exentas: &[&str]) {
+    comprueba_con(FUENTE, MUTANTES, destino, exentas)
+}
+fn comprueba_con(fuente: &str, mutantes: usize, destino: &[&str], exentas: &[&str]) {
     for optimiza in ["-O2", "-O0"] {
-        let dir = compilar(destino, optimiza);
+        let dir = compilar(fuente, destino, optimiza);
         let p = Prog::abrir(dir.path().join("p").to_str().unwrap());
         let dirs: Vec<u64> = p.func.keys().copied().filter(|d| p.codigo(*d).is_some()).collect();
         estabilizar(&p, &dirs, |d| p.func[&d].clone(), &p.firmas, &p.exigidos);
@@ -44,7 +48,7 @@ fn comprueba(destino: &[&str], exentas: &[&str]) {
             }
             let n = (0..).take_while(|n| mutante(&c, *n).is_some()).count();
             let mut cazados = 0;
-            for k in (0..n.min(MUTANTES)).map(|k| k * n / n.min(MUTANTES)) {
+            for k in (0..n.min(mutantes)).map(|k| k * n / n.min(mutantes)) {
                 let (g, cambio) = mutante(&c, k as i64).unwrap();
                 let r = comparar(&p, *d, &f, &g, CASOS);
                 if r.dif.is_some() {
@@ -66,7 +70,7 @@ fn comprueba(destino: &[&str], exentas: &[&str]) {
         println!("{que}: {} funciones, {n2} en N2, {cazados} mutantes detectados, {escapan} escapan", r.len());
         let faltan: Vec<_> = r.iter().filter(|x| x.1.is_some()).inspect(|x| println!("  N1 {}: {}", x.0, x.1.as_ref().unwrap())).map(|x| x.0.as_str()).collect();
         let nombres: BTreeSet<&str> = r.iter().map(|x| x.0.as_str()).collect();
-        for n in FUENTE.lines().filter_map(|l| l.strip_prefix("N ")).filter_map(|l| l.split('(').next()?.split([' ', '*']).next_back()) {
+        for n in fuente.lines().filter_map(|l| l.strip_prefix("N ")).filter_map(|l| l.split('(').next()?.split([' ', '*']).next_back()) {
             assert!(nombres.contains(n), "{que}: no se ha encontrado {n}");
         }
         let sobran: Vec<_> = faltan.iter().filter(|n| !exentas.contains(n) && !(optimiza == "-O0" && exentas.contains(&format!("{n} -O0").as_str()))).collect();
@@ -138,4 +142,23 @@ fn ppc64() {
 #[test]
 fn ppc64le() {
     comprueba(&[&["--target=powerpc64le-linux-gnu"], &TABLAS[..]].concat(), &[&COMUNES[..], &F0, &["hash"]].concat());
+}
+/// Todas las alteraciones de unos bucles que copian entre punteros que pueden solaparse, uno a uno o por bloques. Los que
+/// desenrolla LLVM se quedan en N1 en algunas: su resto de vueltas no llega a probarse en la frontera.
+const DESENROLLADOS: [&str; 7] = ["_start", "copia", "copia8", "copia4", "suma1", "mezcla", "atras"];
+#[test]
+fn solapes_x86_64() {
+    comprueba_con(SOLAPES, usize::MAX, &["--target=x86_64-linux-gnu"], &DESENROLLADOS);
+}
+#[test]
+fn solapes_x86_32() {
+    comprueba_con(SOLAPES, usize::MAX, &["--target=i686-linux-gnu"], &DESENROLLADOS);
+}
+#[test]
+fn solapes_arm64() {
+    comprueba_con(SOLAPES, usize::MAX, &["--target=aarch64-linux-gnu"], &DESENROLLADOS);
+}
+#[test]
+fn solapes_riscv64() {
+    comprueba_con(SOLAPES, usize::MAX, &["--target=riscv64-linux-gnu", "-march=rv64gc", "-mabi=lp64d"], &["_start", "copia", "atras"]);
 }
