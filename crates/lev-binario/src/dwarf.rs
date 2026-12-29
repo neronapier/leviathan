@@ -1,12 +1,12 @@
 //! DWARF 2 a 5 con `gimli`. Las unidades se leen en paralelo y se juntan en orden.
 
 use crate::depuracion::*;
-use gimli::{AttributeValue as V, DebuggingInformationEntry, Dwarf, EndianSlice, Expression, LittleEndian, Operation, Reader, Unit, UnitOffset, constants as k};
+use gimli::{AttributeValue as V, DebuggingInformationEntry, Dwarf, EndianSlice, Expression, Operation, Reader, RunTimeEndian, Unit, UnitOffset, constants as k};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 
-type R<'a> = EndianSlice<'a, LittleEndian>;
+type R<'a> = EndianSlice<'a, RunTimeEndian>;
 type Die<'a> = DebuggingInformationEntry<R<'a>>;
 
 #[derive(Default)]
@@ -48,13 +48,14 @@ enum Marco {
     Funcion(usize),
 }
 
-pub fn leer(secs: &FxHashMap<&'static str, Cow<[u8]>>) -> Option<Depuracion> {
+pub fn leer(secs: &FxHashMap<&'static str, Cow<[u8]>>, mayor: bool) -> Option<Depuracion> {
     if secs.get("debug_info").is_none_or(|s| s.is_empty()) {
         return None;
     }
+    let orden = if mayor { RunTimeEndian::Big } else { RunTimeEndian::Little };
     let dw = Dwarf::load(|id| {
         let d = secs.get(id.name().trim_start_matches('.')).map_or(&[][..], |d| &d[..]);
-        Ok::<_, ()>(EndianSlice::new(d, LittleEndian))
+        Ok::<_, ()>(EndianSlice::new(d, orden))
     })
     .ok()?;
     let mut notas = vec![];

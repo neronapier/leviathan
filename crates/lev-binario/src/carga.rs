@@ -37,6 +37,8 @@ pub struct Carga<'a> {
     /// Zonas ejecutables que son datos y no código.
     pub no_codigo: Vec<(u64, u64)>,
     pub got: Option<u64>,
+    /// Inicios de función de ARM que no dicen si son de A32 o de Thumb.
+    pub sin_modo: Vec<u64>,
     /// Rangos que declaran los datos de excepciones.
     pub rangos: Vec<Rango>,
     /// `.eh_frame` (dirección, longitud).
@@ -129,7 +131,7 @@ impl<'a> Carga<'a> {
 
     pub fn escribir_puntero(&mut self, dir: u64, v: u64) -> bool {
         let n = self.bin.arquitectura.bytes_puntero();
-        self.escribir(dir, &v.to_le_bytes()[..n])
+        if self.bin.mayor { self.escribir(dir, &v.to_be_bytes()[8 - n..]) } else { self.escribir(dir, &v.to_le_bytes()[..n]) }
     }
 
     pub fn semilla(&mut self, dir: u64, fin: Option<u64>, origen: Origen) {

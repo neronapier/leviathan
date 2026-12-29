@@ -41,12 +41,13 @@ pub fn buscar(c: &mut Carga, exhaustivo: bool) {
     aterrizajes.dedup();
     let externas: FxHashSet<u64> = c.bin.importaciones.iter().filter(|i| no_vuelve(&c.bin, i)).filter_map(|i| i.trampolin).collect();
     let ranuras = c.bin.importaciones.iter().filter_map(|i| Some((i.ranura?, no_vuelve(&c.bin, i)))).collect();
-    let datos_citados = if exhaustivo { vec![] } else { crate::analisis::datos_citados(&c.bin) };
+    let datos_citados = if exhaustivo { vec![] } else { crate::analisis::datos_citados(&c.bin, c.got) };
     let mut m = Motor { c, f: FxHashMap::default(), ranuras, no_retornan: externas, vuelven: FxHashSet::default(), orden: vec![], aterrizajes, vetados: FxHashSet::default(), datos_citados };
     m.sembrar();
     let hallados = m.trampolines();
     let sin_vuelta: Vec<u64> = hallados.iter().filter(|(_, r)| m.ranuras.get(r) == Some(&true)).map(|t| t.0).collect();
     m.no_retornan.extend(sin_vuelta);
+    m.elegir_modo();
     m.llamadas();
     if !exhaustivo {
         m.citas(false);
@@ -93,10 +94,19 @@ impl Motor<'_> {
         Contexto { bin: &self.c.bin, got: self.c.got, ranuras: &self.ranuras, no_retornan: &self.no_retornan, datos_citados: &self.datos_citados }
     }
 
+    /// En ARM las claves llevan en el bit 0 si la función es de Thumb.
+    fn arm(&self) -> bool {
+        self.c.bin.arquitectura == Arquitectura::Arm32
+    }
+    /// Dirección de los bytes de una función.
+    fn bytes(&self, dir: u64) -> u64 {
+        if self.arm() { dir & !1 } else { dir }
+    }
+
     fn admisible(&self, dir: u64) -> bool {
         let en = |v: &[(u64, u64)]| v.iter().any(|z| dir >= z.0 && dir < z.1);
         self.c.bin.es_codigo(dir)
-            && (self.c.bin.arquitectura != Arquitectura::Arm64 || dir.is_multiple_of(4))
+            && if self.arm() { dir & 1 == 1 || dir.is_multiple_of(4) } else { dir.is_multiple_of(self.c.bin.arquitectura.alineacion()) }
             && !en(&self.c.trampolines)
             && !en(&self.c.no_codigo)
     }
@@ -105,14 +115,26 @@ impl Motor<'_> {
         if let Some(f) = self.f.get_mut(&dir) {
             f.origen = f.origen.min(origen);
             if f.fin.is_none() && fin.is_some() {
-                f.fin = fin;
+                f.fin = fin.map(|z| if self.c.bin.arquitectura == Arquitectura::Arm32 { z & !1 } else { z });
             }
             return false;
         }
         if !self.admisible(dir) || (!origen.es_seguro() && self.vetados.contains(&dir)) {
             return false;
         }
-        self.f.insert(dir, Fun { origen, fin, fragmento: false, sospechoso: false, padre: None, analisis: None, tope: 0 });
+        if self.arm() {
+            // En los mismos bytes no hay dos funciones: queda la que tenga mejor aval.
+            if self.f.get(&(dir ^ 1)).is_some_and(|f| f.origen <= origen) {
+                return false;
+            }
+            if self.f.remove(&(dir ^ 1)).is_some() {
+                // `orden` se rehace solo si cambia el número: aquí una sustituye a otra, en el mismo lugar.
+                if let Ok(i) = self.orden.binary_search(&(dir ^ 1)) {
+                    self.orden[i] = dir;
+                }
+            }
+        }
+        self.f.insert(dir, Fun { origen, fin: fin.map(|z| self.bytes(z)), fragmento: false, sospechoso: false, padre: None, analisis: None, tope: 0 });
         true
     }
 
@@ -138,6 +160,24 @@ impl Motor<'_> {
                     f.fragmento = true;
                     f.padre = f.padre.or(t.padre);
                 }
+            }
+        }
+    }
+
+    /// Inicios de los que falta el modo: vale aquel en que el código es coherente y, si lo es en los dos, el más común.
+    fn elegir_modo(&mut self) {
+        let dudosos: Vec<u64> = self.c.sin_modo.iter().copied().filter(|d| !self.f.contains_key(d) && !self.f.contains_key(&(d | 1))).collect();
+        let cx = self.contexto();
+        let vale = |d: u64| parece_inicio(cx.bin, d) && {
+            let a = analizar(&cx, d, u64::MAX, false, &[], 400);
+            !a.invalido && !a.descuadre && a.instrucciones > 0
+        };
+        let votos: Vec<(u64, bool, bool)> = dudosos.into_par_iter().map(|d| (d, vale(d), vale(d | 1))).collect();
+        let cuenta = |t: bool| votos.iter().filter(|v| v.1 != v.2 && v.2 == t).count() + self.f.keys().filter(|d| (*d & 1 == 1) == t).count();
+        let thumb = cuenta(true) > cuenta(false);
+        for (d, a, t) in votos {
+            if a || t {
+                self.agregar(d | u64::from(if a == t { thumb } else { t }), None, Origen::EhFrame);
             }
         }
     }
@@ -323,7 +363,7 @@ impl Motor<'_> {
         let mut v: Vec<(u64, u64)> = vec![];
         for (d, f) in &self.f {
             if let Some(z) = f.fin {
-                v.push((*d, z));
+                v.push((self.bytes(*d), z));
             }
             if let Some(a) = &f.analisis {
                 v.extend_from_slice(&a.bloques);
@@ -373,6 +413,7 @@ impl Motor<'_> {
             tablas.extend(self.tablas_absolutas());
             fundir(&mut tablas);
             let tablas = &tablas;
+            let orden = bin.orden();
             let hallados: Vec<u64> = bin
                 .regiones
                 .par_iter()
@@ -380,7 +421,7 @@ impl Motor<'_> {
                 .flat_map_iter(|r| {
                     let salto = (r.dir.wrapping_neg() % n as u64) as usize;
                     r.datos.get(salto..).unwrap_or(&[]).chunks_exact(n).enumerate().filter_map(move |(i, t)| {
-                        let v = if n == 8 { crate::lectura::u64(t, 0) } else { crate::lectura::u32(t, 0).map(u64::from) }?;
+                        let v = if n == 8 { orden.u64(t, 0) } else { orden.u32(t, 0).map(u64::from) }?;
                         (v >= min && v < max && tramo(tablas, r.dir + (salto + i * n) as u64).is_none()).then_some(v)
                     })
                 })
@@ -396,7 +437,7 @@ impl Motor<'_> {
     fn tablas_absolutas(&self) -> Vec<(u64, u64)> {
         let bin = &self.c.bin;
         let n = bin.arquitectura.bytes_puntero() as u64;
-        if bin.arquitectura == Arquitectura::Arm64 {
+        if !bin.arquitectura.es_x86() {
             return vec![];
         }
         let escala = if n == 8 { 0xc5 } else { 0x85 };
@@ -549,8 +590,11 @@ impl Motor<'_> {
                 huecos.push((p, fin));
             }
         }
+        // El otro modo de ARM solo se prueba si el programa lo usa de verdad: casi cualquier código A32 parece también Thumb.
+        let avaladas = |t: u64| self.f.iter().filter(|(d, f)| f.origen <= Origen::Llamada && *d & 1 == t).count();
+        let mezcla = self.arm() && { let (a, t) = (avaladas(0), avaladas(1)); a.min(t) * 100 > a + t };
         let cx = self.contexto();
-        let arm = self.c.bin.arquitectura == Arquitectura::Arm64;
+        let fija = self.c.bin.arquitectura.alineacion();
         let nuevas: Vec<u64> = huecos
             .par_iter()
             .flat_map_iter(|&(ini, fin)| {
@@ -570,23 +614,44 @@ impl Motor<'_> {
                         continue;
                     }
                     // Tras una función hallada solo hay otra función: lo anterior no continúa.
-                    let a = if q > p || p == ultimo || parece_inicio(&self.c.bin, q) { analizar(&cx, q, fin, false, &[], tope) } else { Analisis::default() };
+                    let mut q = q;
+                    let a = if self.arm() {
+                        // Primero en el modo de lo que hay delante.
+                        let i = self.orden.partition_point(|d| *d <= q);
+                        let modo = v.last().or(i.checked_sub(1).map(|i| &self.orden[i])).map_or(0, |d| d & 1);
+                        let mut a = Analisis::default();
+                        for d in [q | modo, q | (modo ^ 1)].into_iter().take(1 + usize::from(mezcla)) {
+                            if parece_inicio(&self.c.bin, d) {
+                                a = analizar(&cx, d, fin, false, &[], tope);
+                                if !a.invalido && !a.descuadre && a.instrucciones > 0 {
+                                    q = d;
+                                    break;
+                                }
+                            }
+                        }
+                        a
+                    } else if q > p || p == ultimo || parece_inicio(&self.c.bin, q) { analizar(&cx, q, fin, false, &[], tope) } else { Analisis::default() };
                     // Un salto al interior de otra función delata un bloque suyo que no se supo alcanzar.
                     let ajeno = a.saltos.iter().any(|s| !self.f.contains_key(&s.0) && (tramo(&cubierto, s.0).is_some() || (s.0 >= ini && s.0 < q && v.binary_search(&s.0).is_err())));
+                    // La PLT perezosa de PowerPC es una fila de saltos sueltos, uno por función importada.
+                    let perezosa = self.c.bin.arquitectura.es_ppc() && self.c.bin.u32(q).is_some_and(|w| w >> 26 == 18 && w & 1 == 0);
                     let termina = a.retorna || a.indirecto || !a.saltos.is_empty() || !a.llamadas.is_empty();
                     let z = a.fin_contiguo(q);
-                    if !a.invalido && !a.descuadre && !ajeno && termina && a.instrucciones > 0 && self.admisible(q) {
+                    if !a.invalido && !a.descuadre && !ajeno && termina && a.instrucciones > 0 && !perezosa && self.admisible(q) {
                         v.push(q);
                         tope = 20_000;
                         propios.extend_from_slice(&a.bloques);
+                        if self.arm() {
+                            propios.extend_from_slice(&a.tablas);
+                        }
                         propios.retain(|t| t.1 > z);
-                        p = z.max(q + 1);
+                        p = if self.arm() { z.max(self.bytes(q) + 2) } else { z.max(q + 1) };
                         ultimo = p;
                         continue;
                     }
                     tope = (tope / 2).max(300);
-                    if arm {
-                        p = z.max(q + 4);
+                    if fija > 1 {
+                        p = self.bytes(z.max(q + fija));
                     } else {
                         p = z.max(q + 1).next_multiple_of(16);
                     }
@@ -661,7 +726,7 @@ impl Motor<'_> {
         for (i, d) in self.orden.iter().enumerate() {
             let f = &self.f[d];
             let sig = self.orden.get(i + 1).copied().unwrap_or(u64::MAX);
-            let fin = f.fin.or_else(|| f.analisis.as_ref().and_then(Analisis::fin).map(|z| z.min(sig)).filter(|z| z > d));
+            let fin = f.fin.or_else(|| f.analisis.as_ref().and_then(Analisis::fin).map(|z| z.min(self.bytes(sig))).filter(|z| z > d));
             if f.fragmento {
                 // Un trozo puede saltar desde otro trozo: se sube hasta la función.
                 let mut padre = f.padre;

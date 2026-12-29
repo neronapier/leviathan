@@ -211,8 +211,9 @@ fn semantica_igual_al_oraculo() {
             }
             // Unicorn no conoce AVX: va en `oraculo_procesador.rs`, con la misma semántica.
             let vectorial = i.code().encoding() == iced_x86::EncodingKind::VEX && !(i.op0_register().is_gpr() && (1..i.op_count()).all(|k| !i.op_register(k).is_vector_register()));
-            // F7 /1 es otro TEST, que Unicorn no conoce.
-            if vectorial || format!("{:?}", i.code()).ends_with("F7r1") || format!("{:?}", i.code()).ends_with("F6r1") {
+            // F7 /1 es otro TEST, que Unicorn no conoce. FPREM lo calcula en doble precisión y pierde los últimos bits: con los
+            // 8 casos en que difería, el procesador da lo mismo que esta semántica. Se contrasta en `oraculo_procesador.rs`.
+            if vectorial || i.mnemonic() == iced_x86::Mnemonic::Fprem || format!("{:?}", i.code()).ends_with("F7r1") || format!("{:?}", i.code()).ends_with("F6r1") {
                 continue;
             }
             let forma = format!("{:?}{:?}{}{}", i.code(), i.memory_segment(), i.has_rep_prefix(), i.op0_register() == i.op1_register());

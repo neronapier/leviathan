@@ -2248,8 +2248,13 @@ dependencies = [
 name = "lev-juegos"
 version = "0.1.0"
 dependencies = [
+ "bzip2",
  "flate2",
  "image",
+ "lev-comun",
+ "lev-js",
+ "lev-lua",
+ "lev-paquetes",
  "lev-recursos",
  "lz4_flex",
  "lzma-rust2",

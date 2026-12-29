@@ -54,3 +54,4 @@ object = { version = "0.40", default-features = false, features = ["read", "std"
 # Para la prueba contra el propio procesador, que monta instrucciones sueltas (nunca código ajeno).
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "encoder", "code_asm", "op_code_info", "intel", "instr_info"] }
 memmap2 = "0.9"
+tempfile = "3.27.0"

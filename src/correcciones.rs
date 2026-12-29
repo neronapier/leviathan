@@ -269,9 +269,14 @@ impl Prototipo {
             let flot = matches!(t, Tipo::Valor(Ty::F(_)));
             let w = ancho(t);
             if conv.ptr == 32 && (w > 32 || flot) { return Err("En 32 bits solo se pueden corregir parámetros enteros de hasta 32 bits y punteros.".into()) }
+            if flot && !(conv.arq.es_x86() || conv.arq == Arq::Arm64) { return Err("En esta arquitectura todavía no se pueden corregir los parámetros de coma flotante.".into()) }
             let w = if flot { w } else { w.max(32) };
             let l = if conv.comunes {
-                match n { 0..4 if flot => Lugar::Flotante(n as u8), 0..4 => Lugar::Entero(n as u8), _ => Lugar::Pila(conv.pila0 + conv.hueco * n as i64) }
+                match n {
+                    n if n >= conv.fijos => Lugar::Pila(conv.pila0 + conv.hueco * (n - conv.fijos) as i64),
+                    _ if flot => Lugar::Flotante(n as u8),
+                    _ => Lugar::Entero(n as u8),
+                }
             } else if conv.arq != Arq::X86 && flot && f < conv.flotantes.len() {
                 f += 1;
                 Lugar::Flotante(f as u8 - 1)

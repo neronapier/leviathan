@@ -20,7 +20,7 @@ pub fn largo(palabra: u32) -> u8 {
 }
 
 /// Instrucción de 32 bits equivalente a una comprimida; `None` si no está definida.
-fn expande(c: u32, x64: bool) -> Option<u32> {
+pub(crate) fn expande(c: u32, x64: bool) -> Option<u32> {
     let b = |hi: u32, lo: u32| c >> lo & ((1 << (hi - lo + 1)) - 1);
     let sig = |v: u32, n: u32| ((v << (32 - n)) as i32 >> (32 - n)) as u32;
     let (rd, rs2, rdc, rsc) = (b(11, 7), b(6, 2), b(4, 2) + 8, b(9, 7) + 8);

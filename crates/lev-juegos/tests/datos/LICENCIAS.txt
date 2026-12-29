@@ -5,3 +5,4 @@ rota.gd, rota.gdc          ROTA 2026.03.12, © 2025 Harmony Honey Monroe. Godot 
 pixelorama*                Pixelorama 1.2.5, © 2019-present Orama Interactive and contributors. Godot 4.8.
 r8.rpy, r8.rpyc            Ren'Py 8.3.7, © Tom Rothamel (renpy/common/00action_control).
 r7.rpy, r7.rpyc            Ren'Py 7.4.11, © Tom Rothamel (renpy/common/00action_control).
+tale_golpe.kraken          Tale 0.0.5, © 2026 Jasper Drescher (GC_EnemyGetHitTarget, como va en su contenedor). Unreal 5.

@@ -78,11 +78,11 @@ fn main() {
                 e.1 += usize::from(!v.contains_key(&f.dir));
             }
             println!("   por origen (total, falsos): {por:?}");
-            for f in falsos.iter().take(25) {
+            for f in falsos.iter().take(std::env::var("N").map_or(25, |n| n.parse().unwrap())) {
                 let cerca = v.range(..f.dir).next_back().map(|(d, n)| format!("{n}+{:#x}", f.dir - d)).unwrap_or_default();
                 println!("   falso {:#x} {:?} {cerca}", f.dir, f.origen);
             }
-            for (d, n) in v.iter().filter(|(d, _)| !hallados.contains(d)).take(25) {
+            for (d, n) in v.iter().filter(|(d, _)| !hallados.contains(d)).take(std::env::var("N").map_or(25, |n| n.parse().unwrap())) {
                 let frag = x.fragmentos.iter().any(|f| f.dir == *d);
                 println!("   omite {d:#x} {n}{}", if frag { " (fragmento)" } else { "" });
             }

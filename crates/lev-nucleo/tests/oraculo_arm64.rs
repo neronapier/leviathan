@@ -47,9 +47,12 @@ const NZCV: [(Reg, u32); 4] = [(Reg::SF, 31), (Reg::ZF, 30), (Reg::CF, 29), (Reg
 fn oraculo(code: &[u32], regs: &Regs) -> Option<(Regs, u64, BTreeMap<u64, u8>)> {
     let mut u = Unicorn::new_with_data(Arch::ARM64, Mode::LITTLE_ENDIAN, Vec::<(u64, usize)>::new()).unwrap();
     u.ctl_set_cpu_model(Arm64CpuModel::MAX as i32).unwrap();
-    let pag = |u: &mut Unicorn<Vec<(u64, usize)>>, d: u64| {
+    // QEMU traduce también lo que hay en el destino de un salto, y aborta el proceso con algunas palabras
+    // reservadas (0x5ef86880): ahí se ponen NOP, que no se llegan a ejecutar. Un salto no lee memoria.
+    let salto = es_salto(code[0]);
+    let pag = move |u: &mut Unicorn<Vec<(u64, usize)>>, d: u64| {
         let b = d & !0xfff;
-        u.mem_map(b, 0x1000, Prot::ALL).is_ok() && { let v: Vec<u8> = (0..0x1000).map(|i| byte(b + i)).collect(); u.mem_write(b, &v).is_ok() }
+        u.mem_map(b, 0x1000, Prot::ALL).is_ok() && { let v: Vec<u8> = (0..0x1000).map(|i| if salto { 0xd503_201fu32.to_le_bytes()[i as usize & 3] } else { byte(b + i) }).collect(); u.mem_write(b, &v).is_ok() }
     };
     pag(&mut u, IP);
     u.mem_write(IP, &code.iter().flat_map(|p| p.to_le_bytes()).collect::<Vec<_>>()).unwrap();

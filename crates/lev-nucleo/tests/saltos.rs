@@ -294,6 +294,21 @@ fn resultado_flotante_de_una_llamada_por_puntero() {
     assert_eq!(f.ret, Ret::Entero(32), "{t}");
 }
 #[test]
+fn resto_sin_repetir() {
+    // Un solo `fprem` puede quedarse a medias: ni es `fmodl` ni C2 vale siempre 0.
+    let (_, t) = igual(&en32(|a| {
+        a.fld(qword_ptr(esp + 12)).unwrap();
+        a.fld(qword_ptr(esp + 4)).unwrap();
+        a.fprem().unwrap();
+        a.fnstsw(ax).unwrap();
+        a.fstp(st0).unwrap();
+        a.fstp(st0).unwrap();
+        a.and(eax, 0x400).unwrap();
+        a.ret().unwrap();
+    }));
+    assert!(!t.contains("return 0;"), "{t}");
+}
+#[test]
 fn resto_en_bucle() {
     // `fprem` repetido mientras C2 sea 1: el bucle desaparece y queda el resto exacto. C2 se mira en AH o con SAHF.
     for sahf in [false, true] {

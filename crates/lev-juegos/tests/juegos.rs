@@ -304,6 +304,21 @@ fn deteccion_por_contenido() {
 
 // ------------------------------------------------------------------ archivos dañados
 
+/// Una cabecera cortada en cualquier punto no hace fallar la detección.
+#[test]
+fn deteccion_de_cabeceras_cortadas() {
+    let firmas: [&[u8]; 14] = [b"\xc1\x83\x2a\x9e", b"-==--==--==--==-", b"VBSP\x14\0\0\0", b"VTF\0\x07\0\0\0", b"IDST\x30\0\0\0", b"GMAD", b"\x34\x12\xaa\x55", b"CCZ!", b"CrCh", b"CryXmlB\0", b"RGSSAD\0", b"UnityFS\0", b"GDPC", b"FORM"];
+    for f in firmas {
+        for n in 1..120 {
+            let mut b = f.to_vec();
+            b.resize(n, 0xff);
+            for r in ["a", "a.pak", "Game.rgss3a", "level0", "data.win", "gameinfo.txt", "a.cryproject", "libcocos2d.so"] {
+                detectar(&Memoria::nueva([(r.to_string(), b.clone())]));
+            }
+        }
+    }
+}
+
 fn muestras() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("a.pck", pck(1, &[("res://a.gdc", GDC3, 0), ("res://a.gd.remap", b"[remap]\n\npath=\"res://a.gdc\"\n", 0)], 0)),
@@ -397,7 +412,7 @@ fn corpus() {
         };
         let (x, y) = (pasa(), pasa());
         assert_eq!(x, y, "{c}");
-        println!("{c}: {:?} {} archivos, {} bytes, {} notas", detectar(&a).iter().map(|d| (d.motor, d.version.clone(), d.variante)).collect::<Vec<_>>(), x.0, x.1, x.3.notas.len());
+        println!("{c}: {:?} {} archivos, {} bytes, {} notas, {:016x}", detectar(&a).iter().map(|d| (d.motor, d.version.clone(), d.variante)).collect::<Vec<_>>(), x.0, x.1, x.3.notas.len(), x.2);
         assert!(x.0 > 0);
     }
 }

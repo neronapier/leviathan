@@ -9,10 +9,10 @@ use crate::verificar::{Informe, Nivel, Opciones};
 use anyhow::{anyhow, bail, Result};
 use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
-use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato};
-use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS64, APPLE64, ARM64_WIN, SYSV, WIN64, X86};
+use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato, Texto};
+use lev_nucleo::convenio::{Arq, Convenio, Corto, Instr, AAPCS32, AAPCS32_SUAVE, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, PPC32, PPC64, PPC64LE, X86};
 use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
-use lev_nucleo::func::{Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Pedida, Ret};
+use lev_nucleo::func::{Canario, Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Pedida, Ret};
 use lev_nucleo::generar::{generar, Nombres};
 use lev_nucleo::ir::{masc, Nodo};
 use lev_nucleo::programa::{construir_seguro, estabilizar_con, resumir, Resumen};
@@ -39,6 +39,7 @@ pub(crate) struct Comun {
     pub(crate) nombres: FxHashMap<u64, String>,
     pub(crate) importadas: Vec<String>,
     pub(crate) cadenas: FxHashMap<u64, usize>,
+    canario: Option<Canario>,
     /// Lo que se sabe de un programa de Go; `None` en los demás.
     pub(crate) go: Option<crate::go::Programa>,
 }
@@ -135,6 +136,16 @@ pub(crate) fn convenio(a: Abi) -> &'static Convenio {
         Abi::Aapcs64 => &AAPCS64,
         Abi::WinArm64 => &ARM64_WIN,
         Abi::AppleArm64 => &APPLE64,
+        Abi::Lp64d => &LP64D,
+        Abi::Lp64 => &LP64,
+        Abi::Ilp32d => &ILP32D,
+        Abi::Ilp32 => &ILP32,
+        Abi::Aapcs32 => &AAPCS32,
+        Abi::Aapcs32Suave => &AAPCS32_SUAVE,
+        Abi::Ppc32 => &PPC32,
+        Abi::Ppc64 { mayor: true } => &PPC64,
+        Abi::Ppc64 { mayor: false } => &PPC64LE,
+        Abi::Mips(m) => lev_nucleo::convenio::de_mips(lev_nucleo::mips::Modo { x64: m.x64, mayor: m.mayor, fr: m.fr, nan2008: m.nan2008 }, m.suave),
     }
 }
 /// Traduce un prototipo de C al convenio de llamada. `None` si algún valor viaja de una forma que
@@ -146,9 +157,13 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         _ => None,
     };
     // `long double` solo es un `double` corriente en Windows y en ARM64 de Apple.
-    let doble = conv.comunes || std::ptr::eq(conv, &ARM64_WIN) || std::ptr::eq(conv, &APPLE64);
+    let doble = std::ptr::eq(conv, &WIN64) || std::ptr::eq(conv, &ARM64_WIN) || std::ptr::eq(conv, &APPLE64);
     let (mut e, mut f, mut pila) = (0u8, 0u8, conv.pila0);
+    let mut sueltos = 0;
     let mut params = vec![];
+    // Posición de cada argumento de o32, en palabras, y si aún pueden ir en registros reales.
+    let (mut palabra, mut reales) = (0i64, !p.variadica);
+    let o32 = matches!(conv.arq, Arq::Mips(m) if !m.x64);
     for (n, (_, t)) in p.parametros.iter().enumerate() {
         let flot = match t.clase {
             ClaseTipo::Flotante(w) => Some(w),
@@ -156,6 +171,10 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
             _ => None,
         };
         let w = flot.or_else(|| ancho(t.clase))?;
+        // Un `float` viaja como `double`: el prototipo de C ya no diría lo que hay en el registro.
+        if matches!(conv.arq, Arq::Ppc(_)) && flot == Some(32) {
+            return None;
+        }
         if conv.arq == Arq::X86 {
             // Todo va en la pila, en huecos de 4 bytes.
             for _ in 0..if w > 32 { 2 } else { 1 } {
@@ -164,17 +183,49 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
             }
             continue;
         }
+        if o32 {
+            let n = if w > 32 { 2 } else { 1 };
+            palabra = (palabra + n - 1) & -n;
+            reales &= flot.is_some();
+            let lugar = if reales && (f as usize) < conv.flotantes.len() {
+                f += 1;
+                Lugar::Flotante(f - 1)
+            } else if palabra < 4 {
+                if n > 1 {
+                    return None;
+                }
+                Lugar::Entero(palabra as u8)
+            } else {
+                Lugar::Pila(4 * palabra)
+            };
+            params.push((lugar, w));
+            palabra += n;
+            continue;
+        }
+        // Aún no se sabe expresar un valor repartido entre dos registros.
+        if conv.ptr == 32 && !conv.arq.es_x86() && w > 32 && (flot.is_none() || f as usize >= conv.flotantes.len()) {
+            return None;
+        }
+        // Los reales de ARM van en registros de 32 bits, y los `double`, en los pares: aún no se sabe expresar un `float` en
+        // la mitad alta de un par, ni en la baja si otro ocupa la alta.
+        if conv.arq == Arq::Arm32 && flot == Some(32) && !conv.flotantes.is_empty() && !p.variadica {
+            if sueltos > 0 {
+                return None;
+            }
+            sueltos += 1;
+        }
         let lugar = if conv.comunes {
             // Cada posición tiene su registro, sea entero o flotante.
             match (n, flot) {
-                (0..4, Some(_)) => Lugar::Flotante(n as u8),
-                (0..4, None) => Lugar::Entero(n as u8),
-                _ => Lugar::Pila(8 + 8 * n as i64),
+                (n, Some(_)) if n < conv.fijos && !(conv.var_entera && p.variadica) => Lugar::Flotante(n as u8),
+                (n, _) if n < conv.fijos => Lugar::Entero(n as u8),
+                _ => Lugar::Pila(conv.pila0 + 8 * (n - conv.fijos) as i64),
             }
-        } else if flot.is_some() && (f as usize) < conv.flotantes.len() {
+        } else if flot.is_some() && (f as usize) < conv.flotantes.len() && !(conv.arq == Arq::Arm32 && p.variadica) {
             f += 1;
             Lugar::Flotante(f - 1)
-        } else if flot.is_none() && (e as usize) < conv.fijos {
+        } else if (flot.is_none() || conv.var_entera) && (e as usize) < conv.fijos {
+            // En RISC-V, los reales que ya no caben en sus registros pasan a los enteros.
             e += 1;
             Lugar::Entero(e - 1)
         } else {
@@ -182,12 +233,14 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
             if std::ptr::eq(conv, &APPLE64) && w < 64 {
                 return None;
             }
-            pila += 8;
-            Lugar::Pila(pila - 8)
+            pila += conv.hueco;
+            Lugar::Pila(pila - conv.hueco)
         };
         params.push((lugar, w));
     }
     let ret = match p.retorno.clase {
+        // Sin registros reales en el convenio, el resto del registro entero queda sin definir.
+        ClaseTipo::Flotante(_) if conv.flot.is_none() && !conv.x87() => return None,
         ClaseTipo::Vacio => Ret::Nada,
         ClaseTipo::Flotante(w) => Ret::Flotante(w),
         ClaseTipo::LongDouble if doble => Ret::Flotante(64),
@@ -196,7 +249,7 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         c => Ret::Entero(if ancho(c)? == 64 { 64 } else { 32 }),
     };
     let limpia = if limpia && !p.variadica { pila - conv.pila0 } else { 0 };
-    Some(Firma { nombre: p.nombre.into(), params, ret, variadica: p.variadica, no_vuelve: p.no_retorna, modifica: None, limpia, sucia: conv.ptr == 64 && ret == Ret::Entero(32) })
+    Some(Firma { nombre: p.nombre.into(), params, ret, variadica: p.variadica, no_vuelve: p.no_retorna, modifica: None, limpia, sucia: conv.ptr == 64 && conv.corto != Corto::Signo && ret == Ret::Entero(32) })
 }
 /// En Windows de 32 bits las bibliotecas del sistema usan stdcall y las de C, cdecl.
 fn es_stdcall(bin: &Binario, i: &lev_binario::Importacion) -> bool {
@@ -228,10 +281,21 @@ impl Comun {
             f
         }).collect();
         let indice = |f: fn(&lev_binario::Importacion) -> Option<u64>| bin.importaciones.iter().enumerate().filter_map(|(k, i)| Some((f(i)?, k))).collect::<FxHashMap<_, _>>();
-        let trampolines = indice(|i| i.trampolin);
+        let mut trampolines = indice(|i| i.trampolin);
+        if bin.arquitectura == Arquitectura::Arm32 {
+            // Delante de una entrada de la PLT puede haber `bx pc; nop`, para llegar desde Thumb con un salto.
+            let thumb: Vec<_> = trampolines.iter().filter(|(d, _)| bin.leer(d.wrapping_sub(4)) == Some([0x78, 0x47, 0xc0, 0x46])).map(|(d, k)| (d - 3, *k)).collect();
+            trampolines.extend(thumb);
+        }
         importadas.iter().for_each(|n| { unico(n, 0); });
         let nombres = bin.funciones.iter().filter(|f| !trampolines.contains_key(&f.dir))
             .map(|f| (f.dir, unico(&f.nombre.clone().unwrap_or_else(|| format!("fun_{:x}", f.dir)), f.dir))).collect();
+        // Donde el canario no está en el bloque del hilo, es un dato de la biblioteca de C.
+        let canario = if conv.canario.is_some() || bin.formato != Formato::Elf { None } else {
+            const N: &str = "__stack_chk_guard";
+            bin.importaciones.iter().find(|i| i.original == N).and_then(|i| i.ranura).map(Canario::Ranura)
+                .or_else(|| bin.simbolos.iter().find(|s| s.original == N && !s.es_funcion).map(|s| Canario::Dato(s.dir)))
+        };
         Comun {
             ranuras: indice(|i| i.ranura),
             trampolines,
@@ -239,6 +303,7 @@ impl Comun {
             nombres,
             importadas,
             cadenas: bin.cadenas.iter().enumerate().filter(|c| c.1.clase == ClaseCadena::C).map(|(k, c)| (c.dir, k)).collect(),
+            canario,
             bin,
             go,
         }
@@ -254,6 +319,8 @@ impl Prog {
 }
 impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> {
+        // En ARM el bit 0 solo dice que es código de Thumb.
+        let d = if self.bin.arquitectura == Arquitectura::Arm32 { d & !1 } else { d };
         self.bin.region(d).filter(|r| r.x).and_then(|r| r.datos.get((d - r.dir) as usize..)).filter(|b| !b.is_empty())
     }
     fn es_funcion(&self, d: u64) -> bool {
@@ -271,14 +338,21 @@ impl Entorno for Prog {
         }
     }
     fn importada(&self, r: u64) -> Option<Firma> {
-        self.ranuras.get(&r).and_then(|k| self.protos[*k].clone())
+        let k = *self.ranuras.get(&r)?;
+        // En MIPS toda llamada a una biblioteca lee aquí su destino: sin prototipo también hay que saber a quién se llama.
+        let mips = matches!(self.convenio().arq, Arq::Mips(_));
+        self.protos[k].clone().or_else(|| mips.then(|| Firma { nombre: self.importadas[k].clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0, sucia: false }))
     }
     fn constante(&self, d: u64, w: u8) -> Option<u64> {
         let n = w as u64 / 8;
         if n == 0 || n > 8 || !self.fija(d) || !self.fija(d.checked_add(n - 1)?) {
             return None;
         }
-        self.bin.leer::<8>(d).map(|b| u64::from_le_bytes(b) & masc(w)).or_else(|| (0..n).rev().try_fold(0, |a, i| Some(a << 8 | self.bin.leer::<1>(d + i)?[0] as u64)))
+        let mayor = self.convenio().mayor();
+        if let (Some(b), false) = (self.bin.leer::<8>(d), mayor) {
+            return Some(u64::from_le_bytes(b) & masc(w));
+        }
+        (0..n).try_fold(0, |a, i| Some(a << 8 | self.bin.leer::<1>(d + if mayor { i } else { n - 1 - i })?[0] as u64))
     }
     fn convenio(&self) -> &'static Convenio {
         self.go.as_ref().map_or_else(|| convenio(self.bin.abi), |g| g.interna)
@@ -303,6 +377,12 @@ impl Entorno for Prog {
     }
     fn duda_de(&self, d: u64) -> Option<&'static str> {
         self.go.as_ref()?.duda(d)
+    }
+    fn valores_de_entrada(&self, d: u64) -> Vec<(lev_nucleo::ir::Reg, u64)> {
+        self.bin.valores_de_entrada(d).into_iter().map(|(r, v)| (lev_nucleo::ir::Reg::x(r), v)).collect()
+    }
+    fn canario_global(&self) -> Option<Canario> {
+        self.canario
     }
     fn retorno_exigido(&self, d: u64) -> Option<Ret> {
         let r = self.exigido(d);
@@ -355,23 +435,64 @@ pub(crate) fn literal(t: &str) -> String {
 fn hexa(d: u64) -> String {
     format!("{d:x}")
 }
+/// Texto de una instrucción de las arquitecturas que no son x86.
+fn desensamblar(a: Arquitectura, d: u64, palabra: u32) -> Texto {
+    match a {
+        Arquitectura::Riscv64 | Arquitectura::Riscv32 => lev_binario::desensamblar_riscv(d, palabra, a == Arquitectura::Riscv64),
+        Arquitectura::Ppc32 | Arquitectura::Ppc64 => lev_binario::desensamblar_ppc(d, palabra, a == Arquitectura::Ppc64),
+        Arquitectura::Mips32 | Arquitectura::Mips64 => lev_binario::desensamblar_mips(d, palabra, a == Arquitectura::Mips64),
+        _ => {
+            let t = lev_binario::desensamblar_arm64(d, palabra);
+            Texto { nemonico: t.nemonico, operandos: t.operandos, destino: t.destino, termina_bloque: t.termina_bloque }
+        }
+    }
+}
 fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
     let mut fmt = IntelFormatter::new();
     fmt.options_mut().set_hex_prefix("0x");
     fmt.options_mut().set_hex_suffix("");
     fmt.options_mut().set_space_after_operand_separator(true);
     let mut cabezas: BTreeSet<u64> = [f.dir].into();
-    let v = f.instrucciones.iter().map(|(d, i)| {
+    let v = f.instrucciones.iter().flat_map(|(d, i)| {
+        if p.bin.arquitectura == Arquitectura::Arm32 {
+            // Un bloque IT se traduce de una vez, pero son varias instrucciones.
+            let (mut v, mut k) = (vec![], 0);
+            let b = p.codigo(*d).unwrap_or(&[]);
+            while k < i.len() {
+                let resto = b.get(k..i.len().min(b.len())).unwrap_or(&[]);
+                let (t, n) = lev_binario::desensamblar_arm32(d + k as u64, resto);
+                if t.termina_bloque {
+                    cabezas.insert(d + (k + n) as u64);
+                    cabezas.extend(t.destino);
+                }
+                v.push(Instruccion { dir: d + k as u64, bytes: resto.iter().take(n).map(|b| format!("{b:02x}")).collect(), nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) });
+                k += n;
+            }
+            return v;
+        }
         let bytes = p.codigo(*d).map_or(String::new(), |c| c.iter().take(i.len()).map(|b| format!("{b:02x}")).collect());
         let i = match i {
             Instr::X86(i) => i,
+            Instr::Fija(_, _, 8) => {
+                // Un salto de MIPS se traduce con su ranura, pero son dos instrucciones.
+                let x64 = p.bin.arquitectura == Arquitectura::Mips64;
+                return [*d, d + 4].map(|d| {
+                    let t = lev_binario::desensamblar_mips(d, p.bin.u32(d).unwrap_or(0), x64);
+                    if t.termina_bloque {
+                        cabezas.insert(i.sigue());
+                        cabezas.extend(t.destino);
+                    }
+                    let b = p.bin.leer::<4>(d).unwrap_or_default();
+                    Instruccion { dir: d, bytes: b.iter().map(|b| format!("{b:02x}")).collect(), nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) }
+                }).into();
+            }
             Instr::Fija(_, palabra, _) => {
-                let t = lev_binario::desensamblar_arm64(*d, *palabra);
+                let t = desensamblar(p.bin.arquitectura, *d, *palabra);
                 if t.termina_bloque {
                     cabezas.insert(i.sigue());
                     cabezas.extend(t.destino);
                 }
-                return Instruccion { dir: *d, bytes, nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) };
+                return vec![Instruccion { dir: *d, bytes, nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) }];
             }
         };
         let (mut nem, mut ops) = (String::new(), String::new());
@@ -383,7 +504,7 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
             cabezas.insert(i.next_ip());
             cabezas.extend(destino);
         }
-        Instruccion { dir: *d, bytes, nem: nem.to_uppercase(), ops, destino: destino.map(hexa) }
+        vec![Instruccion { dir: *d, bytes, nem: nem.to_uppercase(), ops, destino: destino.map(hexa) }]
     }).collect();
     (v, cabezas.into_iter().map(hexa).collect())
 }
@@ -772,7 +893,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let b = &p.bin;
     let mut programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
-        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", _ => "ARM64" }.into(),
+        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Ppc32 => "PowerPC de 32 bits", Arquitectura::Ppc64 => if b.mayor { "PowerPC de 64 bits, big endian" } else { "PowerPC de 64 bits" }, Arquitectura::Mips32 | Arquitectura::Mips64 => match (b.arquitectura == Arquitectura::Mips64, b.mayor) { (true, false) => "MIPS de 64 bits", (true, true) => "MIPS de 64 bits, big endian", (false, false) => "MIPS de 32 bits", (false, true) => "MIPS de 32 bits, big endian" } }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
         externas: b.importaciones.iter().zip(&p.importadas).map(|(i, n)| Simbolo { nombre: n.clone(), dir: i.trampolin.or(i.ranura).unwrap_or(0) }).collect(),
         cadenas: b.cadenas.iter().map(|c| Cadena { dir: c.dir, texto: c.texto.clone(), usos: usos.remove(&c.dir).unwrap_or_default() }).collect(),

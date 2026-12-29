@@ -44,7 +44,7 @@ impl Reg {
     }
     pub const SP: Reg = Reg(95);
     /// ARM64: mitad baja o alta de v0-v31.
-    pub fn v(n: u8, alta: bool) -> Reg {
+    pub const fn v(n: u8, alta: bool) -> Reg {
         Reg(96 + 2 * n + alta as u8)
     }
     /// ARM64: base del bloque del hilo y monitor exclusivo (dirección y bytes; 0 = abierto).

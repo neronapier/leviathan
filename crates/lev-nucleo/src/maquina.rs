@@ -177,6 +177,10 @@ fn cierto(v: u64, t: Ty) -> bool {
 pub trait Mundo: Memoria {
     /// Dirección que tenía RSP al entrar.
     fn base_marco(&self) -> u64;
+    /// Bytes de un puntero en el programa original.
+    fn puntero(&self) -> u8 {
+        8
+    }
     /// Los argumentos llegan con el tipo que tienen en C, antes de la conversión que pida el prototipo.
     fn llamar(&mut self, a: &Dest, libre: bool, dir: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>>;
     /// Lo que quedó en el registro de resultados `k` del convenio tras la última llamada.
@@ -427,7 +431,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
             S::Llama { r, r2, mas, a, args, ret, .. } => {
                 let d = match a {
                     Dest::Func(d, _) => *d,
-                    Dest::Ranura(d, _) => self.m.leer(*d, 8)?,
+                    Dest::Ranura(d, _) => { let n = self.m.puntero(); self.m.leer(*d, n)? },
                     Dest::Puntero(e) => self.exp_a(e, Ty::N(64))?,
                 };
                 let v: Option<Vec<_>> = args.iter().map(|x| self.exp(x)).collect();
