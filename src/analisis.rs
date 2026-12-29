@@ -396,7 +396,9 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     if !rs.is_empty() || !incrustados.is_empty() {
         ctl.fijar(format!("Interpretando los recursos de {nombre}"), 0)?;
         let dir = salida.join("recursos");
-        let r = recursos::recuperar(rs, incrustados, &dir);
+        // Sin ningún programa, los avisos no tienen otro sitio.
+        let propio = (docs.is_empty() && !avisos.is_empty()).then(|| Recurso { ruta: nombre.clone(), formato: "Paquete".into(), metadatos: vec![], original: None, abiertos: vec![], notas: std::mem::take(&mut avisos) });
+        let r = recursos::recuperar(rs, incrustados, propio, &dir);
         let contenido = r.map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Recursos);
         docs.push(Documento { nombre: "Recursos".into(), origen: ruta.into(), dir, ficha: ficha::de_recursos(), contenido });
     }

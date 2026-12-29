@@ -43,9 +43,10 @@ pub fn de_ejecutable(ruta: &str, b: &[u8]) -> Option<(String, lev_recursos::Recu
 }
 
 /// Interpreta en paralelo y escribe en `destino`. Un recurso dañado se anota y no detiene a los demás.
-pub fn recuperar(brutos: Vec<Bruto>, incrustados: Vec<(String, lev_recursos::Recurso)>, destino: &Path) -> Result<Vec<Recurso>> {
+/// `propio` es lo que haya que decir del paquete entero.
+pub fn recuperar(brutos: Vec<Bruto>, incrustados: Vec<(String, lev_recursos::Recurso)>, propio: Option<Recurso>, destino: &Path) -> Result<Vec<Recurso>> {
     let mut usadas = HashSet::new();
-    let mut v = vec![];
+    let mut v: Vec<Recurso> = propio.into_iter().collect();
     // Por tandas: en memoria solo están a la vez los recursos de una.
     for tanda in brutos.chunks(64) {
         let hechos: Vec<_> = tanda.par_iter().map(|b| lev_recursos::interpretar(&b.datos)).collect();

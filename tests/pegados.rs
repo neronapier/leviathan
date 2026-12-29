@@ -146,6 +146,14 @@ fn mapa_suelto() {
     let docs = abrir(&d.path().join("prueba.w3x"), &d.path().join("s"));
     let Contenido::Recursos(v) = &docs[0].contenido else { panic!("{}", docs[0].nombre) };
     assert_eq!(v.len(), 17);
+    // Sin ningún programa, lo que no se puede abrir se dice igual.
+    let mut b = en_mapa(&mpq());
+    b.extend(b"W3XG\r\n\x1a\n\x02\0\x68\0\x0d\0\0\0");
+    b.extend([&100u32.to_le_bytes()[..], &[0xA5; 310]].concat());
+    std::fs::write(d.path().join("otra.w3x"), b).unwrap();
+    let docs = abrir(&d.path().join("otra.w3x"), &d.path().join("s2"));
+    let Contenido::Recursos(v) = &docs[0].contenido else { panic!("{}", docs[0].nombre) };
+    assert!(v.len() == 18 && v[0].ruta == "otra.w3x" && v[0].notas[0].contains("1 registros W3XG"), "{:?}", v[0].notas);
     let f = leviathan::ficha::analizar(&en_mapa(&mpq()));
     assert_eq!((&f.formato[..], &f.tipo[..]), ("Mapa de Warcraft III", "Paquete o archivo comprimido"));
 }
