@@ -492,7 +492,15 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
                     // El compilador no pone código detrás de una llamada que no vuelve: si ahí
                     // empieza otra función y nada dice que esta vuelva, es que no lo hace.
                     let nada = firma.as_ref().is_none_or(|f| f.ret == Ret::Desconocido);
-                    if nada && (ajena(*vuelve) || tablas.mudas.contains(&d)) {
+                    // En PowerPC, detrás de la última instrucción va una palabra a cero, que no es ninguna instrucción: volver
+                    // ahí sería detenerse.
+                    let palabra = |x: u64| e.codigo(x)?.get(..4)?.try_into().ok().map(if conv.mayor() { u32::from_be_bytes } else { u32::from_le_bytes });
+                    let acaba = matches!(conv.arq, Arq::Ppc(_)) && {
+                        let salta = matches!(palabra(*vuelve), Some(0x6000_0000 | 0xe841_0018));
+                        palabra(if salta { *vuelve + 4 } else { *vuelve }) == Some(0)
+                    };
+                    if acaba {
+                    } else if nada && (ajena(*vuelve) || tablas.mudas.contains(&d)) {
                         sin_vuelta.insert(d);
                     } else if !firma.is_some_and(|f| f.no_vuelve) {
                         pend.push(*vuelve);
