@@ -75,9 +75,11 @@ fn principal() -> Result<()> {
     if que == "--version" { println!("leviathan-ia {}", env!("CARGO_PKG_VERSION")); return Ok(()) }
     if !["servir", "mirar"].contains(&que) { bail!(USO) }
     let dice = |n: &str| a.iter().position(|x| x == n).and_then(|k| a.get(k + 1));
+    // Entera: un nombre suelto se buscaría en el PATH, y se arrancaría otro que no es el que se ha dicho.
+    let ruta = |n: &str| -> Result<std::path::PathBuf> { Ok(std::path::absolute(dice(n).context(USO)?)?) };
     let c = match dice("--direccion") {
         Some(d) => Cual::Abierto { en: http::Direccion::leer(&d.to_string_lossy())?, nombre: dice("--nombre").map(|n| n.to_string_lossy().into_owned()) },
-        None => Cual::Propio { programa: dice("--servidor").context(USO)?.into(), modelo: dice("--modelo").context(USO)?.into(), cpu: a.iter().any(|x| x == "--cpu") },
+        None => Cual::Propio { programa: ruta("--servidor")?, modelo: ruta("--modelo")?, cpu: a.iter().any(|x| x == "--cpu") },
     };
     if que == "mirar" { decir(&servidor::mirar(&c)?) } else { servir(&c) }
 }

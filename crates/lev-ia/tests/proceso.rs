@@ -80,6 +80,9 @@ fn se_dice_como_va() {
     assert_eq!(r["huecos"][0]["texto"], "hola");
     drop(m.h.stdin.take());
     m.acaba();
+    // Un nombre suelto es el de esta carpeta, no uno del PATH.
+    let o = Command::new(env!("CARGO_BIN_EXE_leviathan-ia")).current_dir(LLAMA.parent().unwrap()).arg("mirar").arg("--servidor").arg(LLAMA.file_name().unwrap()).arg("--modelo").arg(&m.modelo).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     // Mirar no carga nada.
     let o = Command::new(env!("CARGO_BIN_EXE_leviathan-ia")).arg("mirar").arg("--servidor").arg(&*LLAMA).arg("--modelo").arg(&m.modelo).output().unwrap();
     assert_eq!(serde_json::from_slice::<Value>(&o.stdout).unwrap(), json!({ "donde": "Una tarjeta", "lento": false, "porque": "" }));
