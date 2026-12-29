@@ -7,8 +7,6 @@ use std::process::{Command, Stdio};
 
 /// Lo que aún no se recupera, con su causa. Si uno de estos pasa a funcionar, la prueba falla para que se quite.
 const PENDIENTES: &[(&str, &str)] = &[
-    ("hilo", "variables por hilo (fs:) y setjmp"),
-    ("variables", "función variádica propia: argumentos que viajan en la pila"),
 ];
 
 fn correr(ruta: &Path) -> (Option<i32>, Vec<u8>) {

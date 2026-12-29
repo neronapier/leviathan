@@ -131,6 +131,8 @@ pub struct Func {
     destinos: FxHashMap<u64, Objetivo>,
     /// Resultados de llamadas que, según su firma, no significan nada.
     restos: FxHashSet<u32>,
+    /// Los de coma flotante entre ellos: pasados tal cual a otra función no son un argumento.
+    no_devueltos: FxHashSet<u32>,
     /// XMM0 tras llamar a quien no se conoce: un resto si solo se deja pasar, un resultado si se calcula con él.
     inciertos: FxHashSet<u32>,
     /// Llamadas cuyo resultado se usa como flotante o entero en contra de su firma.
@@ -493,7 +495,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), retornos_usados: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -739,8 +741,9 @@ impl Constructor<'_> {
         }
         match ret {
             Ret::Flotante(_) | Ret::ParFlot => {}
+            // Aunque la firma diga otra cosa: si se calcula con él, es la firma la que se contradice, y tiene que verse.
             Ret::Desconocido => { self.f.inciertos.insert(tf); }
-            _ => { self.f.restos.insert(tf); }
+            _ => { self.f.inciertos.insert(tf); self.f.no_devueltos.insert(tf); }
         }
         if !matches!(ret, Ret::Par | Ret::ParFlot) {
             self.f.restos.insert(ts);
@@ -754,7 +757,9 @@ impl Constructor<'_> {
             Objetivo::Directo(d) => {
                 let (tx, vx) = self.f.g.tmp(64);
                 self.f.segundos_flot.insert(tx, (d, tf));
-                self.f.restos.insert(tx);
+                // Calcular con él lo da por bueno; dejarlo pasar, no.
+                self.f.inciertos.insert(tx);
+                self.f.no_devueltos.insert(tx);
                 Some(vx)
             }
             _ => None,
@@ -1354,6 +1359,19 @@ impl Func {
             n => hijos(n).into_iter().any(|h| self.basura(h, None, visto)),
         }
     }
+    /// ¿Es, por algún camino, el registro tal como lo dejó una llamada que no devuelve nada en él?
+    fn pasa_resto(&self, i: Id) -> bool {
+        let (mut pend, mut visto) = (vec![i], FxHashSet::default());
+        while let Some(i) = pend.pop() {
+            match self.g.n(i) {
+                _ if !visto.insert(i) => {}
+                Nodo::Tmp(t) if self.no_devueltos.contains(&t) => return true,
+                Nodo::Phi(p) => pend.extend(&self.phis[&p].args),
+                _ => {}
+            }
+        }
+        false
+    }
     /// ¿Llega algún valor de verdad por alguno de los caminos? Que otro devuelva el parámetro que ya estaba en ese
     /// registro no lo desmiente: así acaba `return n > 0 ? leer() : por_defecto`.
     fn trae_algo(&self, i: Id, r: Option<Reg>) -> bool {
@@ -1457,7 +1475,7 @@ impl Func {
                     k += 1;
                     continue;
                 };
-                let limpio = |s: &Self, v: Id, r: Reg| !s.basura(v, (!propios.contains(&r)).then_some(r), &mut FxHashSet::default());
+                let limpio = |s: &Self, v: Id, r: Reg| !s.pasa_resto(v) && !s.basura(v, (!propios.contains(&r)).then_some(r), &mut FxHashSet::default());
                 let mut args = vec![];
                 let mut antes = vec![];
                 let fijos = firma.as_ref().map_or(0, |f| f.params.iter().filter(|p| matches!(p.0, Lugar::Entero(_))).count());
@@ -1951,6 +1969,10 @@ impl Func {
     fn usados_en_pareja(&self) -> FxHashSet<Nodo> {
         self.usados_con(&|e| {
             let mut u = e.usa();
+            // Sin firma, los argumentos son una suposición.
+            if let Ef::Llamar { firma: None, .. } = e {
+                u.retain(|i| !matches!(self.g.n(*i), Nodo::Tmp(t) if self.segundos_flot.contains_key(&t)));
+            }
             if let Ef::Llamar { args, firma: Some(f), .. } = e {
                 let en = |n: u8| f.params.iter().position(|p| p.0 == Lugar::Flotante(n)).and_then(|k| args.get(k).copied());
                 if let Some(x) = en(1) {
@@ -2113,17 +2135,45 @@ impl Func {
         self.phis.values_mut().for_each(|p| p.b = nuevo[p.b]);
     }
 
-    /// Guarda los registros vectoriales solo si AL no es cero: así empiezan las variádicas en System V.
+    /// Primer registro entero que una variádica de System V deja en la zona que recorre `va_arg`: ahí se guardan
+    /// seguidos, uno cada 8 bytes, desde el primero sin nombre hasta el último.
+    fn primero_variable(&self) -> Option<usize> {
+        if !self.conv.al {
+            return None;
+        }
+        let en = |r: Reg| self.b.iter().flat_map(|b| &b.ef).filter_map(move |e| match &e.1 {
+            Ef::Escribir { dir, val, .. } if self.g.n(*val) == Nodo::Reg(r) => pila(&self.g, *dir),
+            _ => None,
+        });
+        let regs = &self.conv.enteros[..self.conv.fijos];
+        en(regs[regs.len() - 1]).map(|z| regs.iter().enumerate().rev().take_while(|(k, r)| en(**r).any(|d| d == z - 8 * (regs.len() - 1 - k) as i64)).last().map_or(regs.len(), |x| x.0)).min()
+    }
+    /// Lleva a alguna parte la dirección del primer argumento de la pila, sin limitarse a leerlo: `va_list` la guarda.
+    fn recorre_pila(&self) -> bool {
+        let es = |i: Id| pila(&self.g, i) == Some(self.conv.pila0);
+        self.phis.values().any(|p| p.args.iter().any(|a| es(*a))) || self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(&e.1, Ef::Escribir { val, .. } if es(*val)))
+    }
+    /// Así empiezan las variádicas en System V: guardan los registros vectoriales solo si AL no es cero o, si no los
+    /// usan, al menos los enteros junto a la dirección de los argumentos de la pila.
     pub fn variadica(&self) -> bool {
         let u = self.usados();
+        if self.recorre_pila() && self.primero_variable().is_some_and(|k| k + 1 < self.conv.fijos) {
+            return true;
+        }
         self.conv.al && u.contains(&Nodo::Reg(Reg::RAX)) && (0..8).all(|k| u.contains(&Nodo::Reg(Reg::xmm(k, false))))
     }
     /// Firma que ven las demás funciones.
     pub fn firma(&self, nombre: String) -> Firma {
         let variadica = self.variadica();
+        let mut params = self.parametros();
+        if variadica {
+            // Los que tienen nombre van siempre, aunque la función no los use; quien llama pasa los demás detrás.
+            let n = self.primero_variable().unwrap_or(0);
+            params = (0..n as u8).map(|k| (Lugar::Entero(k), params.iter().find(|p| p.0 == Lugar::Entero(k)).map_or(0, |p| p.1))).collect();
+        }
         let vuelve = self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { .. } | FinB::Indirecto { .. }));
         let llama = self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { .. }));
-        Firma { nombre, params: if variadica { vec![] } else { self.parametros() }, ret: self.ret, variadica, no_vuelve: !vuelve && llama, modifica: Some(self.modifica), limpia: self.limpia }
+        Firma { nombre, params, ret: self.ret, variadica, no_vuelve: !vuelve && llama, modifica: Some(self.modifica), limpia: self.limpia }
     }
     /// Registros y posiciones de pila de entrada que la función usa como parámetros.
     pub fn parametros(&self) -> Vec<(Lugar, u8)> {

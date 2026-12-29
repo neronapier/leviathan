@@ -98,7 +98,7 @@ pub fn generar(f: &Func, nom: &dyn Nombres) -> Result<FuncionC, String> {
     auxiliares(&cuerpo, &mut g.vars);
     let mut registros: Vec<_> = usadas.iter().filter_map(|n| Some((n.clone(), Reg(n.strip_prefix("registro_")?.parse().ok()?)))).collect();
     registros.sort_by_key(|r| r.1);
-    Ok(FuncionC { variadica: f.variadica(), par: f.ret == Ret::Par, par_doble: f.ret == Ret::ParFlot, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
+    Ok(FuncionC { base_hilo: None, variadica: f.variadica(), par: f.ret == Ret::Par, par_doble: f.ret == Ret::ParFlot, largo: f.ret == Ret::Real80, registros, nombre: nom.funcion(f.dir), ret, params, vars: g.vars, marco: f.marco, punteros: vec![], cuerpo })
 }
 
 impl Gen<'_> {

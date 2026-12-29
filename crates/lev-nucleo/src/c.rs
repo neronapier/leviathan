@@ -131,6 +131,8 @@ pub struct FuncionC {
     pub marco: Option<(i64, u64)>,
     /// Registros cuyo valor al entrar usa la función sin que sean parámetros.
     pub registros: Vec<(String, crate::ir::Reg)>,
+    /// Expresión de C que da la base de los datos propios de cada hilo (FS en Linux), si se conoce.
+    pub base_hilo: Option<String>,
     pub cuerpo: Vec<S>,
     /// Parámetros y variables de 64 bits que se declaran como punteros: (nombre, tipo de C).
     pub punteros: Vec<(String, Arc<str>)>,
@@ -456,7 +458,7 @@ impl FuncionC {
         }
         for (n, r) in &self.registros {
             // En una función variádica, AL acota los registros vectoriales ocupados: guardarlos todos no cambia nada.
-            let _ = writeln!(s, "    uint64_t {n}{}; /* registro {} al entrar */", if self.variadica && r.0 == 0 { " = 8" } else { "" }, r.0);
+            let _ = writeln!(s, "    uint64_t {n}{}; /* registro {} al entrar */", if self.variadica && r.0 == 0 { " = 8".into() } else if let (crate::ir::Reg::FS, Some(b)) = (*r, &self.base_hilo) { format!(" = {b}") } else { String::new() }, r.0);
         }
         if let Some((_, n)) = self.marco {
             let _ = writeln!(s, "    _Alignas(16) uint8_t marco[{n}];");
