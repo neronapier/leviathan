@@ -115,7 +115,6 @@ fn busca_versiones(hash: u32) -> Vec<[u32; 4]> {
             for a in 5..13 { if combina(s, finales[a as usize]) as u32 == hash && !r.contains(&[a, b, c, d]) { r.push([a, b, c, d]) } }
         }
     } }
-    if !r.is_empty() { return r }
     for a in 14..20 { for b in 0..10 { for c in 0..700 {
         let s = [a, b, c].iter().fold(0, |s, x| hash_nuevo(s, *x));
         for d in 0..150 { let s = hash_nuevo(s, d); if s as u32 == hash || con_cola(s, "-electron.0") == hash { r.push([a, b, c, d]) } }
