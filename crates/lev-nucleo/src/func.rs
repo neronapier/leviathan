@@ -2696,7 +2696,7 @@ impl Func {
             match self.g.n(i) {
                 Nodo::Const(c) if e.constante(c, 8).is_some() => base = base.max(Some(c)),
                 n => {
-                    indice |= matches!(n, Nodo::Bin(B::Shl | B::Mul, ..)) || matches!(n, Nodo::Un(U::Zext | U::Sext, x) if self.g.w(x) <= 32);
+                    indice |= matches!(n, Nodo::Bin(B::Shl | B::Mul, ..)) || matches!(n, Nodo::Un(U::Zext | U::Sext, x) if self.g.w(x) <= 32 && !(self.conv.ptr == 32 && i == dir));
                     pend.extend(hijos(n));
                 }
             }
