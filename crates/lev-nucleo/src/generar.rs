@@ -344,7 +344,8 @@ impl Gen<'_> {
                         None => {
                             let flot = f.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { flot, .. } if flot == t));
                             // En un `_Bool`, C guardaría si el resultado es distinto de cero, no el bit que mira el original.
-                            let ty = match self.tipo_hoja(u, flot, 64) { Ty::Bool => Ty::N(8), t => t };
+                            // Y lo que llega en el registro entero se recoge entero, aunque luego se use como `double`.
+                            let ty = match self.tipo_hoja(u, flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if !flot => Ty::N(w), t => t };
                             // Las dos mitades de un resultado doble comparten nombre.
                             let doble = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { t: x, seg, .. } if x == t || seg == t => Some((x, seg)), _ => None });
                             let usado = |x: u32| us.contains_key(&Nodo::Tmp(x));
@@ -661,7 +662,7 @@ impl Gen<'_> {
                         Objetivo::Importada(d) => Dest::Ranura(*d, self.nom.importada(*d)),
                         Objetivo::Indirecto(x) => Dest::Puntero(self.a(*x, Ty::N(64))),
                     };
-                    let (mut r, mut r2) = (self.var_tmp(*t).or(self.var_tmp(*flot)), self.var_tmp(*seg).map(|v| v.0));
+                    let (mut r, mut r2) = (self.var_tmp(*t).filter(|_| !self.f.es_resto(*t) || self.var_tmp(*flot).is_none()).or(self.var_tmp(*flot)), self.var_tmp(*seg).map(|v| v.0));
                     if st.iter().any(|t| self.var_tmp(*t).is_some()) {
                         (r, r2) = (Some((format!("r{}l.p.m", st[0]), Ty::N(64))), Some(format!("r{}l.p.se", st[0])));
                     }

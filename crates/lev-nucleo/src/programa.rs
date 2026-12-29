@@ -58,7 +58,7 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                     let pedido = exigidos.read().unwrap().contains_key(&d);
                     f.ret = match (v.ret, f.ret) {
                         // El ancho solo crece: con el menor, quien llama perdería la mitad alta.
-                        (_, n @ Ret::Entero(32)) if f.sucia => n,
+                        (_, n @ Ret::Entero(..64)) if f.sucia => n,
                         (Ret::Entero(a), Ret::Entero(b)) => Ret::Entero(a.max(b)),
                         // Dejar de devolver es seguro: quien use el resultado lo votará, y entonces se exige.
                         (_, n @ (Ret::Par | Ret::ParFlot | Ret::Nada)) => n,
@@ -73,7 +73,7 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
                         (a, _) => a,
                     };
                 }
-                f.sucia &= f.ret == Ret::Entero(32);
+                f.sucia &= matches!(f.ret, Ret::Entero(..64));
                 f
             });
             if fs.get(&d) != nueva.as_ref() {
