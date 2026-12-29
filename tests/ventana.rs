@@ -490,6 +490,21 @@ fn sin_raton() {
     capturar(&mut h, "atajos");
     h.key_press(Key::Escape);
     h.run_steps(3);
+    // Ningún botón se anuncia con el dibujo del icono.
+    let mudos = h.query_all_by_role(eframe::egui::accesskit::Role::Button).filter_map(|x| x.accesskit_node().label()).filter(|l| l.trim().is_empty() || l.chars().any(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))).count();
+    assert_eq!(mudos, 0);
+    // Un menú, solo con el teclado: se abre, se elige y se cierra.
+    for _ in 0..4 { h.key_press(Key::Tab); h.run_steps(2); }
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Tema claro");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    assert!(h.query_by_label("Tema claro").is_none() && h.query_by_label("Tema oscuro").is_none(), "el menú sigue abierto");
+    h.key_press(Key::Escape);
+    h.run_steps(2);
     // El proyecto se cierra con el último programa.
     h.key_press_modifiers(M::COMMAND, Key::PageUp);
     h.run_steps(2);

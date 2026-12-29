@@ -160,7 +160,13 @@ impl App {
         let buscable = nativo || self.hay_grafo();
         Panel::top("menu").frame(panel(ui).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                let op = |ui: &mut Ui, t: &str, a: &str, activo: bool| ui.add_enabled(activo, Button::new(t).shortcut_text(a)).clicked();
+                let op = |ui: &mut Ui, t: &str, a: &str, activo: bool| {
+                    let b = Button::new(t).wrap_mode(egui::TextWrapMode::Extend);
+                    let r = ui.add_enabled(activo, if a.is_empty() { b } else { b.shortcut_text(a) }).clicked();
+                    // Con el ratón se cierra solo; con Intro hay que pedirlo.
+                    if r { ui.close() }
+                    r
+                };
                 ui.menu_button("Archivo", |ui| {
                     if op(ui, "Abrir programa…", "Ctrl+O", true) {
                         self.pedir_archivo(&ctx);
@@ -251,7 +257,12 @@ impl App {
         });
         Panel::top("herramientas").frame(panel(ui).inner_margin(egui::Margin::symmetric(8, 5))).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let b = |ui: &mut Ui, i: &str, t: &str, activo: bool| ui.add_enabled(activo, Button::new(RichText::new(i).size(16.0)).min_size(Vec2::new(30.0, 26.0))).on_hover_text(t).clicked();
+                let b = |ui: &mut Ui, i: &str, t: &str, activo: bool| {
+                    let r = ui.add_enabled(activo, Button::new(RichText::new(i).size(16.0)).min_size(Vec2::new(30.0, 26.0))).on_hover_text(t);
+                    // Un lector de pantalla no sabe leer el icono.
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, activo, t));
+                    r.clicked()
+                };
                 if b(ui, ic::FOLDER_OPEN, "Abrir programa (Ctrl+O)", true) {
                     self.pedir_archivo(&ctx);
                 }
@@ -266,7 +277,10 @@ impl App {
                     self.mover_historial(1);
                 }
                 let grafo = Button::selectable(self.en_grafo, RichText::new(ic::GRAPH).size(16.0)).min_size(Vec2::new(30.0, 26.0));
-                if ui.add_enabled(self.hay_grafo(), grafo).on_hover_text("Ver lo que rodea a lo elegido (Espacio)").clicked() {
+                let (hay, t) = (self.hay_grafo(), "Ver lo que rodea a lo elegido (Espacio)");
+                let r = ui.add_enabled(hay, grafo).on_hover_text(t);
+                r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, hay, self.en_grafo, t));
+                if r.clicked() {
                     self.en_grafo ^= true;
                 }
                 if b(ui, ic::CROSSHAIR, "Ir a una dirección o símbolo (G)", buscable) {
