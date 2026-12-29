@@ -7,10 +7,10 @@ use crate::verificar::{Informe, Nivel, Opciones};
 use anyhow::{anyhow, bail, Result};
 use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
-use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato};
-use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS64, APPLE64, ARM64_WIN, SYSV, WIN64, X86};
+use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato, Texto};
+use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS64, APPLE64, ARM64_WIN, ILP32, ILP32D, LP64, LP64D, SYSV, WIN64, X86};
 use lev_nucleo::c::{FuncionC, Ty};
-use lev_nucleo::func::{Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
+use lev_nucleo::func::{Canario, Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
 use lev_nucleo::generar::{generar, Nombres};
 use lev_nucleo::ir::{masc, Nodo};
 use lev_nucleo::programa::{construir_seguro, estabilizar};
@@ -35,6 +35,7 @@ pub(crate) struct Prog {
     pub(crate) cadenas: FxHashMap<u64, usize>,
     firmas: RwLock<FxHashMap<u64, Firma>>,
     exigidos: RwLock<FxHashMap<u64, Ret>>,
+    canario: Option<Canario>,
 }
 
 pub(crate) fn convenio(a: Abi) -> &'static Convenio {
@@ -45,6 +46,10 @@ pub(crate) fn convenio(a: Abi) -> &'static Convenio {
         Abi::Aapcs64 => &AAPCS64,
         Abi::WinArm64 => &ARM64_WIN,
         Abi::AppleArm64 => &APPLE64,
+        Abi::Lp64d => &LP64D,
+        Abi::Lp64 => &LP64,
+        Abi::Ilp32d => &ILP32D,
+        Abi::Ilp32 => &ILP32,
     }
 }
 /// Traduce un prototipo de C al convenio de llamada. `None` si algún valor viaja de una forma que
@@ -74,6 +79,10 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
             }
             continue;
         }
+        // Aún no se sabe expresar un valor repartido entre dos registros.
+        if conv.ptr == 32 && !conv.arq.es_x86() && w > 32 && (flot.is_none() || f as usize >= conv.flotantes.len()) {
+            return None;
+        }
         let lugar = if conv.comunes {
             // Cada posición tiene su registro, sea entero o flotante.
             match (n, flot) {
@@ -84,7 +93,8 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         } else if flot.is_some() && (f as usize) < conv.flotantes.len() {
             f += 1;
             Lugar::Flotante(f - 1)
-        } else if flot.is_none() && (e as usize) < conv.fijos {
+        } else if (flot.is_none() || conv.var_entera) && (e as usize) < conv.fijos {
+            // En RISC-V, los reales que ya no caben en sus registros pasan a los enteros.
             e += 1;
             Lugar::Entero(e - 1)
         } else {
@@ -92,12 +102,14 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
             if std::ptr::eq(conv, &APPLE64) && w < 64 {
                 return None;
             }
-            pila += 8;
-            Lugar::Pila(pila - 8)
+            pila += conv.hueco;
+            Lugar::Pila(pila - conv.hueco)
         };
         params.push((lugar, w));
     }
     let ret = match p.retorno.clase {
+        // Sin registros reales en el convenio, el resto del registro entero queda sin definir.
+        ClaseTipo::Flotante(_) if conv.flot.is_none() && !conv.x87() => return None,
         ClaseTipo::Vacio => Ret::Nada,
         ClaseTipo::Flotante(w) => Ret::Flotante(w),
         ClaseTipo::LongDouble if doble => Ret::Flotante(64),
@@ -141,6 +153,12 @@ impl Prog {
         importadas.iter().for_each(|n| { unico(n, 0); });
         let nombres = bin.funciones.iter().filter(|f| !trampolines.contains_key(&f.dir))
             .map(|f| (f.dir, unico(&f.nombre.clone().unwrap_or_else(|| format!("fun_{:x}", f.dir)), f.dir))).collect();
+        // Donde el canario no está en el bloque del hilo, es un dato de la biblioteca de C.
+        let canario = if conv.canario.is_some() || bin.formato != Formato::Elf { None } else {
+            const N: &str = "__stack_chk_guard";
+            bin.importaciones.iter().find(|i| i.original == N).and_then(|i| i.ranura).map(Canario::Ranura)
+                .or_else(|| bin.simbolos.iter().find(|s| s.original == N && !s.es_funcion).map(|s| Canario::Dato(s.dir)))
+        };
         Prog {
             ranuras: indice(|i| i.ranura),
             trampolines,
@@ -148,6 +166,7 @@ impl Prog {
             nombres,
             importadas,
             cadenas: bin.cadenas.iter().enumerate().filter(|c| c.1.clase == ClaseCadena::C).map(|(k, c)| (c.dir, k)).collect(),
+            canario,
             bin,
             firmas: RwLock::default(),
             exigidos: RwLock::default(),
@@ -185,6 +204,12 @@ impl Entorno for Prog {
     }
     fn convenio(&self) -> &'static Convenio {
         convenio(self.bin.abi)
+    }
+    fn valores_de_entrada(&self, d: u64) -> Vec<(lev_nucleo::ir::Reg, u64)> {
+        self.bin.valores_de_entrada(d).into_iter().map(|(r, v)| (lev_nucleo::ir::Reg::x(r), v)).collect()
+    }
+    fn canario_global(&self) -> Option<Canario> {
+        self.canario
     }
     fn retorno_exigido(&self, d: u64) -> Option<Ret> {
         self.exigidos.read().unwrap_or_else(|e| e.into_inner()).get(&d).cloned()
@@ -229,6 +254,16 @@ pub(crate) fn literal(t: &str) -> String {
 fn hexa(d: u64) -> String {
     format!("{d:x}")
 }
+/// Texto de una instrucción de las arquitecturas que no son x86.
+fn desensamblar(a: Arquitectura, d: u64, palabra: u32) -> Texto {
+    match a {
+        Arquitectura::Riscv64 | Arquitectura::Riscv32 => lev_binario::desensamblar_riscv(d, palabra, a == Arquitectura::Riscv64),
+        _ => {
+            let t = lev_binario::desensamblar_arm64(d, palabra);
+            Texto { nemonico: t.nemonico, operandos: t.operandos, destino: t.destino, termina_bloque: t.termina_bloque }
+        }
+    }
+}
 fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
     let mut fmt = IntelFormatter::new();
     fmt.options_mut().set_hex_prefix("0x");
@@ -240,7 +275,7 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
         let i = match i {
             Instr::X86(i) => i,
             Instr::Fija(_, palabra, _) => {
-                let t = lev_binario::desensamblar_arm64(*d, *palabra);
+                let t = desensamblar(p.bin.arquitectura, *d, *palabra);
                 if t.termina_bloque {
                     cabezas.insert(i.sigue());
                     cabezas.extend(t.destino);
@@ -462,7 +497,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let b = &p.bin;
     let programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
-        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", _ => "ARM64" }.into(),
+        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits" }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
         externas: b.importaciones.iter().zip(&p.importadas).map(|(i, n)| Simbolo { nombre: n.clone(), dir: i.trampolin.or(i.ranura).unwrap_or(0) }).collect(),
         cadenas: b.cadenas.iter().map(|c| Cadena { dir: c.dir, texto: c.texto.clone(), usos: usos.remove(&c.dir).unwrap_or_default() }).collect(),

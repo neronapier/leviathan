@@ -9,7 +9,7 @@ use crate::modelo::sanear;
 use crate::nativo::{literal, Prog};
 use iced_x86::{Decoder, DecoderOptions, Instruction, OpKind};
 use lev_binario::{Clase, Formato, Origen, Region};
-use lev_nucleo::convenio::{Arq, Instr};
+use lev_nucleo::convenio::Instr;
 use lev_nucleo::func::{pila, Ef, Entorno, FinB, Func, Objetivo, Ret};
 use lev_nucleo::generar::Nombres;
 use lev_nucleo::ir::{masc, Id, Nodo, Reg, B, U};
@@ -198,8 +198,8 @@ impl<'a> Vista<'a> {
                 numeros.extend([x, x.wrapping_neg(), x as u32 as u64, (x as u32).wrapping_neg() as u64]);
             }
         }
-        if f.conv.arq == Arq::Arm64 {
-            // Las direcciones se calculan siempre a partir de la de la instrucción (ADRP, ADR).
+        if !f.conv.arq.es_x86() {
+            // Las direcciones se calculan siempre a partir de la de la instrucción (ADRP y ADR, o AUIPC) o de `gp`.
             rip.extend((0..f.g.tam() as u32).map(Id).filter(|i| f.g.w(*i) == 64).filter_map(|i| f.g.constante(i)).filter(|c| p.bin.region(*c).is_some()));
         }
         Vista { p, d, rip, numeros, citados: RefCell::default() }

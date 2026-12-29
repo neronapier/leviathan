@@ -1,4 +1,5 @@
 //! Ficha técnica de un archivo: qué es, con qué se hizo y si se puede decompilar.
+use crate::bruto::Maquina;
 use crate::identificar::{identificar_bytes, Clase};
 use crate::lenguaje;
 use goblin::{mach::Mach, Object};
@@ -103,6 +104,13 @@ pub fn de_recursos() -> Ficha {
     Ficha { formato: "Varios".into(), arquitectura: no(), tipo: "Recursos".into(), compilador: no(), lenguaje: no(), pistas: vec![], proteccion: None, decompilable: "No es código: se describe y se convierte a formatos abiertos".into() }
 }
 
+/// Procesadores cuyo código máquina se decompila, en una frase.
+fn procesadores() -> String {
+    let v = Maquina::TODAS.map(Maquina::nombre);
+    let (ultimo, resto) = v.split_last().unwrap_or((&"", &[]));
+    format!("{} y {ultimo}", resto.join(", "))
+}
+
 pub fn analizar(b: &[u8]) -> Ficha {
     let t = identificar_bytes(b);
     let (formato, tipo) = tipo_y_formato(b).unwrap_or_else(|| {
@@ -145,8 +153,8 @@ pub fn analizar(b: &[u8]) -> Ficha {
                 (lenguaje::PYINSTALLER, _) => "Sí, a Python".into(),
                 (lenguaje::JAR, _) => "Sí, a Java".into(),
                 (lenguaje::BUNDLE, _) => "Sí, a C#".into(),
-                _ if ["x86-64", "x86", "ARM64"].contains(&&f.arquitectura[..]) || f.formato.starts_with("Mach-O universal") => "Sí, a C, con verificación".into(),
-                _ => "Todavía no: por ahora solo código máquina x86-64, x86 y ARM64".into(),
+                _ if Maquina::TODAS.iter().any(|m| m.nombre() == f.arquitectura) || f.formato.starts_with("Mach-O universal") => "Sí, a C, con verificación".into(),
+                _ => format!("Todavía no: por ahora solo código máquina {}", procesadores()),
             };
         }
         Clase::Bytecode => {
