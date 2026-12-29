@@ -111,16 +111,24 @@ fn inicio(f: std::fs::File, n: usize) -> Vec<u8> {
 /// Un solo archivo abierto por su cuenta. Los de su carpeta no forman parte de él, pero le dan los datos que guarda fuera.
 pub struct Suelto {
     propio: [String; 1],
-    datos: Arc<Vec<u8>>,
+    /// Su contenido, o dónde está y cuánto ocupa si se va leyendo del disco.
+    datos: Result<Arc<Vec<u8>>, (PathBuf, u64)>,
     /// Por su nombre en minúsculas: los juegos hechos en Windows no siempre lo citan igual.
     junto: BTreeMap<String, (PathBuf, u64)>,
     vecinos: Vec<String>,
 }
 impl Suelto {
+    /// Sin leerlo entero: los contenedores de algunos juegos ocupan más que la memoria.
+    pub fn en_disco(ruta: &Path) -> Self {
+        Self::con(ruta, Err((ruta.into(), std::fs::metadata(ruta).map_or(0, |m| m.len()))))
+    }
     pub fn nuevo(ruta: &Path, datos: Vec<u8>) -> Self {
+        Self::con(ruta, Ok(Arc::new(datos)))
+    }
+    fn con(ruta: &Path, datos: Result<Arc<Vec<u8>>, (PathBuf, u64)>) -> Self {
         let nombre = ruta.file_name().map_or("archivo".into(), |n| n.to_string_lossy().into_owned());
         let dir = ruta.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let mut o = Suelto { propio: [nombre.clone()], datos: Arc::new(datos), junto: BTreeMap::new(), vecinos: vec![] };
+        let mut o = Suelto { propio: [nombre.clone()], datos, junto: BTreeMap::new(), vecinos: vec![] };
         for (d, p) in [(dir.to_path_buf(), ""), (dir.join("Resources"), "Resources/")] {
             for e in std::fs::read_dir(d).into_iter().flatten().flatten().take(MAX_ARCHIVOS) {
                 let (Ok(t), Some(n)) = (e.file_type(), e.file_name().to_str().map(|n| format!("{p}{n}"))) else { continue };
@@ -135,7 +143,7 @@ impl Suelto {
     /// Devuelve el archivo, sin copiarlo si nadie más lo tiene.
     pub fn soltar(self) -> (String, Vec<u8>) {
         let [n] = self.propio;
-        (n, Arc::unwrap_or_clone(self.datos))
+        (n, self.datos.map_or_else(|x| std::fs::read(x.0).unwrap_or_default(), Arc::unwrap_or_clone))
     }
 }
 impl Arbol for Suelto {
@@ -146,17 +154,26 @@ impl Arbol for Suelto {
         &self.propio
     }
     fn largo(&self, ruta: &str) -> u64 {
-        if ruta == self.propio[0] { return self.datos.len() as u64 }
+        if ruta == self.propio[0] { return self.datos.as_ref().map_or_else(|x| x.1, |d| d.len() as u64) }
         self.junto.get(&ruta.to_lowercase()).map_or(0, |x| x.1)
     }
     fn leer(&self, ruta: &str) -> Option<Arc<Vec<u8>>> {
-        if ruta == self.propio[0] { return Some(self.datos.clone()) }
+        if ruta == self.propio[0] {
+            return match &self.datos {
+                Ok(d) => Some(d.clone()),
+                Err(x) if x.1 <= crate::util::TOPE as u64 => std::fs::read(&x.0).ok().map(Arc::new),
+                Err(_) => None,
+            };
+        }
         let x = self.junto.get(&ruta.to_lowercase()).filter(|x| x.1 <= crate::util::TOPE as u64)?;
         std::fs::read(&x.0).ok().map(Arc::new)
     }
     fn trozo(&self, ruta: &str, pos: u64, n: usize) -> Vec<u8> {
         if ruta == self.propio[0] {
-            return usize::try_from(pos).ok().and_then(|i| self.datos.get(i..)).map_or(vec![], |b| b[..n.min(b.len())].to_vec());
+            return match &self.datos {
+                Ok(d) => usize::try_from(pos).ok().and_then(|i| d.get(i..)).map_or(vec![], |b| b[..n.min(b.len())].to_vec()),
+                Err(x) => del_disco(&x.0, pos, n),
+            };
         }
         self.junto.get(&ruta.to_lowercase()).map_or(vec![], |x| del_disco(&x.0, pos, n))
     }

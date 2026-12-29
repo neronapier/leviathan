@@ -211,3 +211,9 @@ pub fn exportacion(p: &Paquete, e: &Exporta) -> Res<Value> {
     }
     Ok(Value::Object(m))
 }
+/// Nombre y paquete de lo citado: `Material'/Game/Roca.Roca'`.
+pub fn cita(v: &Value) -> Option<(String, String)> {
+    let r = v.as_str()?.split('\'').nth(1)?;
+    let (paquete, nombre) = r.split_once(['.', ':'])?;
+    Some((nombre.rsplit(['.', ':']).next()?.into(), paquete.into()))
+}

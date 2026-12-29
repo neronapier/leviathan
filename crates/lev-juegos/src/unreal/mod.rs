@@ -1,20 +1,25 @@
 //! Unreal Engine 4 y 5: archivos .pak, contenedores IoStore y paquetes, con el código de sus Blueprints.
+mod bink;
 pub mod blueprint;
 mod flujo;
 pub mod iostore;
 mod kismet;
+pub mod malla;
+mod material;
 pub mod pak;
 pub mod paquete;
 mod propiedades;
 mod recursos;
+pub mod suelto;
 pub use pak::pie;
 
 use crate::util::*;
-use crate::{Arbol, Extraido, Informe};
+use crate::{Arbol, Extraido, Informe, gltf};
 use iostore::{Almacen, Clase};
 use paquete::{Global, Paquete};
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 static HILOS: lev_comun::Hilos = lev_comun::Hilos::con_pila(32 << 20);
 
@@ -59,8 +64,57 @@ impl Cuenta {
         }
     }
 }
+/// Los demás paquetes, por su nombre (`/Game/Mapas/Uno`): dónde queda cada uno al extraerlo y qué material guarda.
+struct Otros<'a> {
+    donde: &'a (dyn Fn(&str) -> Option<String> + Sync),
+    material: &'a (dyn Fn(&str) -> Option<material::Material> + Sync),
+    vistos: Mutex<HashMap<String, Option<Arc<material::Material>>>>,
+}
+impl<'a> Otros<'a> {
+    fn nuevo(donde: &'a (dyn Fn(&str) -> Option<String> + Sync), material: &'a (dyn Fn(&str) -> Option<material::Material> + Sync)) -> Self {
+        Otros { donde, material, vistos: Mutex::default() }
+    }
+    fn material(&self, n: &str) -> Option<Arc<material::Material>> {
+        if let Some(m) = self.vistos.lock().ok()?.get(n) { return m.clone() }
+        let m = protegido(|| Ok((self.material)(n))).ok().flatten().map(Arc::new);
+        self.vistos.lock().ok()?.insert(n.into(), m.clone());
+        m
+    }
+    /// Textura principal y color de un material; lo que no dice lo toma de aquellos de los que hereda.
+    fn aspecto(&self, m: &material::Material) -> (Option<String>, Option<[f32; 4]>) {
+        let (mut t, mut c) = (material::principal(m).map(String::from), material::color(m));
+        let mut padre = m.padre.clone();
+        for _ in 0..16 {
+            if t.is_some() { break }
+            let Some(m) = padre.take().and_then(|n| self.material(&n)) else { break };
+            t = material::principal(&m).map(String::from);
+            c = c.or(material::color(&m));
+            padre = m.padre.clone();
+        }
+        (t, c)
+    }
+}
+/// Una malla con sus materiales y su esqueleto, en glTF binario.
+fn malla_glb(p: &Paquete, e: &paquete::Exporta, ruta: &str, vecino: recursos::Vecino, otros: &Otros, c: &mut Cuenta) -> Res<Vec<u8>> {
+    let b = p.datos(e);
+    let viva = p.nombre_de(e.clase) == "SkeletalMesh";
+    let fuera = vecino("ubulk");
+    let fuera = fuera.as_deref();
+    let m = if viva { malla::con_esqueleto(b, fuera)? } else { malla::estatica(b, fuera)? };
+    let huesos = if viva { malla::esqueleto(p, b).ok_or("no se reconoce su esqueleto")? } else { vec![] };
+    let materiales: Vec<gltf::Material> = malla::materiales(p, e).into_iter().map(|(nombre, paquete)| {
+        let (t, color) = otros.material(&paquete).map(|m| otros.aspecto(&m)).unwrap_or_default();
+        let imagen = t.and_then(|t| (otros.donde)(&t)).map(|t| gltf::direccion(&relativa(ruta, &format!("{t}.png"))));
+        // El color multiplicaría a la textura, y no siempre es eso lo que hace el juego.
+        gltf::Material { nombre, color: color.filter(|_| imagen.is_none()), imagen }
+    }).collect();
+    if m.partes.iter().any(|p| p.material >= materiales.len()) { *c.avisos.entry("mallas con alguna parte sin saber su material".into()).or_default() += 1 }
+    let nanite = malla::nanite(b) || fuera.is_some_and(malla::nanite);
+    if nanite { *c.avisos.entry("mallas con Nanite, de las que sale la malla de reserva, con menos detalle".into()).or_default() += 1 }
+    gltf::glb(&e.nombre, &m, &huesos, &materiales, if nanite { "Malla de reserva: la original usa Nanite y tiene más detalle" } else { "" }).ok_or_else(|| "sus huesos no cuadran".into())
+}
 /// Todo lo que se puede escribir de un paquete. `ruta` es la suya, ya segura.
-fn convierte(p: &Paquete, ruta: &str, vecino: recursos::Vecino, c: &mut Cuenta) -> Vec<Extraido> {
+fn convierte(p: &Paquete, ruta: &str, vecino: recursos::Vecino, otros: &Otros, c: &mut Cuenta) -> Vec<Extraido> {
     let mut v = vec![];
     c.paquetes += 1;
     let principal = p.exporta.iter().filter(|e| e.fuera == 0).max_by_key(|e| {
@@ -88,8 +142,23 @@ fn convierte(p: &Paquete, ruta: &str, vecino: recursos::Vecino, c: &mut Cuenta) 
         } else if k == "SoundWave" {
             match recursos::ogg(p.datos(e)).or_else(|| recursos::ogg(&vecino("ubulk")?)) {
                 Some(datos) => v.push(Extraido { ruta: format!("{ruta}.ogg"), datos }),
-                None => *c.avisos.entry("sonidos sin convertir: su códec (Bink, ADPCM u otro) no está admitido o van por partes".into()).or_default() += 1,
+                None => match bink::wav(p.datos(e), || vecino("ubulk")) {
+                    Some(Ok(datos)) => v.push(Extraido { ruta: format!("{ruta}.wav"), datos }),
+                    Some(Err(x)) => *c.avisos.entry(format!("sonidos sin convertir: {x}")).or_default() += 1,
+                    None => *c.avisos.entry("sonidos sin convertir: su códec (ADPCM, Opus u otro) no está admitido o van por partes".into()).or_default() += 1,
+                },
             }
+        } else if matches!(k, "StaticMesh" | "SkeletalMesh") {
+            match protegido(|| malla_glb(p, e, ruta, vecino, otros, c)) {
+                Ok(datos) => v.push(Extraido { ruta: format!("{ruta}.glb"), datos }),
+                Err(x) if p.cocinado => *c.avisos.entry(format!("mallas sin convertir: {x}")).or_default() += 1,
+                Err(_) => *c.avisos.entry("mallas del editor, que guardan la original de otra forma, sin convertir".into()).or_default() += 1,
+            }
+        } else if material::es(k) && e.fuera == 0 && let Some(m) = material::leer(p) {
+            let (t, color) = otros.aspecto(&m);
+            let texturas: Vec<_> = m.texturas.iter().map(|x| serde_json::json!({ "parametro": x.0, "textura": x.1 })).collect();
+            let j = serde_json::json!({ "hereda_de": m.padre, "principal": t, "color": color, "texturas": texturas });
+            v.push(Extraido { ruta: format!("{ruta}.material.json"), datos: serde_json::to_vec_pretty(&j).unwrap_or_default() });
         } else if k == "StringTable" && let Some(t) = recursos::tabla_textos(p, e) {
             v.push(Extraido { ruta: format!("{ruta}.textos.csv"), datos: t.into_bytes() });
         }
@@ -113,21 +182,34 @@ fn convierte(p: &Paquete, ruta: &str, vecino: recursos::Vecino, c: &mut Cuenta) 
 fn es_paquete(r: &str) -> bool {
     r.ends_with(".uasset") || r.ends_with(".umap")
 }
+/// Nombre con el que el juego cita un paquete, según su ruta.
+fn citado(ruta: &str) -> Option<String> {
+    let (antes, r) = ruta.rsplit_once('.')?.0.rsplit_once("/Content/").or_else(|| Some(("", ruta.rsplit_once('.')?.0.strip_prefix("Content/")?)))?;
+    let raiz = antes.rsplit('/').next()?;
+    let raiz = if raiz == "Engine" || format!("/{antes}").contains("/Plugins/") { raiz } else { "Game" };
+    Some(format!("/{raiz}/{r}").to_lowercase())
+}
 /// Convierte una lista de paquetes clásicos en paralelo; `lee` da cualquier archivo del mismo sitio.
 fn clasicos(rutas: &[String], lee: &(dyn Fn(&str) -> Option<Res<Vec<u8>>> + Sync), base: &str, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
     let mut c = Cuenta::default();
+    let en: HashMap<String, &String> = rutas.iter().filter_map(|r| Some((citado(r)?, r))).collect();
+    let entero = |r: &str| -> Res<Vec<u8>> {
+        let mut b = lee(r).ok_or("no está")??;
+        // Los juegos parten cada paquete en cabecera y contenido.
+        if let Some(x) = lee(&format!("{}.uexp", r.rsplit_once('.').map_or(r, |x| x.0))) { b.extend(x?) }
+        Ok(b)
+    };
+    let donde = |n: &str| en.get(&n.to_lowercase()).map(|r| format!("{base}{}", ruta_segura(r)));
+    let del = |n: &str| { let r = en.get(&n.to_lowercase())?; material::leer(&paquete::clasico(&entero(r).ok()?, r).ok()?) };
+    let otros = Otros::nuevo(&donde, &del);
     for t in rutas.chunks(32) {
         let h: Vec<Res<(Vec<Extraido>, Cuenta)>> = HILOS.ejecutar(|| t.par_iter().map(|r| protegido(|| {
             let madre = r.rsplit_once('.').map_or(&**r, |x| x.0);
-            let mut b = lee(r).ok_or("no está")??;
-            // Los juegos parten cada paquete en cabecera y contenido.
-            if let Some(x) = lee(&format!("{madre}.uexp")) {
-                b.extend(x?);
-            }
+            let b = entero(r)?;
             let ruta = format!("{base}{}", ruta_segura(r));
             let mut c = Cuenta::default();
             let p = paquete::clasico(&b, r)?;
-            let v = convierte(&p, &ruta, &|e| lee(&format!("{madre}.{e}"))?.ok(), &mut c);
+            let v = convierte(&p, &ruta, &|e| lee(&format!("{madre}.{e}"))?.ok(), &otros, &mut c);
             Ok((v, c))
         }).map_err(|e| format!("{r}: {e}"))).collect()).unwrap_or_default();
         for x in h {
@@ -154,7 +236,7 @@ impl SinOodle {
         }
     }
 }
-fn paks(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
+fn paks(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
     for r in a.rutas().iter().filter(|r| r.to_lowercase().ends_with(".pak")) {
         let Some(p) = pak::pie(a, r) else { continue };
         if p.cifrado {
@@ -178,6 +260,11 @@ fn paks(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
             t += &format!("{},{},{},{}\n", csv(&e.ruta), e.largo, if e.metodo == 0 { "" } else { p.metodo(e.metodo) }, if e.cifrada { "sí" } else { "no" });
         }
         salida(Extraido { ruta: format!("{base}indice.csv"), datos: t.into_bytes() });
+        let v: Vec<_> = v.into_iter().filter(|e| pasa(&e.ruta)).collect();
+        let utoc = format!("{}.utoc", r.rsplit_once('.').map_or(&**r, |x| x.0));
+        if a.vecinos().contains(&utoc) && iostore::es(&a.trozo(&utoc, 0, 16)) {
+            inf.nota(format!("{r}: los paquetes del juego están aparte, en {utoc}: ábrelo también para verlos"));
+        }
         let mut oodle = SinOodle::default();
         for t in lotes(&v, |e| e.largo) {
             let h: Vec<_> = t.par_iter().filter(|e| !e.cifrada).map(|e| (&e.ruta, protegido(|| p.contenido(a, r, e)))).collect();
@@ -207,7 +294,7 @@ fn traduccion(ruta: &str, b: &[u8], inf: &mut Informe, salida: &mut dyn FnMut(Ex
         Err(e) => inf.nota(format!("{ruta}: {e}")),
     }
 }
-fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
+fn almacenes(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
     let mut v = vec![];
     for r in a.rutas().iter().filter(|r| r.to_lowercase().ends_with(".utoc") && iostore::es(&a.trozo(r, 0, 16))) {
         match protegido(|| Almacen::abrir(a, r)) {
@@ -216,9 +303,16 @@ fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido))
             Err(e) => inf.nota(format!("{r}: {e}")),
         }
     }
+    // De un contenedor suelto solo se entrega lo suyo; los de al lado dan los nombres del motor y de lo que importa.
+    let mut cerca = vec![];
+    if !v.is_empty() {
+        for r in a.vecinos().iter().filter(|r| r.to_lowercase().ends_with(".utoc") && iostore::es(&a.trozo(r, 0, 16))) {
+            if let Ok(x) = protegido(|| Almacen::abrir(a, r)) && !x.cifrado { cerca.push((r, x)) }
+        }
+    }
     // Primero los nombres del motor y qué importa cada paquete; después, qué ofrece cada uno.
     let mut g = Global::default();
-    for (r, x) in &v {
+    for (r, x) in v.iter().chain(&cerca) {
         for t in x.trozos.iter().filter(|t| matches!(t.clase, Clase::Guiones | Clase::Cabecera)) {
             let e = protegido(|| {
                 let b = x.leer(a, t)?;
@@ -234,12 +328,24 @@ fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido))
         inf.nota("falta global.utoc o no se pudo leer: las clases y funciones del motor salen con su número");
     }
     let g0 = &g;
-    let ofrecen: Vec<_> = v.iter().flat_map(|(_, x)| x.trozos.par_iter().filter(|t| t.clase == Clase::Paquete).filter_map(|t| protegido(|| {
+    // De los contenedores de al lado, que pueden ser enormes, solo lo que hace falta.
+    let citados: HashSet<u64> = if cerca.is_empty() { HashSet::new() } else {
+        v.iter().flat_map(|x| &x.1.trozos).filter(|t| t.clase == Clase::Paquete).filter_map(|t| g0.importan.get(&t.id)).flatten().copied().collect()
+    };
+    let todos = v.iter().map(|x| (x, true)).chain(cerca.iter().map(|x| (x, false)));
+    let ofrecen: Vec<_> = todos.flat_map(|((_, x), propio)| x.trozos.par_iter().filter(|t| t.clase == Clase::Paquete && (propio || citados.contains(&t.id))).filter_map(|t| protegido(|| {
         let b = x.leer(a, t)?;
         let (p, m) = paquete::nuevo(&b, t.id, x.version, g0)?;
         Ok((t.id, (p.nombre.clone(), m)))
     }).ok()).collect::<Vec<_>>()).collect();
     g.paquetes.extend(ofrecen);
+    // Cada paquete por su nombre, para enlazar mallas, materiales y texturas aunque estén en contenedores distintos.
+    let en: HashMap<String, (&str, &Almacen, &iostore::Trozo, bool)> = v.iter().map(|x| (x, true)).chain(cerca.iter().map(|x| (x, false)))
+        .flat_map(|((r, x), propio)| x.trozos.iter().filter(|t| t.clase == Clase::Paquete).map(move |t| (&***r, x, t, propio)))
+        .filter_map(|x| Some((g.paquetes.get(&x.2.id)?.0.to_lowercase(), x))).collect();
+    let donde = |n: &str| en.get(&n.to_lowercase()).filter(|x| x.3 && pasa(&x.2.ruta) && !x.2.ruta.is_empty()).map(|x| format!("{}/{}", ruta_segura(x.0), ruta_segura(&x.2.ruta)));
+    let del = |n: &str| { let (_, x, t, _) = en.get(&n.to_lowercase())?; material::leer(&paquete::nuevo(&x.leer(a, t).ok()?, t.id, x.version, &g).ok()?.0) };
+    let otros = Otros::nuevo(&donde, &del);
     for (r, x) in &v {
         let base = format!("{}/", ruta_segura(r));
         let mut t = String::from("ruta,bytes\n");
@@ -251,8 +357,10 @@ fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido))
         }
         let en: HashMap<&str, usize> = x.trozos.iter().enumerate().map(|(i, t)| (&*t.ruta, i)).collect();
         let (mut c, mut oodle) = (Cuenta::default(), SinOodle::default());
-        let cuales: Vec<_> = x.trozos.iter().filter(|t| !t.ruta.is_empty() || t.clase == Clase::Paquete).collect();
-        for t in lotes(&cuales, |t| t.largo) {
+        let cuales: Vec<_> = x.trozos.iter().filter(|t| (!t.ruta.is_empty() || t.clase == Clase::Paquete) && pasa(&t.ruta)).collect();
+        // Con cada paquete se leen también sus datos grandes.
+        let ocupa = |t: &&iostore::Trozo| t.largo + t.ruta.rsplit_once('.').and_then(|m| en.get(&*format!("{}.ubulk", m.0))).map_or(0, |i| x.trozos[*i].largo);
+        for t in lotes(&cuales, ocupa) {
             let h: Vec<(String, Res<(Vec<Extraido>, Cuenta)>)> = HILOS.ejecutar(|| t.par_iter().map(|t| {
                 let ruta = format!("{base}{}", if t.ruta.is_empty() { format!("sin_nombre/{:016x}.uasset", t.id) } else { ruta_segura(&t.ruta) });
                 let hecho = protegido(|| {
@@ -262,7 +370,7 @@ fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido))
                     if t.clase == Clase::Paquete {
                         let madre = t.ruta.rsplit_once('.').map_or("", |x| x.0);
                         match protegido(|| paquete::nuevo(&b, t.id, x.version, &g)) {
-                            Ok((p, _)) => v = convierte(&p, &ruta, &|e| x.leer(a, &x.trozos[*en.get(&*format!("{madre}.{e}"))?]).ok(), &mut c),
+                            Ok((p, _)) => v = convierte(&p, &ruta, &|e| x.leer(a, &x.trozos[*en.get(&*format!("{madre}.{e}"))?]).ok(), &otros, &mut c),
                             Err(e) => *c.avisos.entry(format!("paquetes sin interpretar: {e}")).or_default() += 1,
                         }
                     }
@@ -283,9 +391,14 @@ fn almacenes(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido))
         c.cierra(&base, inf, salida);
     }
 }
+/// Qué archivos de los contenedores interesan, por su ruta.
+type Pasa<'a> = &'a (dyn Fn(&str) -> bool + Sync);
 pub fn extraer(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
-    paks(a, inf, salida);
-    almacenes(a, inf, salida);
+    algunos(a, &|_| true, inf, salida);
+}
+pub fn algunos(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
+    paks(a, pasa, inf, salida);
+    almacenes(a, pasa, inf, salida);
     // Paquetes sueltos: juegos sin empaquetar y proyectos del editor.
     let marca = paquete::MARCA.to_le_bytes();
     let sueltos: Vec<String> = a.rutas().iter().filter(|r| es_paquete(r) && a.trozo(r, 0, 4) == marca).cloned().collect();
