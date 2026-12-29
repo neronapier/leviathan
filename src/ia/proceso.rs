@@ -1,5 +1,6 @@
-//! El proceso que lleva el modelo (`leviathan-ia`, en `crates/lev-ia`): se arranca cuando hace falta, se le pregunta por
-//! líneas JSON y se cierra. Nada de lo que contesta se cree sin comprobarlo.
+//! El proceso que habla con el modelo (`leviathan-ia`, en `crates/lev-ia`): se arranca cuando hace falta, se le pregunta
+//! por líneas JSON y se cierra, y él cierra el `llama-server` que haya arrancado. Nada de lo que contesta se cree sin
+//! comprobarlo.
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,9 @@ use std::time::{Duration, Instant};
 /// Lo que ocupa como mucho una respuesta.
 const RESPUESTA: u64 = 1 << 20;
 const ARRANQUE: Duration = Duration::from_secs(300);
+/// Un modelo grande en el procesador puede tardar minutos. El proceso tiene su propio plazo, más corto.
+const PREGUNTA: Duration = Duration::from_secs(1300);
+pub const CIERRE: Duration = Duration::from_secs(4);
 
 fn orden(motor: &Path) -> Command {
     #[allow(unused_mut)]
@@ -30,28 +34,33 @@ pub struct Peticion {
     pub sistema: String,
     pub texto: String,
     pub huecos: Vec<Hueco>,
+    /// Cuánto razona antes de contestar y con cuántos trozos de palabra.
+    pub esfuerzo: String,
+    pub pensar: u32,
+    pub temperatura: f32,
 }
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Hueco {
-    pub antes: String,
+    /// Cómo se llama en la pregunta.
+    pub clave: String,
     pub clase: &'static str,
-    pub tope: usize,
-    /// Explica lo puesto en ese hueco, si llegó a la confianza `si`.
-    pub de: Option<usize>,
-    pub si: f32,
+    /// Que diga también por qué.
+    pub motivo: bool,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Relleno {
     pub texto: String,
-    pub confianza: f32,
+    pub motivo: String,
 }
 #[derive(Deserialize, Default)]
+#[serde(default)]
 struct Respuesta {
     id: u64,
-    #[serde(default)]
     huecos: Vec<Relleno>,
-    #[serde(default)]
     error: Option<String>,
+    leidos: u64,
+    escritos: u64,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -61,11 +70,46 @@ pub struct Listo {
     pub donde: String,
 }
 
+/// Quién lleva el modelo: un `llama-server` que se arranca para esto, o uno que ya está abierto en este equipo.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Con {
+    pub abierto: bool,
+    pub servidor: Option<PathBuf>,
+    pub modelo: Option<PathBuf>,
+    pub direccion: String,
+    /// Cuál de los modelos del que está abierto, si tiene varios.
+    pub nombre: String,
+}
+impl Con {
+    pub fn elegida(&self) -> bool { if self.abierto { !self.direccion.is_empty() } else { self.servidor.is_some() && self.modelo.is_some() } }
+    pub fn comprobar(&self) -> Result<(), String> {
+        if self.abierto { return direccion(&self.direccion) }
+        let s = self.servidor.as_ref().ok_or("falta decir dónde está llama-server")?;
+        if !s.is_file() { return Err(format!("no está {}", s.display())) }
+        comprobar_modelo(self.modelo.as_ref().ok_or("falta elegir el modelo")?)
+    }
+    /// Para enseñarlo.
+    pub fn corto(&self) -> String {
+        if !self.abierto { return self.modelo.as_ref().and_then(|p| p.file_stem()).unwrap_or_default().to_string_lossy().into_owned() }
+        if self.nombre.is_empty() { self.direccion.clone() } else { format!("{} en {}", self.nombre, self.direccion) }
+    }
+}
+/// Solo 127.0.0.1 o ::1, en cifras: lo que se analiza no sale de este equipo. El proceso lo vuelve a comprobar.
+pub fn direccion(t: &str) -> Result<(), String> {
+    let r = t.trim().strip_prefix("http://").map(|r| r.strip_suffix('/').unwrap_or(r)).map(|r| r.strip_suffix("/v1").unwrap_or(r));
+    match r.and_then(|r| r.parse::<std::net::SocketAddr>().ok()) {
+        Some(a) if a.ip() == std::net::Ipv4Addr::LOCALHOST || a.ip() == std::net::Ipv6Addr::LOCALHOST => Ok(()),
+        Some(_) => Err("esa dirección no es de este equipo: solo valen 127.0.0.1 y [::1]".into()),
+        None => Err("la dirección tiene que ser como http://127.0.0.1:8080, sin nombres de equipo".into()),
+    }
+}
+
 /// Con qué se pregunta.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ajustes {
     pub motor: PathBuf,
-    pub modelo: PathBuf,
+    pub con: Con,
     /// Aunque haya tarjeta gráfica.
     pub cpu: bool,
 }
@@ -78,7 +122,7 @@ pub enum Fallo {
     Proceso(String),
 }
 
-/// El programa que lleva el modelo: el que diga `LEVIATHAN_IA` o el que esté junto a Leviathan. No se busca en ningún otro sitio.
+/// El programa que habla con el modelo: el que diga `LEVIATHAN_IA` o el que esté junto a Leviathan. No se busca en ningún otro sitio.
 pub fn motor() -> Option<PathBuf> {
     let n = if cfg!(windows) { "leviathan-ia.exe" } else { "leviathan-ia" };
     std::env::var_os("LEVIATHAN_IA").filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| Some(std::env::current_exe().ok()?.parent()?.join(n))).filter(|p| p.is_file())
@@ -86,7 +130,12 @@ pub fn motor() -> Option<PathBuf> {
 
 pub struct Proceso {
     hijo: Child,
-    entrada: ChildStdin,
+    entrada: Option<ChildStdin>,
+    vez: u64,
+    /// No contesta a lo que se le dice: hace falta otro.
+    pub roto: bool,
+    /// Trozos de palabra leídos y escritos hasta ahora.
+    pub cuenta: (u64, u64),
     lineas: Receiver<Vec<u8>>,
     quejas: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     pub listo: Listo,
@@ -94,6 +143,10 @@ pub struct Proceso {
 }
 impl Drop for Proceso {
     fn drop(&mut self) {
+        // Al cerrarle la entrada cierra él su servidor. Si se le matara, quedaría abierto con el modelo cargado.
+        self.entrada = None;
+        let fin = Instant::now() + CIERRE;
+        while Instant::now() < fin && matches!(self.hijo.try_wait(), Ok(None)) { std::thread::sleep(Duration::from_millis(20)) }
         let _ = self.hijo.kill();
         let _ = self.hijo.wait();
     }
@@ -101,9 +154,16 @@ impl Drop for Proceso {
 impl Proceso {
     pub fn arrancar(a: &Ajustes, cancelar: &AtomicBool) -> Result<Self, Fallo> {
         let mal = |e: String| Fallo::Proceso(e);
-        comprobar_modelo(&a.modelo).map_err(mal)?;
+        a.con.comprobar().map_err(mal)?;
         let mut o = orden(&a.motor);
-        o.arg("servir").arg("--modelo").arg(&a.modelo).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        o.arg("servir");
+        if a.con.abierto {
+            o.arg("--direccion").arg(a.con.direccion.trim());
+            if !a.con.nombre.trim().is_empty() { o.arg("--nombre").arg(a.con.nombre.trim()); }
+        } else {
+            o.arg("--servidor").args(&a.con.servidor).arg("--modelo").args(&a.con.modelo);
+        }
+        o.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if a.cpu { o.arg("--cpu"); }
         let mut hijo = o.spawn().map_err(|e| mal(format!("no se pudo arrancar {}: {e}", a.motor.display())))?;
         let (Some(entrada), Some(salida), Some(errores)) = (hijo.stdin.take(), hijo.stdout.take(), hijo.stderr.take()) else { return Err(mal("no se puede hablar con el proceso de la IA".into())) };
@@ -131,11 +191,10 @@ impl Proceso {
                 q.drain(..sobra);
             }
         });
-        let mut p = Self { hijo, entrada, lineas, quejas, listo: Listo::default(), de: a.clone() };
+        let mut p = Self { hijo, entrada: Some(entrada), vez: 0, roto: false, cuenta: (0, 0), lineas, quejas, listo: Listo::default(), de: a.clone() };
         let l = p.linea(ARRANQUE, cancelar)?;
         p.listo = serde_json::from_slice(&l).ok().filter(|l: &Listo| l.listo).ok_or_else(|| mal("el proceso de la IA no contesta como se espera".into()))?;
-        // El nombre que lleva dentro puede ser el de otro del que se convirtió: el que conoce el usuario es el del archivo.
-        (p.listo.modelo, p.listo.donde) = (super::una_linea(&a.modelo.file_stem().unwrap_or_default().to_string_lossy(), 80), super::una_linea(&p.listo.donde, 80));
+        (p.listo.modelo, p.listo.donde) = (super::una_linea(&p.listo.modelo, 80), super::una_linea(&p.listo.donde, 160));
         Ok(p)
     }
     fn linea(&mut self, plazo: Duration, cancelar: &AtomicBool) -> Result<Vec<u8>, Fallo> {
@@ -158,15 +217,29 @@ impl Proceso {
             }
         }
     }
-    pub fn pedir(&mut self, p: &Peticion, cancelar: &AtomicBool) -> Result<Vec<Relleno>, Fallo> {
-        let mut b = serde_json::to_vec(p).map_err(|e| Fallo::Pregunta(e.to_string()))?;
+    fn decir(&mut self, x: &impl Serialize) {
+        let Ok(mut b) = serde_json::to_vec(x) else { return };
         b.push(b'\n');
         // Si ya no está, lo dice al esperar su respuesta, con el motivo.
-        let _ = self.entrada.write_all(&b).and_then(|()| self.entrada.flush());
-        let l = self.linea(Duration::from_secs(if self.de.cpu || self.listo.donde == "procesador" { 1200 } else { 300 }), cancelar)?;
+        if let Some(e) = &mut self.entrada { let _ = e.write_all(&b).and_then(|()| e.flush()); }
+    }
+    pub fn pedir(&mut self, p: &Peticion, cancelar: &AtomicBool) -> Result<Vec<Relleno>, Fallo> {
+        self.vez += 1;
+        let id = self.vez;
+        self.decir(&Peticion { id, ..p.clone() });
+        let l = match self.linea(PREGUNTA, cancelar) {
+            Err(Fallo::Cancelado) => {
+                // Que lo deje y siga con el modelo cargado, por si se le pregunta otra cosa.
+                self.decir(&serde_json::json!({ "cancelar": id }));
+                self.roto = self.linea(Duration::from_secs(3), &AtomicBool::new(false)).is_err();
+                return Err(Fallo::Cancelado);
+            }
+            r => r?,
+        };
         let r: Respuesta = serde_json::from_slice(&l).map_err(|_| Fallo::Proceso("la IA ha contestado algo que no se entiende".into()))?;
         if let Some(e) = r.error { return Err(Fallo::Pregunta(super::una_linea(&e, 300))) }
-        if r.id != p.id || r.huecos.len() != p.huecos.len() { return Err(Fallo::Proceso("la IA ha contestado a otra cosa".into())) }
+        if r.id != id || r.huecos.len() != p.huecos.len() { return Err(Fallo::Proceso("la IA ha contestado a otra cosa".into())) }
+        self.cuenta = (self.cuenta.0 + r.leidos, self.cuenta.1 + r.escritos);
         Ok(r.huecos)
     }
 }
@@ -182,51 +255,12 @@ pub fn comprobar_modelo(p: &Path) -> Result<(), String> {
     }
 }
 
-// ---- Bajar un modelo ----
-
-/// Uno de los que el proceso sabe bajar, de donde lo publica su autor.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Descargable {
-    pub id: String,
-    pub nombre: String,
-    pub autor: String,
-    pub licencia: String,
-    pub url: String,
-    pub archivo: String,
-    pub bytes: u64,
-    pub sha256: String,
-}
-pub fn descargables(motor: &Path) -> Result<Vec<Descargable>, String> {
-    let r = orden(motor).arg("modelos").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("no se pudo arrancar {}: {e}", motor.display()))?;
-    serde_json::from_slice(&r.stdout).map_err(|_| "el proceso de la IA no dice qué modelos hay".into())
-}
-/// Baja un modelo. La suma la comprueba quien lo baja, antes de dar por bueno el archivo.
-pub fn descargar(motor: &Path, id: &str, carpeta: &Path, cancelar: &AtomicBool, avance: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, Fallo> {
-    #[derive(Deserialize, Default)]
-    #[serde(default)]
-    struct Paso { hecho: u64, total: u64, archivo: Option<PathBuf> }
-    let mut o = orden(motor);
-    o.arg("descargar").arg(id).arg(carpeta).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut h = o.spawn().map_err(|e| Fallo::Proceso(format!("no se pudo arrancar {}: {e}", motor.display())))?;
-    let (Some(s), Some(e)) = (h.stdout.take(), h.stderr.take()) else { return Err(Fallo::Proceso("no se puede hablar con el proceso de la IA".into())) };
-    let (tx, rx) = sync_channel(64);
-    std::thread::spawn(move || BufReader::new(s.take(1 << 20)).lines().map_while(Result::ok).try_for_each(|l| tx.send(l)));
-    let r = loop {
-        if cancelar.load(Relaxed) { let _ = h.kill(); break Err(Fallo::Cancelado) }
-        match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(l) => match serde_json::from_str::<Paso>(&l) {
-                Ok(Paso { archivo: Some(a), .. }) => break Ok(a),
-                Ok(p) => avance(p.hecho, p.total),
-                Err(_) => {}
-            },
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                let mut t = String::new();
-                let _ = e.take(4096).read_to_string(&mut t);
-                break Err(Fallo::Proceso(super::una_linea(&t, 300)));
-            }
-        }
-    };
-    let _ = h.wait();
-    r
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn solo_direcciones_de_este_equipo() {
+        for t in ["http://127.0.0.1:8080", "http://[::1]:9/v1/"] { assert!(direccion(t).is_ok(), "{t}") }
+        for t in ["", "http://localhost:80", "https://127.0.0.1:80", "http://10.0.0.1:80", "http://0.0.0.0:80", "http://ejemplo.invalid:80", "http://127.0.0.1:80@ejemplo.invalid"] { assert!(direccion(t).is_err(), "{t}") }
+    }
 }

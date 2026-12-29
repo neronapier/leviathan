@@ -3,10 +3,11 @@ use crate::analisis::Control;
 use crate::motores::{escribir, Salida};
 use lev_comun::grafo::Clase;
 use anyhow::Result;
+use lev_juegos::unreal::suelto::Contenedor;
 use lev_juegos::{Arbol, Deteccion, Motor};
 use lev_proyecto::material::{ArchivoFuente, Unidad};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn nombre(m: Motor) -> &'static str {
     match m {
@@ -37,11 +38,28 @@ pub fn lenguaje(m: Motor) -> &'static str {
 
 /// ¿Merece la pena mirar si un archivo suelto es de un juego? Evita copiar en memoria cualquier otro.
 pub fn contenedor(b: &[u8]) -> bool {
-    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!", b"VBSP", b"VTF\0", b"GMAD", b"\x34\x12\xaa\x55", b"CryXmlB\0", b"CrChF", b"CryTek\0\0"].iter().any(|m| b.starts_with(m))
+    [&b"GDPC"[..], b"RPA-", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!", b"VBSP", b"VTF\0", b"GMAD", b"\x34\x12\xaa\x55", b"CryXmlB\0", b"CrChF", b"CryTek\0\0"].iter().any(|m| b.starts_with(m))
+        || lev_juegos::unity::es(b)
         // Un PCK o un PAK llevan la firma al final, también detrás de un ejecutable.
         || b.len() > 300 && [&b"GDPC"[..], &0x5A6F12E1u32.to_le_bytes()].iter().any(|m| memchr::memmem::find(&b[b.len() - 300..], m).is_some())
 }
 
+/// Contenido de un archivo, prestado.
+struct Prestado<'a>(&'a [u8]);
+impl Arbol for Prestado<'_> {
+    fn rutas(&self) -> &[String] { &[] }
+    fn largo(&self, r: &str) -> u64 { if r.is_empty() { self.0.len() as u64 } else { 0 } }
+    fn leer(&self, r: &str) -> Option<std::sync::Arc<Vec<u8>>> { r.is_empty().then(|| std::sync::Arc::new(self.0.to_vec())) }
+    fn trozo(&self, r: &str, pos: u64, n: usize) -> Vec<u8> {
+        usize::try_from(pos).ok().filter(|_| r.is_empty()).and_then(|i| self.0.get(i..)).map_or(vec![], |b| b[..n.min(b.len())].to_vec())
+    }
+}
+/// ¿Es un contenedor de Unreal? Solo por lo que lleva dentro, sin mirar qué tiene al lado.
+pub fn de_unreal(b: &[u8]) -> Option<Contenedor> {
+    let mut c = lev_juegos::unreal::suelto::describir(&Prestado(b), "")?;
+    c.entrada = Ok(PathBuf::new());
+    Some(c)
+}
 /// Bibliotecas del motor o de .NET: su código es público y no es del juego.
 fn del_motor(ruta: &str) -> bool {
     let n = ruta.rsplit('/').next().unwrap_or(ruta);
@@ -63,6 +81,12 @@ pub fn entregado(ds: &[Deteccion], b: &[u8]) -> bool {
         },
         None => false,
     }
+}
+
+/// Aviso para quien abre solo el ejecutable de un juego: sus recursos están en los archivos de al lado.
+pub fn aviso_de_carpeta(ejecutable: &Path) -> Option<String> {
+    let (m, d) = lev_juegos::junto(ejecutable)?;
+    Some(format!("es el ejecutable de un juego de {}: sus guiones y recursos están aparte. Para verlos, abre la carpeta del juego: {}", nombre(m), d.display()))
 }
 
 /// Un programa nativo mayor que esto se señala, pero no se decompila junto con el juego: tardaría horas.

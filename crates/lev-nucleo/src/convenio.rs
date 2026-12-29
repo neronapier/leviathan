@@ -326,10 +326,10 @@ const SPARC: Convenio = Convenio {
     ret_pila: 0, pila0: 92, hueco: 4, comunes: false, al: false, var_pila: false, canario: Some((Reg(71), 0x14)),
     corto: Corto::Ceros, encajado: false, var_entera: true, hilo: Some(Reg(71)), go: None,
 };
-/// V9: cada posición tiene un solo registro, y un `float` va en la segunda mitad del suyo. Los reales de la séptima posición
-/// en adelante, que también van en registros, no se siguen.
+/// V9: cada posición tiene un solo registro, y un `float` va en la segunda mitad del suyo. De la séptima a la
+/// decimosexta solo lo tienen los reales, y los demás van en su sitio de la pila.
 pub static SPARC64: Convenio = Convenio {
-    arq: Arq::Sparc(crate::sparc::Modo { x64: true, v9: true }), ptr: 64, flotantes: &seguidos::<6>(96, 2),
+    arq: Arq::Sparc(crate::sparc::Modo { x64: true, v9: true }), ptr: 64, flotantes: &seguidos::<16>(96, 2),
     pila0: 176, hueco: 8, comunes: true, canario: Some((Reg(71), 0x28)), corto: Corto::Signo, ..SPARC
 };
 
@@ -426,6 +426,10 @@ impl Convenio {
     pub fn resultados(&self, (e, f): (u8, u8)) -> impl Iterator<Item = Reg> + '_ {
         let (a, b) = self.go.as_ref().map_or((&[][..], &[][..]), |g| (g.ent, g.flot));
         a.iter().take(e as usize).chain(b.iter().take(f as usize)).copied()
+    }
+    /// Registro con la base del bloque del hilo.
+    pub fn base_hilo(&self) -> Reg {
+        self.hilo.unwrap_or(match self.arq { Arq::X64 => Reg::FS, Arq::X86 => Reg::GS, _ => Reg::TPIDR })
     }
     /// Registro (o variable de pila) en que llega un parámetro.
     pub fn registro(&self, l: Lugar) -> Reg {

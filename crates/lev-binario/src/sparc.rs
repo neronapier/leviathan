@@ -39,6 +39,8 @@ fn sin_ranura(p: u32) -> bool {
 
 const SP: usize = 14;
 const O7: usize = 15;
+/// Puntero de marco.
+const FP: usize = 30;
 /// Registros que conserva una llamada: g0, g6, g7, sp, los locales y los de entrada.
 const FIJOS: u32 = 0xffff_40c1;
 
@@ -121,8 +123,11 @@ fn corriente(cx: &Contexto, dir: u64, w: u32, x: &mut Paso, r: &mut Registros) {
             0x00..=0x03 | 0x08..=0x0b => {
                 let ancho = match c.op3 { 0 | 8 => 4, 1 | 9 => 1, 2 | 10 => 2, 0x0b => 8, _ => 0 };
                 if ancho != 0 { nuevo = r.lee(cx, r.suma(a, b), 0, ancho, c.op3 >= 8) }
+                if ancho == puntero && c.rs1 == FP && c.inm { nuevo = r.guardado(c.i) }
                 if c.op3 == 3 { r.pon(c.rd | 1, None) }
             }
+            // Lo que se guarda en el marco: la dirección de la GOT se repone de ahí.
+            0x04 | 0x0e if (c.op3 == 0x0e) == (puntero == 8) && c.rs1 == FP && c.inm => { r.guarda(c.i, c.rd); destino = None }
             0x10..=0x13 | 0x18..=0x1b | 0x0d | 0x0f | 0x1d | 0x1f | 0x3c | 0x3e => {}
             0x04..=0x07 | 0x0e | 0x14..=0x17 | 0x1e | 0x20..=0x27 | 0x2d | 0x30..=0x37 | 0x3d => destino = None,
             _ => { x.flujo = Flujo::Invalida; return }
@@ -202,6 +207,7 @@ pub(crate) fn paso(cx: &Contexto, dir: u64, r: &mut Registros, tablas: &mut Vec<
         debug_assert_eq!(d, destino);
         let v = r.suma(r.val(n), Some(Valor::Const(dir)));
         r.llamada(1 << O7);
+        if let (None, Some(Valor::Const(v))) = (r.got, v) { r.got = Some(v) }
         r.pon(n, v);
         return x;
     }
@@ -405,6 +411,57 @@ fn vis(p: u32, c: &Campos) -> Nombre {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    /// La dirección de la GOT se guarda en el marco, y de ahí se saca después la de una tabla.
+    #[test]
+    fn tabla_desde_la_got_guardada() {
+        // save; %l7 = 0x4000 + 0x1008; stx %l7, [%fp + 2007]; ldx [%fp + 2007], %g1; %l2 = %g1 - 8; ldsw [%l2 + %g2], %g2; jmp %l2 + %g2
+        let mut cod = vec![0x9de3_bf50u32, 0x2f00_0010, 0x4000_003e, 0xae05_e000, 0xee77_a7d7, 0xc25f_a7d7, 0xa420_6008, 0xc444_8002, 0x81c4_8002, 0x0100_0000];
+        cod.resize(0x40, 0);
+        cod.extend([0x81c3_e008, 0xae03_c017]);
+        let datos: Vec<u8> = cod.iter().flat_map(|p| p.to_be_bytes()).collect();
+        let region = crate::modelo::Region { nombre: ".text".into(), dir: 0x1000, tam: datos.len() as u64, datos, r: true, w: false, x: true };
+        let bin = Binario { arquitectura: crate::modelo::Arquitectura::Sparc64, mayor: true, regiones: vec![region], ..Default::default() };
+        let cx = Contexto { bin: &bin, got: None, ranuras: &Default::default(), no_retornan: &Default::default(), datos_citados: &[] };
+        let (mut r, mut tablas, mut d) = (Registros::nuevo(64), vec![], 0x1000);
+        while d < 0x1028 { d += u64::from(paso(&cx, d, &mut r, &mut tablas).largo) }
+        assert!(matches!(tablas[..], [Tabla::Relativa { dir: 0x5000, ancho: 4, signo: true, base: 0x5000, .. }]), "{tablas:x?}");
+    }
+
+    /// Lo que se guarda en el marco es la dirección de la propia tabla.
+    #[test]
+    fn tabla_guardada_en_el_marco() {
+        // save; %l7 = 0x404000 + 0x1008; %l2 = %l7 - 8; stx %l2, [%fp + 1999]; ldx [%fp + 1999], %g3; ldsw [%g3 + %g2], %g2; jmp %g3 + %g2
+        let mut cod = vec![0x9de3_bf50u32, 0x2f00_1010, 0x4000_003e, 0xae05_e000, 0xa405_fff8, 0xe477_a7cf, 0xc65f_a7cf, 0xc440_c002, 0x81c0_c002, 0x0100_0000];
+        cod.resize(0x40, 0);
+        cod.extend([0x81c3_e008, 0xae03_c017]);
+        let datos: Vec<u8> = cod.iter().flat_map(|p| p.to_be_bytes()).collect();
+        let region = crate::modelo::Region { nombre: ".text".into(), dir: 0x1000, tam: datos.len() as u64, datos, r: true, w: false, x: true };
+        let bin = Binario { arquitectura: crate::modelo::Arquitectura::Sparc64, mayor: true, regiones: vec![region], ..Default::default() };
+        let cx = Contexto { bin: &bin, got: None, ranuras: &Default::default(), no_retornan: &Default::default(), datos_citados: &[] };
+        let (mut r, mut tablas, mut d) = (Registros::nuevo(64), vec![], 0x1000);
+        while d < 0x1028 { d += u64::from(paso(&cx, d, &mut r, &mut tablas).largo) }
+        assert!(matches!(tablas[..], [Tabla::Relativa { dir: 0x40_5000, ancho: 4, signo: true, base: 0x40_5000, .. }]), "{tablas:x?}");
+    }
+
+    /// La tabla está en los datos, detrás de otras funciones: lo que hay entre medias no es de esta.
+    #[test]
+    fn el_repaso_no_pasa_del_final() {
+        // Lo mismo, con dos casos (ret; restore) y, tras el final, una llamada de otra función.
+        let mut cod = vec![0x9de3_bf50u32, 0x2f00_0010, 0x4000_003e, 0xae05_e000, 0xee77_a7d7, 0xc25f_a7d7, 0xa420_6008, 0xc444_8002, 0x81c4_8002, 0x0100_0000];
+        cod.extend([0x81c7_e008, 0x81e8_0000, 0x81c7_e008, 0x81e8_0000, 0, 0, 0x4000_0030, 0x0100_0000]);
+        cod.resize(0x40, 0);
+        cod.extend([0x81c3_e008, 0xae03_c017]);
+        let region = |nombre: &str, dir, v: &[u32], x| {
+            let datos: Vec<u8> = v.iter().flat_map(|p| p.to_be_bytes()).collect();
+            crate::modelo::Region { nombre: nombre.into(), dir, tam: datos.len() as u64, datos, r: true, w: false, x }
+        };
+        let regiones = vec![region(".text", 0x1000, &cod, true), region(".rodata", 0x5000, &[-0x3fd8i32 as u32, -0x3fd0i32 as u32, 0, 0], false)];
+        let bin = Binario { arquitectura: crate::modelo::Arquitectura::Sparc64, mayor: true, regiones, ..Default::default() };
+        let cx = Contexto { bin: &bin, got: None, ranuras: &Default::default(), no_retornan: &Default::default(), datos_citados: &[] };
+        let a = crate::analisis::analizar(&cx, 0x1000, 0x1038, true, &[], u32::MAX);
+        assert_eq!((&a.tablas[..], &a.bloques[..], &a.dudosas[..]), (&[(0x5000, 0x5008)][..], &[(0x1000, 0x1038)][..], &[][..]));
+    }
 
     #[test]
     fn textos() {

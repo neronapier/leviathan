@@ -161,13 +161,16 @@ static inline int64_t real80_a_int64(long double x) { return x >= -9223372036854
 #define roundevenl(x) __builtin_roundevenl(x)
 #endif
 
-/* FCSR, FPSCR. */
+/* FCSR, FPSCR; en AArch64, FPCR y FPSR. */
 #if defined(__riscv_flen)
 static inline uint32_t leer_estado_fp(void) { unsigned long r; __asm__ volatile("frcsr %0" : "=r"(r)); return (uint32_t)r; }
 static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("fscsr %0" : : "r"((unsigned long)x)); }
 #elif defined(__arm__) && defined(__ARM_FP)
 static inline uint32_t leer_estado_fp(void) { uint32_t r; __asm__ volatile("vmrs %0, fpscr" : "=r"(r)); return r; }
 static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("vmsr fpscr, %0" : : "r"(x)); }
+#elif defined(__aarch64__)
+static inline uint32_t leer_estado_fp(void) { uint64_t c, s; __asm__ volatile("mrs %0, fpcr\n\tmrs %1, fpsr" : "=r"(c), "=r"(s)); return (uint32_t)((c & 0x07ff9f00) | (s & 0xf800009f)); }
+static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("msr fpcr, %0\n\tmsr fpsr, %1" : : "r"((uint64_t)(x & 0x07ff9f00)), "r"((uint64_t)(x & 0xf800009f))); }
 #elif defined(__powerpc__) && !defined(_SOFT_FLOAT)
 static inline uint32_t leer_estado_fp(void) { double r; __asm__ volatile("mffs %0" : "=d"(r)); return (uint32_t)double_bits(r); }
 static inline void fijar_estado_fp(uint32_t x) { __asm__ volatile("mtfsf 255, %0" : : "d"(bits_double(x))); }

@@ -1,6 +1,6 @@
 [package]
 name = "lev-ia"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 
 [workspace]
@@ -9,26 +9,10 @@ edition = "2024"
 name = "leviathan-ia"
 path = "src/main.rs"
 
-[features]
-# Sin ninguna, solo procesador: compila en cualquier sistema sin instalar nada.
-default = []
-# NVIDIA. Pide el CUDA Toolkit para compilar y sus bibliotecas para ejecutar.
-cuda = ["candle-core/cuda", "candle-nn/cuda", "candle-transformers/cuda"]
-# macOS.
-metal = ["candle-core/metal", "candle-nn/metal", "candle-transformers/metal"]
-
 [dependencies]
 anyhow = "1.0.105"
-candle-core = "0.11.1"
-candle-nn = "0.11.1"
-candle-transformers = "0.11.1"
 serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
-sha2 = "0.11.3"
-tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
-# Con «ring»: el otro proveedor enlaza la biblioteca del sistema donde se compila.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 
 [profile.release]
 lto = "thin"

@@ -424,6 +424,8 @@ struct Tablas {
 
 /// Índice de una tabla y destino de cada valor.
 type Casos = (Id, BTreeMap<u64, u64>);
+/// Condiciones de las que se sabe si se cumplen.
+type Sabido = FxHashMap<Id, bool>;
 /// Conjunto de valores sin signo: tramos cerrados, en orden y separados.
 type Tramos = Vec<(u64, u64)>;
 fn normal(mut t: Tramos) -> Tramos {
@@ -486,6 +488,7 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
         f.pila_a_variables();
         f.lecturas_repetidas();
         f.simplificar(e);
+        if f.decisiones_sabidas() { f.simplificar(e) }
         // Lee un argumento de la pila que en algún camino no ha escrito: es de quien llama.
         if f.conv.go.is_some() && !tablas.con_marco && f.parametros().iter().any(|p| matches!(p.0, Lugar::Pila(_))) {
             tablas.con_marco = true;
@@ -1723,6 +1726,97 @@ impl Func {
             sub.entry(Nodo::Phi(p)).or_insert(v);
         }
     }
+    /// Lo que se elige según una condición por la que ya se ha saltado es una de las dos ramas: en Thumb, un bloque IT escribe
+    /// un registro y el salto que va detrás mira la misma condición. ¿Ha cambiado algo?
+    fn decisiones_sabidas(&mut self) -> bool {
+        if !self.g.nodos().any(|n| matches!(n, Nodo::Si(..))) { return false }
+        let dom = self.dominadores();
+        let arista = |s: &Self, p: usize, b: usize| match s.b[p].fin {
+            FinB::Rama { c, si, no } if si != no => Some((c, si == b)),
+            _ => None,
+        };
+        // Lo que se sabe al entrar en `b`: lo decidido en las aristas por las que se pasa siempre.
+        let sabe = |s: &Self, mut b: usize| {
+            let mut v: Sabido = FxHashMap::default();
+            loop {
+                if let ([p], true) = (&s.b[b].pred[..], v.len() < 200) {
+                    if let Some((c, x)) = arista(s, *p, b) { s.anota(&mut v, c, x) }
+                }
+                if dom[b] == b { return v }
+                b = dom[b];
+            }
+        };
+        let (mut cambia, mut queda) = (false, 200_000);
+        for b in 0..self.b.len() {
+            let v = sabe(self, b);
+            let mut memo = FxHashMap::default();
+            let (mut ef, mut fin) = (std::mem::take(&mut self.b[b].ef), self.b[b].fin.clone());
+            for r in ef.iter_mut().flat_map(|e| e.1.raices()).chain(fin.raices()) {
+                let x = self.sabiendo(*r, &v, &mut memo, &mut queda, 0);
+                cambia |= x != *r;
+                *r = x;
+            }
+            (self.b[b].ef, self.b[b].fin) = (ef, fin);
+        }
+        let mut ps: Vec<u32> = self.phis.keys().copied().collect();
+        ps.sort_unstable();
+        for p in ps {
+            let b = self.phis[&p].b;
+            for k in 0..self.phis[&p].args.len() {
+                let (q, i) = (self.b[b].pred[k], self.phis[&p].args[k]);
+                let mut v = sabe(self, q);
+                if let Some((c, x)) = arista(self, q, b) { self.anota(&mut v, c, x) }
+                let x = self.sabiendo(i, &v, &mut FxHashMap::default(), &mut queda, 0);
+                cambia |= x != i;
+                self.phis.get_mut(&p).expect("phi").args[k] = x;
+            }
+        }
+        cambia
+    }
+    fn anota(&self, v: &mut Sabido, c: Id, x: bool) {
+        v.entry(c).or_insert(x);
+        if let Nodo::Un(U::Not, z) = self.g.n(c) { v.entry(z).or_insert(!x); }
+    }
+    /// `raiz` cuando se sabe `v`. Dentro de cada rama de una elección se sabe además su condición, hasta `prof` 3.
+    fn sabiendo(&mut self, raiz: Id, v: &Sabido, memo: &mut FxHashMap<Id, Id>, queda: &mut u32, prof: u8) -> Id {
+        let mut pila = vec![raiz];
+        while let Some(&i) = pila.last() {
+            if memo.contains_key(&i) { pila.pop(); continue }
+            if *queda == 0 { return raiz }
+            *queda -= 1;
+            let (nodo, w) = (self.g.n(i), self.g.w(i));
+            let sabe = |c: Id| v.get(&c).copied().or_else(|| if let Nodo::Un(U::Not, z) = self.g.n(c) { v.get(&z).map(|x| !x) } else { None });
+            let elegido = if let Nodo::Si(c, a, b) = nodo { sabe(c).map(|x| if x { a } else { b }) } else { None };
+            let antes = pila.len();
+            match elegido {
+                Some(x) => if !memo.contains_key(&x) { pila.push(x) },
+                None => cada_hijo(nodo, |h| if !memo.contains_key(&h) { pila.push(h) }),
+            }
+            if pila.len() > antes { continue }
+            let m = |x: Id| memo[&x];
+            let nuevo = match nodo {
+                _ if elegido.is_some() => m(elegido.unwrap_or(i)),
+                _ if { let mut igual = true; cada_hijo(nodo, |h| igual &= m(h) == h); igual } => i,
+                Nodo::Un(op, a) => crate::simple::un(&mut self.g, op, m(a), w),
+                Nodo::Bin(op, a, b) => crate::simple::bin(&mut self.g, op, m(a), m(b)),
+                Nodo::Si(c, a, b) => crate::simple::si(&mut self.g, m(c), m(a), m(b)),
+                _ => i,
+            };
+            let nuevo = match self.g.n(nuevo) {
+                Nodo::Si(c, a, b) if prof < 3 => {
+                    let [a, b] = [(a, true), (b, false)].map(|(i, x)| {
+                        let mut v = FxHashMap::default();
+                        self.anota(&mut v, c, x);
+                        self.sabiendo(i, &v, &mut FxHashMap::default(), queda, prof + 1)
+                    });
+                    crate::simple::si(&mut self.g, c, a, b)
+                }
+                _ => nuevo,
+            };
+            memo.insert(i, nuevo);
+        }
+        memo[&raiz]
+    }
     /// Phi que siempre valen lo mismo que otro valor, aunque formen ciclos entre ellas.
     fn copias(&self, sub: &mut FxHashMap<Nodo, Id>) {
         let mut ps: Vec<(usize, u32)> = self.phis.iter().map(|(p, f)| (f.b, *p)).collect();
@@ -1863,6 +1957,10 @@ impl Func {
     }
     /// Hojas a las que se llega desde lo que `usa` dice que necesita cada efecto, y desde los finales de bloque.
     fn usados_con(&self, usa: &dyn Fn(&Ef) -> Vec<Id>, usa_fin: &dyn Fn(&FinB) -> Vec<Id>) -> FxHashSet<Nodo> {
+        self.usados_por(usa, usa_fin, &|_| true)
+    }
+    /// Lo mismo, y de lo que llega a cada unión de caminos, solo lo que diga `une`.
+    fn usados_por(&self, usa: &dyn Fn(&Ef) -> Vec<Id>, usa_fin: &dyn Fn(&FinB) -> Vec<Id>, une: &dyn Fn(Id) -> bool) -> FxHashSet<Nodo> {
         let mut def: FxHashMap<u32, (usize, usize)> = FxHashMap::default();
         let mut pend: Vec<Id> = vec![];
         for (i, b) in self.b.iter().enumerate() {
@@ -1893,7 +1991,7 @@ impl Func {
                 }
                 Nodo::Phi(p) => {
                     if hojas.insert(n) {
-                        pend.extend(&self.phis[&p].args);
+                        pend.extend(self.phis[&p].args.iter().filter(|a| une(**a)));
                     }
                 }
                 Nodo::Reg(_) | Nodo::Indef(_) => {
@@ -3485,14 +3583,14 @@ impl Func {
         }, &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() });
         self.restos.extend(pares.iter().filter(|(t, f)| u.contains(&Nodo::Tmp(*f)) && !u.contains(&Nodo::Tmp(*t))).map(|x| x.0));
     }
+    /// La mitad baja de un valor hecho de dos.
+    fn baja(&self, i: Id) -> Option<Id> {
+        let Nodo::Bin(B::Or, a, b) = self.g.n(i) else { return None };
+        [(a, b), (b, a)].into_iter().find(|x| matches!(self.g.n(x.1), Nodo::Bin(B::Shl, _, k) if self.g.constante(k) == Some(32))).map(|x| x.0)
+    }
     /// En los convenios que devuelven un `float` en la mitad alta: ¿es solo un resto la otra mitad?
     fn mitad_alta(&self, i: Id) -> bool {
-        // Mitades de un valor hecho de dos.
-        let baja = |i: Id| match self.g.n(i) {
-            Nodo::Bin(B::Or, a, b) => [(a, b), (b, a)].into_iter().find(|x| matches!(self.g.n(x.1), Nodo::Bin(B::Shl, _, k) if self.g.constante(k) == Some(32))).map(|x| x.0),
-            _ => None,
-        };
-        let Some(x) = baja(i) else { return false };
+        let Some(x) = self.baja(i) else { return false };
         let (mut pend, mut visto) = (vec![x], FxHashSet::default());
         while let Some(x) = pend.pop() {
             if !visto.insert(x) { continue }
@@ -3605,6 +3703,12 @@ impl Func {
         }
         // RAX sirve también de borrador, XMM0 rara vez: con ambos, entero solo si RAX se fijó
         // a propósito (una constante) o sale de convertir el valor de XMM0.
+        // Una página de datos o los bits altos de un real, que se cargan en el entero para llegar a otra cosa, dicen que es un borrador.
+        // Un solo bit no, si no pasa de los de un `int`: puede ser el menor entero o una opción. El 52 es el menor `double` normal.
+        let borrador = rs.iter().any(|x| self.g.constante(x.0).is_some_and(|c| {
+            let v = signo(c, if c <= u32::MAX as u64 { 32 } else { 64 }).unsigned_abs();
+            v >= 1 << 16 && v & 0xfff == 0 && (v.count_ones() > 1 || v > 1 << 32 && v < 1 << 63)
+        }));
         let flotante = match exigido {
             // Alguna salida tiene que dejar algo en XMM0, aunque sea lo que dejó ahí otra función del programa: si quien
             // llama a esta lo usa, es aquella la que lo devuelve, y `votos` se lo pide.
@@ -3614,7 +3718,7 @@ impl Func {
             None if copiado => true,
             None if a_bits => false,
             None if fl && !rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) && !self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Escribir { .. } | Ef::Llamar { .. })) => true,
-            None => fl && (repone(&pf) || rs.iter().any(|x| self.de_flotante(x.1))) && !(en && rs.iter().any(|x| self.elegido(x.0) || x.0 != x.1 && self.depende(x.0, x.1))),
+            None => fl && (repone(&pf) || rs.iter().any(|x| self.de_flotante(x.1))) && !(en && !borrador && rs.iter().any(|x| self.elegido(x.0) || x.0 != x.1 && self.depende(x.0, x.1))),
         };
         let cortas: FxHashSet<u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| match &e.1 {
             Ef::Llamar { t, firma: Some(Firma { ret: Ret::Entero(32), .. }), .. } => Some(*t),
@@ -3663,6 +3767,10 @@ impl Func {
             // Un `float` ocupa la mitad baja y deja ceros encima.
             let bajas: Vec<_> = if self.conv.real_bajo() { rs.iter().map(|x| self.mitad_baja(x.1)).collect() } else { vec![] };
             let baja = bajas.iter().all(|x| x.0) && bajas.iter().any(|x| x.1);
+            // Con la mitad baja sin poner en alguna salida no es un `double`, y lo que devuelva otra función se toma como `float`.
+            let sin_poner = |i: Id| self.baja(i).is_some_and(|x| self.basura(x, self.conv.flot, &mut FxHashSet::default()));
+            let de_otra = |i: Id| matches!(self.g.n(i), Nodo::Tmp(t) if self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { flot, .. } if flot == t)));
+            let baja = baja || self.conv.real_alto() && rs.iter().all(|x| self.mitad_alta(x.1) || de_otra(x.1)) && rs.iter().any(|x| sin_poner(x.1));
             Ret::Flotante(if baja || rs.iter().all(|x| real(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
         } else if exigido == Some(Ret::Par) && !estructura && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
             if mitad { Ret::Entero(64) } else { Ret::Par }
@@ -4086,6 +4194,16 @@ impl Func {
         let cabe = |(l, w): &(Lugar, u8)| ps.iter().any(|(m, x)| l == m && if matches!(l, Lugar::Flotante(_)) { x == w } else { x >= w });
         if self.parametros().iter().filter(|p| p.1 > 0).all(cabe) { self.fijos = Some(ps) }
     }
+    /// ¿Es `i` un registro tal como entró, o una mitad?
+    fn es_medio_o_entero(&self, mut i: Id) -> bool {
+        loop {
+            i = match self.g.n(i) {
+                Nodo::Un(U::Zext | U::Trunc, x) => x,
+                Nodo::Bin(B::Shl | B::Shr | B::And, x, k) if self.g.constante(k).is_some() => x,
+                n => return matches!(n, Nodo::Reg(_)),
+            }
+        }
+    }
     /// Registros y posiciones de pila de entrada que la función usa como parámetros.
     pub fn parametros(&self) -> Vec<(Lugar, u8)> {
         if let Some(ps) = &self.fijos { return ps.clone() }
@@ -4115,10 +4233,19 @@ impl Func {
         let k0 = if (ini[0]..ini[1]).any(|k| usa(en_pila(k))) { ini[0] } else { ini[1] };
         let ultimo = (k0..51).rev().find(|&k| usa(en_pila(k)));
         let ultimo_de = |rs: &[Reg]| rs.iter().rposition(|r| usa(*r)).map_or(0, |k| k + 1);
+        // Con posiciones comunes, un real puede ir en un registro donde un entero ya va en la pila. Son argumentos raros: si lo
+        // que traía solo se une al valor de otros caminos, es una variable que en ese no se había puesto.
+        let lejos = conv.flotantes.get(conv.fijos..).filter(|v| conv.comunes && v.iter().any(|r| usa(*r)));
+        let opera = lejos.map(|_| self.usados_por(&|e| e.usa(), &|f| f.usa(), &|a| !self.es_medio_o_entero(a)));
+        let real = |k: i64| {
+            let n = conv.fijos + usize::try_from(k - ini[1]).ok()?;
+            conv.flotantes.get(n).filter(|r| opera.as_ref().is_some_and(|o| o.contains(&Nodo::Reg(**r))) && !usa(en_pila(k))).map(|r| (Lugar::Flotante(n as u8), ancho(*r)))
+        };
+        let ultimo = ultimo.max((ini[1]..ini[1] + 16).rev().find(|k| real(*k).is_some()));
         let mut v = vec![];
         if conv.comunes {
             // Los cuatro primeros comparten posición entre enteros y flotantes.
-            let n = if ultimo.is_some() { regs.len() } else { ultimo_de(regs).max(ultimo_de(conv.flotantes)) };
+            let n = if ultimo.is_some() { regs.len() } else { ultimo_de(regs).max(ultimo_de(&conv.flotantes[..conv.fijos])) };
             for k in 0..n {
                 let x = conv.flotantes[k];
                 v.push(if usa(x) && !usa(regs[k]) { (Lugar::Flotante(k as u8), ancho(x)) } else { (Lugar::Entero(k as u8), ancho(regs[k])) });
@@ -4137,6 +4264,11 @@ impl Func {
         while ultimo.is_some_and(|n| k <= n) {
             // Entre la dirección del resultado y los argumentos está el sitio de los que van en registros.
             if matches!(conv.arq, Arq::Sparc(_)) && k < ini[1] && !usa(en_pila(k)) {
+                k += 1;
+                continue;
+            }
+            if let Some(p) = real(k) {
+                v.push(p);
                 k += 1;
                 continue;
             }
@@ -4235,6 +4367,9 @@ impl Func {
     fn hallar(&mut self, b: usize, v: Id, salto: u64, ctx: &Ctx, tablas: &Tablas) -> (Option<(Id, BTreeMap<u64, u64>, bool)>, bool) {
         let (defs, e) = (ctx.defs, ctx.e);
         let vale = |c: &BTreeMap<u64, u64>| !c.values().any(|d| tablas.vetados.contains(&(salto, *d)));
+        if let Some((x, c)) = self.casos_de_division(b, v, ctx).filter(|c| vale(&c.1)) {
+            return (Some((x, c, false)), false);
+        }
         let seguro = (1..=3).find_map(|nivel| self.casos(b, v, nivel, ctx)).filter(|c| vale(&c.1))
             .or_else(|| (1..=3).find_map(|nivel| self.casos_finitos(v, nivel, defs, e)).filter(|c| vale(&c.1)).map(|(x, c)| (x, c, false)));
         if seguro.is_some() {
@@ -4318,10 +4453,10 @@ impl Func {
                 _ => continue,
             };
             let (tal_cual, mut memo) = (v, FxHashMap::default());
-            let mut v = self.sin_guardados(v, e, &mut defs, &dom, &mut memo, 0);
+            let mut v = self.sin_guardados(v, e, &mut defs, &mut memo, 0);
             if let FinB::Indirecto { sp, .. } = self.b[b].fin {
                 // Con la pila como al entrar y sin tabla, es una llamada final por puntero.
-                if pila(&self.g, sp) == Some(0) && self.g.constante(v).is_none() && !self.tiene_tabla(v, &defs, e) {
+                if pila(&self.g, sp) == Some(0) && self.g.constante(v).is_none() && !self.tiene_tabla(v, &defs, e) && self.casos_de_division(b, v, &Ctx { defs: &defs, e, dom: &dom }).is_none() {
                     nuevas |= tablas.finales.insert(self.b[b].fin_dir);
                     continue;
                 }
@@ -4457,46 +4592,31 @@ impl Func {
             }
         }
     }
-    /// Valor de una variable de la pila a la que solo se escribe una vez, antes de leerla. Sirve para
-    /// destinos de salto: que otro objeto los pisara sería salirse de él.
-    fn guardado(&self, v: Id, defs: &FxHashMap<u32, (Id, u8)>, dom: &[usize]) -> Option<Id> {
+    /// Valor de una variable de la pila que, se llegue por donde se llegue a leerla, lo último que recibe es siempre la misma
+    /// escritura. Sirve para destinos de salto: que otro objeto la pisara sería salirse de él.
+    fn guardado(&self, v: Id, defs: &FxHashMap<u32, (Id, u8)>) -> Option<Id> {
         let Nodo::Tmp(t) = self.g.n(v) else { return None };
         let &(dir, w) = defs.get(&t)?;
         let d = pila(&self.g, dir).filter(|d| *d < 0)?;
         let fin = d + w as i64 / 8;
-        let (mut unico, mut lee) = (None, None);
-        for (i, bl) in self.b.iter().enumerate() {
-            for (n, (_, e)) in bl.ef.iter().enumerate() {
-                match e {
-                    Ef::Leer { t: x, .. } if *x == t => lee = Some((i, n)),
-                    Ef::Escribir { w: we, dir, val } => {
-                        if let Some(o) = pila(&self.g, *dir).filter(|o| *o < fin && *o + *we as i64 / 8 > d) {
-                            if unico.is_some() || o != d || *we != w {
-                                return None;
-                            }
-                            unico = Some((i, n, *val));
-                        }
-                    }
-                    _ => {}
-                }
+        let lee = self.b.iter().enumerate().find_map(|(i, b)| Some((i, b.ef.iter().position(|(_, e)| matches!(e, Ef::Leer { t: x, .. } if *x == t))?)))?;
+        let (mut pend, mut visto, mut unico) = (vec![lee], FxHashSet::default(), None);
+        while let Some((i, n)) = pend.pop() {
+            let escrita = self.b[i].ef[..n].iter().enumerate().rev().find_map(|(k, (_, e))| match e {
+                Ef::Escribir { w: we, dir, val } => pila(&self.g, *dir).filter(|o| *o < fin && *o + *we as i64 / 8 > d).map(|o| (k, (o == d && *we == w).then_some(*val))),
+                _ => None,
+            });
+            match escrita {
+                Some((k, val)) => if *unico.get_or_insert((i, k, val?)) != (i, k, val?) { return None },
+                None if self.b[i].pred.is_empty() || i == 0 => return None,
+                None => pend.extend(self.b[i].pred.iter().filter(|p| visto.insert(**p)).map(|p| (*p, self.b[*p].ef.len()))),
             }
         }
-        // La escritura va antes en el mismo bloque, o en otro por el que se pase siempre antes de leer.
-        let ((i, n, val), (mut c, m)) = (unico?, lee?);
-        if c == i {
-            return (n < m).then_some(val);
-        }
-        while dom[c] != c {
-            c = dom[c];
-            if c == i {
-                return Some(val);
-            }
-        }
-        None
+        unico.map(|u| u.2)
     }
     /// Destino de un salto con lo guardado en la pila en su sitio, también dentro de la dirección de la tabla
     /// (en código de 32 bits su base se guarda ahí). Las lecturas nuevas solo existen en `defs`.
-    fn sin_guardados(&mut self, i: Id, e: &dyn Entorno, defs: &mut FxHashMap<u32, (Id, u8)>, dom: &[usize], memo: &mut FxHashMap<Id, Id>, prof: u32) -> Id {
+    fn sin_guardados(&mut self, i: Id, e: &dyn Entorno, defs: &mut FxHashMap<u32, (Id, u8)>, memo: &mut FxHashMap<Id, Id>, prof: u32) -> Id {
         if let Some(x) = memo.get(&i) {
             return *x;
         }
@@ -4505,10 +4625,10 @@ impl Func {
         }
         memo.insert(i, i);
         let r = match self.g.n(i) {
-            Nodo::Tmp(t) => match (self.guardado(i, defs, dom), defs.get(&t).copied()) {
-                (Some(x), _) => self.sin_guardados(x, e, defs, dom, memo, prof + 1),
+            Nodo::Tmp(t) => match (self.guardado(i, defs), defs.get(&t).copied()) {
+                (Some(x), _) => self.sin_guardados(x, e, defs, memo, prof + 1),
                 (None, Some((dir, w))) => {
-                    let n = self.sin_guardados(dir, e, defs, dom, memo, prof + 1);
+                    let n = self.sin_guardados(dir, e, defs, memo, prof + 1);
                     if n == dir {
                         i
                     } else if let Some(k) = self.g.constante(n).and_then(|n| e.constante(n, w)) {
@@ -4523,11 +4643,11 @@ impl Func {
             },
             Nodo::Un(op, a) => {
                 let w = self.g.w(i);
-                let x = self.sin_guardados(a, e, defs, dom, memo, prof + 1);
+                let x = self.sin_guardados(a, e, defs, memo, prof + 1);
                 if x == a { i } else { self.g.un(op, x, w) }
             }
             Nodo::Bin(op, a, b) => {
-                let (x, y) = (self.sin_guardados(a, e, defs, dom, memo, prof + 1), self.sin_guardados(b, e, defs, dom, memo, prof + 1));
+                let (x, y) = (self.sin_guardados(a, e, defs, memo, prof + 1), self.sin_guardados(b, e, defs, memo, prof + 1));
                 if (x, y) == (a, b) { i } else { self.g.bin(op, x, y) }
             }
             // En o32, `gp` se guarda al entrar y se repone tras cada llamada: por todos los caminos vale lo mismo.
@@ -4544,7 +4664,7 @@ impl Func {
                 }
                 hojas.sort_unstable();
                 hojas.dedup();
-                let v: Vec<Id> = hojas.into_iter().map(|a| self.sin_guardados(a, e, defs, dom, memo, prof + 1)).collect();
+                let v: Vec<Id> = hojas.into_iter().map(|a| self.sin_guardados(a, e, defs, memo, prof + 1)).collect();
                 match v[..] { [x, ref r @ ..] if pend.is_empty() && self.g.constante(x).is_some() && r.iter().all(|y| *y == x) => x, _ => i }
             }
             _ => i,
@@ -4589,7 +4709,7 @@ impl Func {
         let w = self.g.w(x);
         let mut centros: BTreeSet<u64> = [0].into();
         let mut utiles = vec![];
-        let mut tramos: Tramos = vec![(0, masc(w))];
+        let mut tramos: Tramos = vec![self.tramo_de_ceros(x, b, ctx).unwrap_or((0, masc(w)))];
         for (g, s) in self.guardas(b, ctx.dom) {
             let mut ks = vec![];
             if self.solo_depende(g, x, ctx.defs, &mut ks) {
@@ -4712,6 +4832,41 @@ impl Func {
             _ => None,
         }
     }
+    /// Salto a mitad de un bucle desenrollado, como el de la división por programa de ARM (`__aeabi_uidiv`): el destino no se
+    /// lee de ninguna tabla, sino que sale de la diferencia entre los ceros a la izquierda del divisor y los del dividendo.
+    fn casos_de_division(&self, b: usize, v: Id, ctx: &Ctx) -> Option<Casos> {
+        let (mut pend, mut visto) = (vec![v], FxHashSet::default());
+        while let Some(i) = pend.pop().filter(|_| visto.len() < 50) {
+            if self.resta_de_ceros(i).is_some() {
+                let (vals, _) = self.solo_depende(v, i, ctx.defs, &mut vec![]).then(|| self.valores(i, b, ctx, 0, false))?.filter(|v| !v.1)?;
+                return Some((i, self.destinos_de(v, i, vals, ctx.defs, ctx.e)?));
+            }
+            if visto.insert(i) { pend.extend(hijos(self.g.n(i))) }
+        }
+        None
+    }
+    /// `clz(a) - clz(c)`: `a` y `c`.
+    fn resta_de_ceros(&self, x: Id) -> Option<(Id, Id)> {
+        let Nodo::Bin(B::Sub, p, q) = self.g.n(x) else { return None };
+        match (self.g.n(p), self.g.n(q)) { (Nodo::Un(U::Clz, a), Nodo::Un(U::Clz, c)) => Some((a, c)), _ => None }
+    }
+    /// Tramo de `clz(a) - clz(c)` cuando antes se ha comprobado que `a` no es mayor que `c`.
+    fn tramo_de_ceros(&self, x: Id, b: usize, ctx: &Ctx) -> Option<(u64, u64)> {
+        let (a, c) = self.resta_de_ceros(x)?;
+        let mut pend = self.guardas(b, ctx.dom);
+        let (mut menor, mut algo, mut n) = (false, false, 0);
+        while let Some((g, s)) = pend.pop().filter(|_| n < 500) {
+            n += 1;
+            match self.g.n(g) {
+                Nodo::Un(U::Not, y) => pend.push((y, !s)),
+                Nodo::Bin(op @ (B::And | B::Or), y, z) if self.g.w(g) == 1 && (op == B::And) == s => pend.extend([(y, s), (z, s)]),
+                Nodo::Bin(B::Ult, y, z) => menor |= if s { (y, z) == (a, c) } else { (y, z) == (c, a) },
+                _ => {}
+            }
+            algo |= self.solo_depende(g, a, ctx.defs, &mut vec![]) && self.evalua(g, a, 0, ctx.defs, ctx.e, 0).is_some_and(|r| (r != 0) != s);
+        }
+        menor.then(|| (0, self.g.w(a) as u64 - u64::from(algo)))
+    }
     /// Valores del índice que llegan al salto y adónde lleva cada uno.
     fn casos(&self, b: usize, v: Id, nivel: u32, ctx: &Ctx) -> Option<(Id, BTreeMap<u64, u64>, bool)> {
         if let Some(x) = self.indice(v, nivel, ctx.defs, ctx.e) {
@@ -4816,11 +4971,23 @@ impl Func {
         let mut hasta = self.dir;
         // Donde empieza otro dato que usa la función acaba la tabla.
         let datos: FxHashSet<u64> = (0..self.g.tam() as u32).filter_map(|i| self.g.constante(Id(i))).filter(|c| e.constante(*c, 8).is_some()).collect();
-        for k in 0..512u64.min(masc(self.g.w(x)).saturating_add(1)) {
-            if k > 0 && self.evalua(lee, x, k, defs, e, 0).is_none_or(|d| datos.contains(&d)) {
+        let fin = 512u64.min(masc(self.g.w(x)).saturating_add(1));
+        let destino = |k: u64| self.evalua(v, x, k, defs, e, 0).filter(|d| *d > self.dir && *d - self.dir < 1 << 20 && e.codigo(*d).is_some());
+        // Si la resta va dentro del desplazamiento de la lectura (`-20(a2)`), el primer índice no es el cero: es el que lee
+        // donde empieza la tabla, y a ese principio se suma lo leído.
+        let mut primero = 0;
+        // RISC-V no mira el último bit del destino.
+        let suma = match self.g.n(v) { Nodo::Bin(B::And, a, k) if self.g.constante(k) == Some(masc(self.g.w(v)) & !1) => a, _ => v };
+        if let (None, Nodo::Bin(B::Add, a, b)) = (destino(0), self.g.n(suma)) {
+            if let Some(base) = self.g.constante(a).or(self.g.constante(b)) {
+                primero = (0..fin.min(256)).find(|k| self.evalua(lee, x, *k, defs, e, 0) == Some(base)).unwrap_or(0);
+            }
+        }
+        for k in primero..fin {
+            if k > primero && self.evalua(lee, x, k, defs, e, 0).is_none_or(|d| datos.contains(&d)) {
                 break;
             }
-            let Some(d) = self.evalua(v, x, k, defs, e, 0).filter(|d| *d > self.dir && *d - self.dir < 1 << 20 && e.codigo(*d).is_some()) else { break };
+            let Some(d) = destino(k) else { break };
             if vetado(d) || (hasta + 1..=d).any(|q| e.es_funcion(q)) {
                 break;
             }

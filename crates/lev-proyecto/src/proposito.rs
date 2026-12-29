@@ -1,4 +1,5 @@
 //! Etapa 4 (propósito y nombres): qué hace cada función, según lo que llama, las cadenas y constantes que usa y su forma.
+use crate::constantes;
 use crate::grafo::Indice;
 use crate::material::*;
 use crate::origen::Origenes;
@@ -25,44 +26,11 @@ const USOS: &[(&str, &str)] = &[
     ("base_de_datos", "sqlite3_open sqlite3_open_v2 sqlite3_exec sqlite3_prepare_v2 sqlite3_step mysql_real_connect mysql_query PQconnectdb PQexec"),
 ];
 
-/// (nombre, constantes que lo delatan, cuántas hacen falta, qué es)
-const ALGORITMOS: &[(&str, &[u64], usize, &str)] = &[
-    ("sha256", &[0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19], 4, "valores iniciales de SHA-256"),
-    ("sha512", &[0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1], 2, "valores iniciales de SHA-512"),
-    ("sha1", &[0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0], 5, "valores iniciales de SHA-1"),
-    ("sha1", &[0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xca62c1d6, 0x70e44324, 0x359d3e2a], 3, "constantes de ronda de SHA-1"),
-    ("md5", &[0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a], 3, "constantes de ronda de MD5"),
-    ("resumen_md4_md5_sha1", &[0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476], 4, "valores iniciales comunes a MD4, MD5 y SHA-1"),
-    ("crc32", &[0xedb88320], 1, "polinomio reflejado de CRC-32"),
-    ("crc32", &[0x04c11db7], 1, "polinomio de CRC-32"),
-    ("crc32c", &[0x82f63b78], 1, "polinomio de CRC-32C"),
-    ("adler32", &[65521, 5552], 2, "módulo y bloque de Adler-32"),
-    ("xxh32", &[0x9e3779b1, 0x85ebca77, 0xc2b2ae3d, 0x27d4eb2f, 0x165667b1], 2, "primos de xxHash32"),
-    ("xxh64", &[0x9e3779b185ebca87, 0xc2b2ae3d27d4eb4f, 0x165667b19e3779f9, 0x85ebca77c2b2ae63, 0x27d4eb2f165667c5], 2, "primos de xxHash64"),
-    ("murmur3", &[0xcc9e2d51, 0x1b873593], 2, "multiplicadores de MurmurHash3"),
-    ("murmur2_64", &[0xc6a4a7935bd1e995], 1, "multiplicador de MurmurHash64A"),
-    ("fnv1", &[0x01000193, 0x811c9dc5], 2, "primo y base de FNV de 32 bits"),
-    ("fnv1", &[0x100000001b3, 0xcbf29ce484222325], 1, "primo o base de FNV de 64 bits"),
-    ("mersenne_twister", &[0x9908b0df, 0x9d2c5680, 0xefc60000, 0x6c078965], 2, "constantes de MT19937"),
-    ("splitmix64", &[0xbf58476d1ce4e5b9, 0x94d049bb133111eb], 2, "multiplicadores de SplitMix64"),
-    ("rand_lineal", &[1103515245, 12345], 2, "generador lineal de la norma de C"),
-    ("chacha20", &[0x61707865, 0x3320646e, 0x79622d32, 0x6b206574], 3, "«expand 32-byte k» de ChaCha20 o Salsa20"),
-];
 /// Formatos por su número mágico: solo indican con qué datos trabaja.
 const MAGICOS: &[(u64, &str)] = &[
     (0x184d2204, "tramas LZ4"), (0xfd2fb528, "tramas Zstandard"), (0x04034b50, "archivos ZIP"), (0x02014b50, "directorio de ZIP"), (0x06054b50, "final de ZIP"), (0x464c457f, "ejecutables ELF"),
     (0xfeedfacf, "ejecutables Mach-O"), (0x00004550, "ejecutables PE"), (0xcafebabe, "clases de Java o Mach-O universal"), (0x474e5089, "imágenes PNG"), (0x46464952, "contenedores RIFF"), (0x21726152, "archivos RAR"),
 ];
-/// Comienzo de tablas conocidas.
-const TABLAS: &[(&str, &[u8], &str)] = &[
-    ("aes", &[0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01], "caja S de AES"),
-    ("aes", &[0x52, 0x09, 0x6a, 0xd5, 0x30, 0x36, 0xa5, 0x38, 0xbf, 0x40], "caja S inversa de AES"),
-    ("crc32", &[0, 0, 0, 0, 0x96, 0x30, 0x07, 0x77, 0x2c, 0x61, 0x0e, 0xee], "tabla de CRC-32"),
-    ("sha256", &[0x98, 0x2f, 0x8a, 0x42, 0x91, 0x44, 0x37, 0x71, 0xcf, 0xfb, 0xc0, 0xb5], "constantes de ronda de SHA-256"),
-    ("blowfish", &[0x88, 0x6a, 0x3f, 0x24, 0xd3, 0x08, 0xa3, 0x85], "subclaves iniciales de Blowfish"),
-    ("base64", b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", "alfabeto de Base64"),
-];
-
 #[derive(Clone, Debug)]
 pub struct Nombre {
     pub texto: String,
@@ -148,19 +116,20 @@ pub fn interpretar(i: &Indice, o: &Origenes, tipos: &[Tipo]) -> Vec<Sentido> {
         men.dedup_by_key(|x| x.0);
         if let [(n, d)] = men[..] { pon(&mut s, n.into(), Certeza::Propuesto, Evidencia::en(d, format!("solo ella usa un mensaje que empieza por «{n}»"))) }
         // Algoritmos por constantes y tablas.
-        for (n, cs, min, que) in ALGORITMOS {
-            let v: Vec<u64> = cs.iter().copied().filter(|c| f.constantes.contains(c)).collect();
-            if v.len() >= *min && s.algoritmo != Some(n) && !(s.algoritmo == Some("sha1") && *n == "resumen_md4_md5_sha1") {
-                let ev = vec![Evidencia::en(f.dir, format!("usa {}: {}", que, v.iter().take(4).map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(", ")))];
-                s.algoritmo = s.algoritmo.or(Some(n));
-                s.propositos.push((format!("algoritmo {n}"), if v.len() >= 2 { Certeza::Deducido } else { Certeza::Propuesto }, ev));
-            }
+        for a in constantes::en_valores(f.constantes.iter().copied()) {
+            let v = a.vistas(&f.constantes);
+            if s.algoritmo == Some(a.nombre) { continue }
+            s.algoritmo = s.algoritmo.or(Some(a.nombre));
+            let ev = Evidencia::en(f.dir, format!("usa {}: {}", a.que, v.iter().take(4).map(|x| format!("{x:#x}")).collect::<Vec<_>>().join(", ")));
+            s.propositos.push((format!("algoritmo {}", a.nombre), if v.len() >= 2 { Certeza::Deducido } else { Certeza::Propuesto }, vec![ev]));
         }
         for d in &f.datos {
             let Ok(x) = bytes.binary_search_by_key(&d.dir, |b| b.dir) else { continue };
-            if let Some((n, _, que)) = TABLAS.iter().find(|t| bytes[x].bytes.starts_with(t.1)) && s.algoritmo != Some(n) {
-                s.algoritmo = s.algoritmo.or(Some(n));
-                s.propositos.push((format!("algoritmo {n}"), Certeza::Deducido, vec![Evidencia::en(d.dir, format!("consulta la {que}"))]));
+            let v: Vec<u64> = bytes[x].bytes.iter().take(256).map(|b| u64::from(*b)).collect();
+            for a in constantes::en_tabla(&v) {
+                if s.algoritmo == Some(a.nombre) { continue }
+                s.algoritmo = s.algoritmo.or(Some(a.nombre));
+                s.propositos.push((format!("algoritmo {}", a.nombre), Certeza::Deducido, vec![Evidencia::en(d.dir, format!("consulta datos conocidos: {}", a.que))]));
             }
         }
         if let Some(n) = s.algoritmo { let e = s.propositos.last().map(|p| p.2[0].clone()).unwrap_or(Evidencia::en(f.dir, n)); pon(&mut s, format!("usa_{n}"), Certeza::Propuesto, e) }

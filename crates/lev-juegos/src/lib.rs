@@ -8,8 +8,10 @@ mod cocos;
 mod cry;
 mod deteccion;
 pub mod gamemaker;
+mod gltf;
 pub mod godot;
 mod guiones;
+mod junto;
 #[cfg(not(feature = "libre"))]
 pub mod kraken;
 pub mod renpy;
@@ -19,8 +21,9 @@ pub mod unity;
 pub mod unreal;
 mod util;
 
-pub use arbol::{Arbol, Carpeta, Memoria};
+pub use arbol::{Arbol, Carpeta, Memoria, Suelto};
 pub use deteccion::{Deteccion, Motor, detectar};
+pub use junto::junto;
 
 /// Archivo recuperado. `ruta` es relativa, con «/» y sin «..».
 #[derive(Clone, Debug, PartialEq)]

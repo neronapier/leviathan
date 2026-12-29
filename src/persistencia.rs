@@ -101,7 +101,7 @@ fn de_postcard<T: DeserializeOwned>(b: &[u8]) -> Option<T> {
 
 // ---- Clave ----
 
-/// Un archivo se lee entero en memoria: uno que no cabe se dice, no se intenta.
+/// Un archivo se lee entero en memoria: uno que no cabe se dice, no se intenta. Los contenedores de Unreal se leen por partes.
 const MAXIMO: u64 = 4 << 30;
 /// Comprueba que el archivo se puede abrir, antes de leerlo.
 pub fn admite(ruta: &Path) -> Result<()> {
@@ -112,7 +112,7 @@ pub fn admite(ruta: &Path) -> Result<()> {
     })?;
     // Una tubería o un dispositivo no acabarían nunca.
     if !m.is_dir() && !m.is_file() { anyhow::bail!("{} no es un archivo ni una carpeta", ruta.display()) }
-    if m.is_file() && m.len() > MAXIMO { anyhow::bail!("ocupa {:.1} GB y el máximo es de {} GB. Si es de un juego o de un paquete, extráelo y abre su carpeta", m.len() as f64 / (1u64 << 30) as f64, MAXIMO >> 30) }
+    if m.is_file() && m.len() > MAXIMO && lev_juegos::unreal::suelto::reconocer(ruta).is_none() { anyhow::bail!("ocupa {:.1} GB y el máximo es de {} GB. Si es de un juego o de un paquete, extráelo y abre su carpeta", m.len() as f64 / (1u64 << 30) as f64, MAXIMO >> 30) }
     Ok(())
 }
 /// Huella de un archivo, sin tenerlo entero en memoria.

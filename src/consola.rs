@@ -38,8 +38,8 @@ Ejemplos:
   leviathan consultar tienda.exe -o salida --quien-llama cobrar
   leviathan corregir tienda.exe -o salida --funcion 0x401000 --nombre cobrar
   leviathan corregir tienda.jar -o salida --objeto a.b --nombre Cuenta
-  leviathan proponer tienda.exe -o salida --todas --modelo modelo.gguf
-  leviathan proponer tienda.exe -o salida --aceptar-todas --desde 0.8";
+  leviathan proponer tienda.exe -o salida --todas --servidor ruta/llama-server --modelo modelo.gguf
+  leviathan proponer tienda.exe -o salida --aceptar-todas --incluir campos";
 
 #[derive(Subcommand)]
 pub enum Orden {
@@ -134,18 +134,6 @@ pub enum Orden {
         #[command(flatten)]
         ia: Box<Ia>,
     },
-    /// Los modelos que se pueden bajar para «proponer», con su licencia. Solo se baja uno con «--descargar».
-    Modelos {
-        /// Baja este modelo de donde lo publica su autor y comprueba su suma.
-        #[arg(long, value_name = "MODELO", requires = "en")]
-        descargar: Option<String>,
-        /// Carpeta donde se guarda.
-        #[arg(long, value_name = "CARPETA")]
-        en: Option<PathBuf>,
-        /// Salida en JSON.
-        #[arg(long)]
-        json: bool,
-    },
     /// Pregunta por lo que se sabe del programa: quién llama, quién usa, cómo se llega. Sin pregunta, un resumen.
     /// Si no está analizado con las mismas opciones, se analiza antes.
     Consultar {
@@ -236,33 +224,42 @@ pub struct Ia {
     /// Funciones por las que se pregunta como mucho.
     #[arg(long, value_name = "N", requires = "todas")]
     tope: Option<usize>,
-    /// El modelo: un archivo GGUF de la familia qwen2 o qwen3. También en la variable LEVIATHAN_MODELO.
+    /// El programa llama-server, de llama.cpp, que lleva el modelo. Se arranca para esto y se cierra al acabar. También en la variable LEVIATHAN_SERVIDOR.
+    #[arg(long, value_name = "PROGRAMA")]
+    servidor: Option<PathBuf>,
+    /// El modelo: un archivo GGUF de los que lleve ese llama-server. También en la variable LEVIATHAN_MODELO.
     #[arg(long, value_name = "ARCHIVO")]
     modelo: Option<PathBuf>,
+    /// En su lugar, un llama-server ya abierto en este equipo, como http://127.0.0.1:8080. No se admiten otros equipos.
+    #[arg(long, value_name = "DIRECCION", conflicts_with_all = ["servidor", "modelo", "cpu"])]
+    direccion: Option<String>,
+    /// Cuál de los modelos del que está abierto, si tiene varios.
+    #[arg(long, value_name = "NOMBRE", requires = "direccion")]
+    nombre_modelo: Option<String>,
     /// Usar el procesador aunque haya tarjeta gráfica.
     #[arg(long)]
     cpu: bool,
     /// Idioma de los nombres. Los motivos y los resúmenes van en español.
     #[arg(long, value_enum, default_value = "ingles")]
     nombres_en: ia::Idioma,
-    /// Confianza desde la que se propone un nombre, entre 0 y 1.
-    #[arg(long, value_name = "C", default_value_t = ia::MINIMO)]
-    minimo: f32,
+    /// Cuánto razona antes de contestar: «segun» es medio para una función y poco para muchas. Con medio tarda más del doble y apenas acierta más.
+    #[arg(long, value_enum, default_value = "segun")]
+    razona: ia::Razona,
     /// Acepta esta propuesta, por la identidad con que se muestra. Se puede repetir.
     #[arg(long, group = "hace", value_name = "PROPUESTA")]
     aceptar: Vec<String>,
-    /// Acepta todas las que esperan, o las que lleguen a «--desde».
+    /// Acepta los resúmenes y los nombres de variables que esperan. Lo demás, de una en una o con «--incluir».
     #[arg(long, group = "hace")]
     aceptar_todas: bool,
+    /// Con «--aceptar-todas», acepta también estos nombres. Se leen desde otras funciones: uno malo engaña en todas.
+    #[arg(long, value_enum, value_delimiter = ',', requires = "aceptar_todas")]
+    incluir: Vec<ia::Clase>,
     /// Rechaza esta propuesta. No se vuelve a proponer. Se puede repetir.
     #[arg(long, group = "hace", value_name = "PROPUESTA")]
     rechazar: Vec<String>,
     /// Rechaza todas las que esperan.
     #[arg(long, group = "hace")]
     rechazar_todas: bool,
-    /// Solo las que tengan al menos esta confianza.
-    #[arg(long, value_name = "C", default_value_t = 0.0)]
-    desde: f32,
     /// Solo de este programa, si el archivo contiene varios.
     #[arg(long, value_name = "NOMBRE")]
     programa: Option<String>,
@@ -349,7 +346,7 @@ fn escribir(t: &str) {
 /// Ejecuta una orden y devuelve el código de salida.
 pub fn ejecutar(o: Orden) -> u8 {
     let json = match &o {
-        Orden::Identificar { json, .. } | Orden::Motores { json } | Orden::Modelos { json, .. } => *json,
+        Orden::Identificar { json, .. } | Orden::Motores { json } => *json,
         Orden::Decompilar { que, .. } | Orden::Listar { que, .. } | Orden::Ver { que, .. } | Orden::Buscar { que, .. } | Orden::Corregir { que, .. } | Orden::Consultar { que, .. } | Orden::Proponer { que, .. } | Orden::Exportar { que, .. } => que.json,
     };
     // Los fallos internos los recoge cada motor y los dice en su sitio.
@@ -381,7 +378,6 @@ fn hacer(o: Orden) -> Result<Dicho, Fin> {
         Orden::Buscar { texto, que, programa, tope } => buscar(&que, &texto, programa.as_deref(), tope),
         Orden::Corregir { que, cambio } => corregir(&que, &cambio),
         Orden::Proponer { que, ia } => proponer(&que, &ia),
-        Orden::Modelos { descargar, en, .. } => modelos(descargar.as_deref(), en.as_deref()),
         Orden::Consultar { que, pregunta } => {
             let a = que.abrir(false)?;
             let g = a.grafo().ok_or_else(|| no_esta("No se recuperó ningún programa: no hay nada que consultar."))?;
@@ -436,6 +432,13 @@ fn identificar_(archivos: &[PathBuf]) -> Result<Dicho, Fin> {
     let (mut t, mut v, mut mal) = (String::new(), vec![], 0);
     for a in archivos {
         let _ = writeln!(t, "{}", a.display());
+        // Los contenedores de Unreal pueden ocupar más que la memoria y se entienden con los de al lado.
+        if let Some(c) = lev_juegos::unreal::suelto::reconocer(a) {
+            let f = ficha::de_contenedor(c);
+            let _ = writeln!(t, "{f}\n");
+            v.push(json!({ "archivo": a, "bytes": std::fs::metadata(a).map_or(0, |m| m.len()), "clase": identificar::Clase::Desconocido, "ficha": f }));
+            continue;
+        }
         let r = if a.is_dir() { Err("es una carpeta: se abre entera con «decompilar»".to_string()) } else { persistencia::admite(a).map_err(|e| format!("{e:#}")).and_then(|()| std::fs::read(a).map_err(|e| format!("no se pudo leer: {e}"))) };
         match r.and_then(|b| std::panic::catch_unwind(|| (ficha::analizar(&b), identificar::identificar_bytes(&b).clase, b.len())).map_err(|_| "fallo interno al identificarlo".into())) {
             Ok((f, clase, n)) => {
@@ -696,7 +699,13 @@ fn buscar(que: &Que, texto: &str, programa: Option<&str>, tope: usize) -> Result
 fn mostrar_correcciones(que: &Que, vs: &[Vista]) -> Result<Dicho, Fin> {
     let (c, aviso) = Correcciones::cargar(&que.salida);
     if let Some(a) = aviso { return Err(Fin { codigo: 1, mensaje: a }) }
-    let notas: Value = vs.iter().filter(|v| !v.notas.vacias()).map(|v| (v.doc.nombre.clone(), json!(v.notas))).collect::<serde_json::Map<_, _>>().into();
+    let notas: Value = vs.iter().filter(|v| !v.notas.vacias()).map(|v| {
+        let mut n = json!(v.notas);
+        if !v.notas.resumenes.is_empty() {
+            n["resumenes"] = v.notas.resumenes.iter().map(|(k, (t, m))| (k.clone(), json!({ "origen": "ia", "comprobado": false, "modelo": m, "texto": t }))).collect::<serde_json::Map<_, _>>().into();
+        }
+        (v.doc.nombre.clone(), n)
+    }).collect::<serde_json::Map<_, _>>().into();
     let j = json!({ "programas": c.programas, "gestionados": c.gestionados, "anotaciones": notas });
     dicho(format!("{}\n", serde_json::to_string_pretty(&j).unwrap_or_default()), j)
 }
@@ -813,22 +822,6 @@ fn corregir_gestionado(que: &Que, c: &Cambio, vs: &[Vista], nuevo: &str) -> Resu
 fn motor_ia() -> Result<PathBuf, Fin> {
     ia::proceso::motor().ok_or_else(|| Fin { codigo: 1, mensaje: "no está «leviathan-ia», el programa que lleva el modelo: ponlo junto a Leviathan o di dónde está en la variable LEVIATHAN_IA".into() })
 }
-fn modelos(descargar: Option<&str>, en: Option<&Path>) -> Result<Dicho, Fin> {
-    let m = motor_ia()?;
-    if let (Some(id), Some(en)) = (descargar, en) {
-        let mut antes = 101;
-        let r = ia::proceso::descargar(&m, id, en, &Default::default(), &mut |h, t| {
-            let p = h * 100 / t.max(1);
-            if p != antes { eprintln!("{p} % de {:.1} GB", t as f64 / 1e9); antes = p }
-        });
-        let a = r.map_err(|e| Fin { codigo: 1, mensaje: match e { ia::proceso::Fallo::Proceso(e) | ia::proceso::Fallo::Pregunta(e) => e, ia::proceso::Fallo::Cancelado => "cancelado".into() } })?;
-        return dicho(format!("Modelo guardado en {}\n", a.display()), json!({ "archivo": a }));
-    }
-    let v = ia::proceso::descargables(&m).map_err(|e| Fin { codigo: 1, mensaje: e })?;
-    let t = v.iter().map(|m| format!("{:<20} {:>5.1} GB  {}  {} · {}\n{:<20} {}\n", m.id, m.bytes as f64 / 1e9, m.licencia, m.nombre, m.autor, "", m.url)).collect();
-    dicho(t, json!({ "modelos": v }))
-}
-
 /// Una propuesta, para señalarla: la función y sobre qué es.
 fn id_propuesta(d: u64, p: &ia::Propuesta) -> String { format!("{}/{}", clave(d), p.de) }
 
@@ -843,19 +836,24 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         let mut encargos = vec![];
         for t in &o.funcion {
             let (v, i) = vs.iter().find_map(|v| Some((v, nativa(v, t)?))).ok_or_else(|| no_esta(format!("No hay ninguna función {t}.")))?;
-            encargos.push(ia::encargo(v, i, o.nombres_en, o.minimo).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
+            let h = ia::contraste::Hechos::de(v, &[i]);
+            encargos.push(ia::encargo(v, &h, i, o.nombres_en, o.razona.nivel(o.funcion.len() == 1)).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
         }
         if o.todas {
             for v in &vs {
                 let Some(p) = v.programa() else { continue };
                 let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect();
-                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, i, o.nombres_en, o.minimo)));
+                let h = ia::contraste::Hechos::de(v, &cuales);
+                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, &h, i, o.nombres_en, o.razona.nivel(false))));
             }
             encargos.truncate(o.tope.unwrap_or(usize::MAX));
         }
         if !encargos.is_empty() {
-            let modelo = o.modelo.clone().or_else(|| std::env::var_os("LEVIATHAN_MODELO").filter(|v| !v.is_empty()).map(PathBuf::from)).ok_or_else(|| Fin { codigo: 2, mensaje: "di con qué modelo: «--modelo archivo.gguf». Los que se pueden bajar, con «leviathan modelos».".into() })?;
-            let a = ia::proceso::Ajustes { motor: motor_ia()?, modelo, cpu: o.cpu };
+            let var = |p: &Option<PathBuf>, n: &str| p.clone().or_else(|| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from));
+            let con = ia::proceso::Con { abierto: o.direccion.is_some(), servidor: var(&o.servidor, "LEVIATHAN_SERVIDOR"), modelo: var(&o.modelo, "LEVIATHAN_MODELO"), direccion: o.direccion.clone().unwrap_or_default(), nombre: o.nombre_modelo.clone().unwrap_or_default() };
+            if !con.elegida() { return Err(Fin { codigo: 2, mensaje: "di quién lleva el modelo: «--servidor ruta/llama-server --modelo archivo.gguf», o «--direccion http://127.0.0.1:8080» si ya está abierto.".into() }) }
+            con.comprobar().map_err(|e| Fin { codigo: 1, mensaje: format!("No se puede usar la IA: {e}.") })?;
+            let a = ia::proceso::Ajustes { motor: motor_ia()?, con, cpu: o.cpu };
             let (mut ps, mut n, total, mut ultima) = (ia::Propuestas::cargar(&que.salida), 0, encargos.len(), std::time::Instant::now());
             let mut sin_guardar = Ok(());
             let r = ia::trabajar(&a, &encargos, &mut None, &Default::default(), &mut |s| match s {
@@ -884,7 +882,7 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         let (mut hechas, mut repetir, mut fallos, mut faltan) = (0, false, vec![], dichas.clone());
         for v in &mut vs {
             let Some(huella) = v.programa().map(|p| p.huella.clone()) else { continue };
-            let cuales: Vec<(u64, String)> = ps.pendientes(&huella).into_iter().filter(|(d, _, p)| if dichas.is_empty() { p.confianza >= o.desde } else { dichas.contains(&id_propuesta(*d, p)) }).map(|(d, _, p)| (d, p.de.clone())).collect();
+            let cuales: Vec<(u64, String)> = ps.pendientes(&huella).into_iter().filter(|(d, _, p)| if dichas.is_empty() { !acepta || p.en_grupo(&o.incluir) } else { dichas.contains(&id_propuesta(*d, p)) }).map(|(d, _, p)| (d, p.de.clone())).collect();
             faltan.retain(|x| !cuales.iter().any(|(d, de)| *x == format!("{}/{de}", clave(*d))));
             if cuales.is_empty() { continue }
             if acepta {
@@ -901,25 +899,28 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         if !faltan.is_empty() && hechas == 0 { return Err(no_esta(format!("No hay ninguna propuesta esperando que sea {}.", faltan.join(", ")))) }
         fallos.extend(faltan.into_iter().map(|x| (x, "no está entre las que esperan".into())));
         let mut t = format!("{hechas} propuestas {}\n", if acepta { "aceptadas" } else { "rechazadas" });
+        let quedan: usize = vs.iter().filter_map(|v| Some(ps.pendientes(&v.programa()?.huella).len())).sum();
+        if o.aceptar_todas && quedan > 0 { let _ = writeln!(t, "Quedan {quedan}: los nombres de función, parámetros y campos se aceptan de uno en uno, o con «--incluir»."); }
         for (q, e) in &fallos { let _ = writeln!(t, "  {q}: {e}"); }
-        return dicho(t, json!({ if acepta { "aceptadas" } else { "rechazadas" }: hechas, "sin_aplicar": fallos.iter().map(|(q, e)| json!({ "propuesta": q, "motivo": e })).collect::<Vec<_>>() }));
+        return dicho(t, json!({ if acepta { "aceptadas" } else { "rechazadas" }: hechas, "quedan": quedan, "sin_aplicar": fallos.iter().map(|(q, e)| json!({ "propuesta": q, "motivo": e })).collect::<Vec<_>>() }));
     }
     let ps = ia::Propuestas::cargar(&que.salida);
     let (mut t, mut filas) = (String::new(), vec![]);
     for v in &vs {
         let Some(p) = v.programa() else { continue };
         let mut antes = 0;
-        for (d, f, x) in ps.pendientes(&p.huella).into_iter().filter(|x| x.2.confianza >= o.desde) {
+        for (d, f, x) in ps.pendientes(&p.huella) {
             let nombre = v.por_dir.get(&d).map_or(String::new(), |i| v.nombre(&p.funciones[*i]));
             if d != antes { let _ = writeln!(t, "{nombre} · {} · propuesta de la IA ({})", clave(d), f.modelo); antes = d }
             let _ = match &x.de[..] {
-                "r" => writeln!(t, "  {:<9} {}", x.que(), x.texto),
-                _ => writeln!(t, "  {:<9} {} → {}  ({:.0} %) {}", x.que(), x.antes, x.texto, x.confianza * 100.0, x.motivo),
+                "r" => writeln!(t, "  {}: {}", ia::SIN_COMPROBAR, x.texto),
+                _ => writeln!(t, "  {:<9} {} → {}  {}", x.que(), x.antes, x.texto, x.motivo),
             };
             let _ = writeln!(t, "            {}", id_propuesta(d, x));
-            filas.push(json!({ "id": id_propuesta(d, x), "programa": v.doc.nombre, "funcion": nombre, "direccion": clave(d), "clase": x.que(), "antes": x.antes, "propuesta": x.texto, "motivo": x.motivo, "confianza": x.confianza, "modelo": f.modelo, "origen": "ia" }));
+            filas.push(json!({ "id": id_propuesta(d, x), "programa": v.doc.nombre, "funcion": nombre, "direccion": clave(d), "clase": x.que(), "antes": x.antes, "propuesta": x.texto, "motivo": x.motivo, "modelo": f.modelo, "origen": "ia", "comprobado": false }));
         }
     }
-    if filas.is_empty() { t = if pide { "La IA no propone nada con seguridad suficiente.\n" } else { "No hay propuestas esperando. Pídelas con «--funcion» o «--todas».\n" }.into() }
-    dicho(t, json!({ "propuestas": filas, "fallos": avisos }))
+    if filas.is_empty() { t = if pide { "La IA no propone nada que sirva.\n" } else { "No hay propuestas esperando. Pídelas con «--funcion» o «--todas».\n" }.into() }
+    else { let _ = writeln!(t, "\nNada de esto está comprobado: con programas de nombres conocidos, la IA {}.", ia::ACIERTO); }
+    dicho(t, json!({ "propuestas": filas, "medido": ia::ACIERTO, "fallos": avisos }))
 }

@@ -2,5 +2,6 @@ Firmas de Linux (prototipos-libre.bin) | cabeceras de musl 1.2.5 y declaraciones
 Firmas de Windows (prototipos-libre.bin) | cabeceras de MinGW-w64 14.0.0 que declaran una de estas licencias, y tipos propios | dominio público, ZPL-2.1 y MIT | https://github.com/mingw-w64/mingw-w64
 
 Esta es la edición libre. No lleva los metadatos del SDK ni del WDK de Windows, ni las cabeceras de glibc, ni las de
-MinGW-w64 que son LGPL o no declaran licencia, ni el índice de Java, ni el descompresor de Oodle. La interfaz de Java se lee
+MinGW-w64 que son LGPL o no declaran licencia, ni el índice de Java, ni el descompresor de Oodle, ni
+la tabla de campos de Unity que parte de una recopilación sin licencia declarada. La interfaz de Java se lee
 del JDK de cada equipo, si lo hay, y no se guarda ni se distribuye.

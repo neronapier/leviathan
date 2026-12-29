@@ -288,6 +288,14 @@ fn bin_de(g: &mut Grafo, op: B, a: Id, b: Id) -> Id {
                         let m = g.k(masc(w) >> k, w);
                         return bin(g, B::And, x, m);
                     }
+                    // Quedarse con 8, 16 o 32 bits y colocarlos en otro sitio: `(x << 48) >> 46`.
+                    Nodo::Bin(B::Shl, x, j) if k < w as u64 && g.constante(j).is_some_and(|j| [8, 16, 32].map(|n| (w as u64).checked_sub(n)).contains(&Some(j)) && j > 0) => {
+                        let j = g.constante(j).unwrap_or(0);
+                        let t = un(g, U::Trunc, x, w - j as u8);
+                        let t = un(g, U::Zext, t, w);
+                        let s = g.k(j.abs_diff(k), w);
+                        return bin(g, if j > k { B::Shl } else { B::Shr }, t, s);
+                    }
                     Nodo::Bin(B::Shr, x, j) => {
                         if let Some(j) = g.constante(j) {
                             let s = g.k(j.saturating_add(k).min(w as u64), w);

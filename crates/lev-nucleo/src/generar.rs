@@ -355,9 +355,14 @@ impl Gen<'_> {
                             // En un `_Bool`, C guardaría si el resultado es distinto de cero, no el bit que mira el original.
                             // Y lo que llega en el registro entero se recoge entero, aunque luego se use como `double`.
                             let ty = match self.tipo_hoja(u, flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if !flot => Ty::N(w), t => t };
-                            // Un `double` se recoge entero aunque solo se use media palabra: en un `float`, C convertiría su valor.
-                            let doble = f.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { flot, firma: Some(Firma { ret: Ret::Flotante(64) | Ret::ParFlot, .. }), .. } if flot == t));
-                            let ty = if doble && ty == Ty::F(32) { Ty::F(64) } else { ty };
+                            // Se recoge con el ancho que devuelve, aunque se use media palabra de un `double` o se mire un bit de un
+                            // `float` como si fuera de 64: con el otro tipo, C convertiría su valor.
+                            let suyo = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 {
+                                Ef::Llamar { flot, firma: Some(Firma { ret: Ret::Flotante(w), .. }), .. } if flot == t => Some(w),
+                                Ef::Llamar { flot, firma: Some(Firma { ret: Ret::ParFlot, .. }), .. } if flot == t => Some(64),
+                                _ => None,
+                            });
+                            let ty = match (suyo, ty) { (Some(w), Ty::F(_)) => Ty::F(w), _ => ty };
                             // Las dos mitades de un resultado doble comparten nombre.
                             let doble = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { t: x, seg, .. } if x == t || seg == t => Some((x, seg)), _ => None });
                             let usado = |x: u32| us.contains_key(&Nodo::Tmp(x));

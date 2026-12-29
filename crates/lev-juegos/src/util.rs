@@ -117,6 +117,12 @@ pub fn ruta_segura(t: &str) -> String {
     let v: Vec<String> = t.split(['/', '\\']).filter(|c| !c.is_empty() && *c != ".").map(nombre_seguro).collect();
     if v.is_empty() { "_".into() } else { v.join("/") }
 }
+/// Ruta de un archivo vista desde la carpeta de otro.
+pub fn relativa(desde: &str, a: &str) -> String {
+    let (d, v): (Vec<&str>, Vec<&str>) = (desde.split('/').collect(), a.split('/').collect());
+    let iguales = d[..d.len() - 1].iter().zip(&v[..v.len() - 1]).take_while(|(x, y)| x == y).count();
+    "../".repeat(d.len() - 1 - iguales) + &v[iguales..].join("/")
+}
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -124,6 +130,13 @@ pub fn png(ancho: usize, alto: usize, rgba: &[u8]) -> Res<Vec<u8>> {
     let mut v = std::io::Cursor::new(vec![]);
     image::write_buffer_with_format(&mut v, rgba, ancho as u32, alto as u32, image::ExtendedColorType::Rgba8, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(v.into_inner())
+}
+/// Completa un mapa de normales que solo trae x en el rojo e y en el verde: el vector mide uno y mira hacia fuera.
+pub fn normales(rgba: &mut [u8]) {
+    for p in rgba.as_chunks_mut::<4>().0 {
+        let [x, y] = [p[0], p[1]].map(|c| c as f32 / 127.5 - 1.0);
+        p[2] = (((1.0 - x * x - y * y).max(0.0).sqrt() + 1.0) * 127.5).round() as u8;
+    }
 }
 /// Texto entre comillas de CSV.
 pub fn csv(t: &str) -> String {
