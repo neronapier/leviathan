@@ -3,11 +3,12 @@ use crate::{Enlace, Obra, Pieza, ejecuta, herramientas, icono, zip};
 use anyhow::{Context, Result, ensure};
 use std::process::Command;
 
-const DESTINO: &str = "x86_64-pc-windows-gnu";
+const DESTINO: &str = "x86_64-pc-windows-gnullvm";
 
 pub fn hacer(o: &Obra) -> Result<Vec<String>> {
     let cargo = herramientas::rust(&o.trabajo, &[DESTINO])?;
     let zig = herramientas::zig(&o.trabajo)?;
+    let (makensis, datos) = herramientas::nsis(&o.trabajo)?;
     let m = o.montaje("windows")?;
     std::fs::write(m.join("leviathan.ico"), icono::ico()?)?;
     std::fs::write(m.join("leviathan.manifest"), o.dato("leviathan.manifest")?)?;
@@ -30,7 +31,6 @@ pub fn hacer(o: &Obra) -> Result<Vec<String>> {
     let kb: usize = piezas.iter().map(|p| p.1.len().div_ceil(1024)).sum();
     // NSIS solo entiende UTF-8 con su marca.
     std::fs::write(m.join("instalador.nsi"), format!("\u{feff}{}", o.dato("instalador.nsi")?.replace("@KB@", &kb.to_string()).replace("@CUATRO@", &cuatro.replace(',', "."))))?;
-    let (makensis, datos) = herramientas::nsis(&o.trabajo)?;
     let sal = o.salida.join(format!("{n}-instalador.exe"));
     ejecuta(Command::new(makensis).current_dir(&m).env("NSISDIR", datos).env("SOURCE_DATE_EPOCH", o.fecha.to_string()).args(["-V2", "-WX"]).arg(format!("-DSALIDA={}", sal.display())).arg("instalador.nsi"))?;
     Ok(vec![format!("{n}-portatil.zip"), format!("{n}-instalador.exe")])

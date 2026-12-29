@@ -43,6 +43,10 @@ fn textos(d: &Path, hondo: u8, v: &mut Vec<PathBuf>) {
         }
     }
 }
+fn autores(p: &Value) -> String {
+    let v: Vec<_> = p["authors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if v.is_empty() { "los del repositorio".into() } else { v.join(", ") }
+}
 /// Escribe la lista para un destino. `fuente` es el árbol del commit.
 pub fn lista(cargo: &Path, fuente: &Path, destino: &str, propias: &str) -> Result<String> {
     let o = Command::new(cargo).current_dir(fuente).args(["metadata", "--locked", "--format-version", "1", "--filter-platform", destino]).output()?;
@@ -70,7 +74,7 @@ pub fn lista(cargo: &Path, fuente: &Path, destino: &str, propias: &str) -> Resul
         let dir = Path::new(p["manifest_path"].as_str().unwrap_or_default()).parent().context("sin carpeta")?;
         let mut v = Vec::new();
         textos(dir, 3, &mut v);
-        filas.insert(format!("{n} | {l} | {}{}", p["repository"].as_str().unwrap_or("-"), if v.is_empty() { " | (el paquete no trae el texto)" } else { "" }));
+        filas.insert(format!("{n} | {l} | {}{}", p["repository"].as_str().unwrap_or("-"), if v.is_empty() { format!(" | el paquete no trae el texto; autores: {}", autores(p)) } else { String::new() }));
         for t in v {
             let t = String::from_utf8_lossy(&std::fs::read(&t)?).replace('\r', "").trim().to_owned();
             if !t.is_empty() { cuerpos.entry(t).or_default().insert(n.clone()); }

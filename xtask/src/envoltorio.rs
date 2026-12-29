@@ -62,7 +62,11 @@ fn filtra(a: std::ffi::OsString, windows: bool) -> Option<std::ffi::OsString> {
     match t {
         "-lgcc_s" | "-lgcc_eh" => Some("-lunwind".into()),
         "-lgcc" | "-l:libpthread.a" => None,
-        _ if windows && matches!(t, "-Wl,--disable-auto-image-base" | "-Wl,--dynamicbase" | "-Wl,--high-entropy-va" | "-lwindows") => None,
+        _ if windows && t.ends_with(".def") => Some(t.trim_start_matches("-Wl,").into()),
+        // El arranque y la biblioteca de C los pone zig, con UCRT, que viene con Windows 10.
+        _ if windows && matches!(t, "-lmsvcrt" | "-lmingwex" | "-nolibc" | "--unwindlib=libunwind" | "-static-libgcc") => None,
+        "-lmingw32" if windows => Some("-lunwind".into()),
+        "-lsynchronization" if windows => Some("-lapi-ms-win-core-synch-l1-2-0".into()),
         _ => Some(a),
     }
 }
