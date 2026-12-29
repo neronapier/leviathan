@@ -214,6 +214,8 @@ pub fn estructurar(c: &mut Cuerpo) -> Result<Vec<St>, String> {
     // Un `finally` solo vale si toda su zona cabe en un único `try`.
     for h in &final_ {
         let mut z = zonas.iter().filter(|z| z.man == Some(*h));
+        #[cfg(feature = "traza")]
+        if zonas.iter().filter(|z| z.man == Some(*h)).count() != 1 { let v = |s: &FxHashSet<u32>| { let mut v: Vec<u32> = s.iter().copied().collect(); v.sort_unstable(); v }; eprintln!("repartido {h}"); for (h, l) in &bucles { eprintln!("bucle {h} {:?}", v(l)) } for z in &zonas { eprintln!("zona {:?} entrada {} {:?}", z.man, z.entrada, v(&z.dentro)) } crate::nucleo::finales::vuelca(b) }
         let (Some(u), None) = (z.next(), z.next()) else { return Err("`finally` repartido en varias zonas".into()) };
         if ord.iter().any(|&x| b[x as usize].man.contains(h) && !u.dentro.contains(&x)) { return Err("`finally` con zona incompleta".into()) }
     }
@@ -375,14 +377,14 @@ fn ampliar_bucles(b: &[Bloque], final_: &FxHashSet<u32>, bucles: &mut FxHashMap<
         let mut p: Vec<u32> = l.iter().copied().collect();
         p.sort_unstable();
         while let Some(x) = p.pop() {
-            b[x as usize].fin.sig(&mut |s| {
+            for s in sucs(&b[x as usize]) {
                 let q = &b[s as usize];
-                if !l.contains(&s) && q.man.iter().any(|m| zonas.contains(m)) && pr[s as usize].iter().all(|y| l.contains(y)) {
+                if !l.contains(&s) && q.man.iter().any(|m| zonas.contains(m)) && pr[s as usize].iter().all(|y| l.contains(y) || rpo[*y as usize] >= rpo[s as usize]) {
                     l.insert(s);
                     zonas.extend(q.man.iter().filter(|m| !fuera.contains(m) && final_.contains(m)));
                     p.push(s);
                 }
-            });
+            }
         }
     }
     let mut cab: Vec<u32> = bucles.keys().copied().collect();

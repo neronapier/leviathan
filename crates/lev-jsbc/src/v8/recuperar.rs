@@ -498,28 +498,39 @@ fn cierres(l: &mut Vec<St>, nvars: &mut u32) -> Result<(), String> {
             s => { let mut r = false; s.listas(&mut |l| r |= sale(l, ab)); r }
         })
     }
-    let mut mal = false;
-    fn va(l: &mut Vec<St>, mal: &mut bool, n: &mut u32) {
+    fn va(l: &mut Vec<St>, n: &mut u32) {
         let mut i = 0;
         while i < l.len() {
-            l[i].listas_mut(&mut |l| va(l, mal, n));
+            l[i].listas_mut(&mut |l| va(l, n));
             let t = if let St::Intenta(_, None, Some(f)) = &l[i] && let [St::Ex(Ex::Ayuda(Ay::Cierra, t))] = &f[..] && t.len() == 1 { t[0].clone() } else { i += 1; continue };
-            let St::Intenta(a, ..) = std::mem::replace(&mut l[i], St::Depura) else { continue };
+            let St::Intenta(mut a, ..) = std::mem::replace(&mut l[i], St::Depura) else { continue };
+            // Devolver un valor fijo da igual antes que después de cerrar.
+            let fuera = if matches!(a.last(), Some(St::Ret(e)) if e.as_ref().is_none_or(|e| e.constante())) { a.pop() } else { None };
             let mut cede = false;
             for s in &a { s.todas(&mut |e| cede |= matches!(e, Ex::Yield(_) | Ex::YieldDe(_))) }
-            if cede || sale(&a, &mut vec![]) { *mal = true }
             // Con una excepción, lo que falle al cerrar se calla.
             l[i] = St::Intenta(a, Some((Some(*n), vec![St::Ex(Ex::Ayuda(Ay::Cierra, vec![t.clone(), Ex::num(1.0)])), St::Lanza(Ex::Var(*n))])), None);
             *n += 1;
+            // Si de aquí se puede salir de otra forma, el cierre va en un `finally`; tras el `catch` ya no hace nada.
+            if cede || sale(if let St::Intenta(a, ..) = &l[i] { a } else { &[] }, &mut vec![]) {
+                if let St::Intenta(_, _, f) = &mut l[i] { *f = Some(vec![St::Ex(Ex::Ayuda(Ay::Cierra, vec![t, Ex::num(0.0)]))]) }
+                i += 1;
+                if let Some(r) = fuera { l.insert(i, r); i += 1 }
+                continue;
+            }
             l.insert(i + 1, St::Ex(Ex::Ayuda(Ay::Cierra, vec![t, Ex::num(0.0)])));
             i += 2;
+            if let Some(r) = fuera { l.insert(i, r); i += 1 }
         }
     }
-    va(l, &mut mal, nvars);
+    va(l, nvars);
     let mut queda = false;
     for s in l.iter() { s.todas(&mut |e| queda |= matches!(e, Ex::Ayuda(Ay::Cierra, a) if a.len() == 1)) }
     #[cfg(feature = "traza")]
-    if mal || queda { eprintln!("{l:#?}") }
-    if mal || queda { return Err("recorrido que no se ha podido cerrar".into()) }
+    if queda {
+        fn busca(l: &[St]) { for (i, s) in l.iter().enumerate() { if let St::Intenta(_, _, Some(f)) = s { let mut q = false; for s in f { s.todas(&mut |e| q |= matches!(e, Ex::Ayuda(Ay::Cierra, a) if a.len() == 1)) } if q { eprintln!("SINCERRAR {:?}", &l[i.saturating_sub(1)..=i]) } } s.listas(&mut |l| busca(l)) } }
+        busca(l);
+    }
+    if queda { return Err("recorrido que no se ha podido cerrar".into()) }
     Ok(())
 }

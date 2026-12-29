@@ -850,14 +850,40 @@ fn de_final(l: &mut Vec<St>, i: usize) -> bool {
     let (Ex::Var(t), Ex::Ayuda(k @ (Ay::Iterador | Ay::IteradorA), o)) = (&**t, &**x) else { return false };
     let (t, asinc) = (*t, *k == Ay::IteradorA);
     let o = if asinc { (**x).clone() } else { o[0].clone() };
+    // `it = …; { try …; }`: el iterador nace dentro del bloque.
+    if let Some(St::Bloque(_, d)) = l.get(i + 1) {
+        let mut d = &d[..];
+        while let [St::Bloque(_, e), ..] = d { d = e }
+        if !matches!(d, [St::Intenta(_, None, Some(f)), ..] if matches!(&f[..], [St::Ex(Ex::Ayuda(Ay::Cierra | Ay::CierraA, a))] if a[0] == Ex::Var(t))) { return false }
+        let s = l.remove(i);
+        if let St::Bloque(_, d) = &mut l[i] { d.insert(0, s) }
+        return true;
+    }
     let Some(St::Intenta(a, None, Some(f))) = l.get(i + 1) else { return false };
     if !matches!(&f[..], [St::Ex(Ex::Ayuda(k, a))] if *k == (if asinc { Ay::CierraA } else { Ay::Cierra }) && a.len() == 1 && a[0] == Ex::Var(t)) { return false }
-    let [St::Bucle(et, Clase_::Siempre, cu)] = &a[..] else { return false };
-    let et = *et;
-    let mut cu = cu.clone();
-    let Some(St::Ex(Ex::Asigna(d, x))) = cu.first() else { return false };
-    let Ex::Var(mut v) = **d else { return false };
-    if !matches!(&**x, Ex::Ayuda(k, a) if *k == (if asinc { Ay::SiguienteA } else { Ay::Siguiente }) && a[0] == Ex::Var(t)) { return false }
+    // El bucle puede ir en bloques de los que se sale para hacer algo más dentro de la zona: `capas`, de fuera a dentro.
+    let mut capas: Vec<(Eti, Vec<St>)> = vec![];
+    let mut dentro = &a[..];
+    let (et, mut cu, tras) = loop {
+        match dentro {
+            [St::Bloque(e, d), resto @ ..] => { capas.push((*e, resto.to_vec())); dentro = d }
+            [St::Bucle(et, Clase_::Siempre, cu), resto @ ..] => break (*et, cu.clone(), resto.to_vec()),
+            // El cuerpo sale siempre a la primera, así que no hay vuelta que ver.
+            [x, St::Si(e, a, b), resto @ ..] if matches!(e, Ex::Bin(Bin::IgE | Bin::NoIgE, v, _) if matches!(**v, Ex::Ayuda(Ay::Vivo, _))) => {
+                let et = Some((1 << 30) + t);
+                let cierra = |l: &[St]| { let mut l = l.to_vec(); if !abrupta(&l) { l.push(St::Rompe(et)) } l };
+                break (et, vec![x.clone(), St::Si(e.clone(), cierra(a), cierra(b))], resto.to_vec());
+            }
+            _ => return false,
+        }
+    };
+    let (mut v, x) = match cu.first() {
+        Some(St::Ex(Ex::Asigna(d, x))) => (if let Ex::Var(v) = **d { v } else { return false }, &**x),
+        // Nadie usa el valor: sirve la variable del iterador, que desaparece.
+        Some(St::Ex(x)) => (t, x),
+        _ => return false,
+    };
+    if !matches!(x, Ex::Ayuda(k, a) if *k == (if asinc { Ay::SiguienteA } else { Ay::Siguiente }) && a[0] == Ex::Var(t)) { return false }
     let fin = |e: &Ex, si: Bin| matches!(e, Ex::Bin(b, a, n) if *b == si && **n == Ex::Indef && matches!(&**a, Ex::Ayuda(Ay::Vivo, a) if a[0] == Ex::Var(t)));
     // Lo que se hace al acabarse: salir del bucle, o algo que no vuelve a él (`return`), que entonces va detrás.
     let (mut acaba, sigue) = match cu.get(1) {
@@ -876,12 +902,30 @@ fn de_final(l: &mut Vec<St>, i: usize) -> bool {
     cu.truncate(1);
     cu.extend(sigue);
     cu.remove(0);
-    if !acaba.is_empty() {
-        if et.is_none() || toca(&acaba, et, false) || toca(&cu, et, true) { return false }
-        let mut usa = false;
-        for s in &acaba { s.todas(&mut |e| usa |= *e == Ex::Var(t) || *e == Ex::Var(v)) }
-        if usa { return false }
+    let sale = toca(&cu, et, true);
+    let simple = |l: &[St]| match l { [] => capas.is_empty(), [St::Rompe(_) | St::Sigue(_)] => true, [St::Ret(e)] => e.as_ref().is_none_or(|e| e.constante()), _ => false };
+    if !acaba.is_empty() && (et.is_none() || sale || toca(&acaba, et, false)) { return false }
+    // Lo que sigue al bucle se hace con el iterador ya agotado, o es un simple salto: vale también fuera de la zona.
+    if acaba.is_empty() {
+        if sale && !simple(&tras) || !capas.is_empty() && !abrupta(&tras) { return false }
+        acaba = tras;
     }
+    if capas.iter().any(|c| toca(&acaba, Some(c.0), false)) || toca(&acaba, et, false) { return false }
+    let sigue_tras = !abrupta(&acaba);
+    if !capas.is_empty() {
+        if et.is_none() { return false }
+        if !abrupta(&cu) { cu.push(St::Sigue(et)) }
+        while let Some((e, mas)) = capas.pop() { cu = std::iter::once(St::Bloque(e, cu)).chain(mas).collect() }
+    }
+    // Llegar al final de la zona sin saltar deja atrás también lo que sigue al bucle.
+    let mut salta = None;
+    if !abrupta(&cu) && matches!(cu.first(), Some(St::Bloque(..))) && cu.len() > 0 && et.is_some() && a.first().is_some_and(|s| matches!(s, St::Bloque(..))) {
+        salta = Some((1 << 30) + (1 << 29) + t);
+        cu.push(St::Rompe(salta));
+    }
+    let mut usa = false;
+    for s in &acaba { s.todas(&mut |e| usa |= *e == Ex::Var(t) || *e == Ex::Var(v)) }
+    if usa { return false }
     let mut usos = 0;
     for s in cu.iter().chain(l.iter().skip(i + 2)) { s.todas(&mut |e| if *e == Ex::Var(t) { usos += 1 }) }
     if usos > 0 { return false }
@@ -892,9 +936,12 @@ fn de_final(l: &mut Vec<St>, i: usize) -> bool {
         // La única mención que queda en la lista es la propia copia y el paso que la llena.
         if n <= 2 && !cu.iter().skip(1).any(|s| { let mut u = false; s.todas(&mut |e| u |= *e == Ex::Var(v)); u }) { v = *d; cu.remove(0); }
     }
+    let mut r = vec![St::Cada(et, true, Ex::Var(v), o, cu)];
+    r.extend(acaba);
+    if let Some(m) = salta { r = vec![St::Bloque(m, r)] }
     // Sin otra salida del bucle, lo que venía detrás no se alcanza.
-    if !acaba.is_empty() { l.truncate(i + 2) }
-    l.splice(i..i + 2, std::iter::once(St::Cada(et, true, Ex::Var(v), o, cu)).chain(acaba));
+    else if !sigue_tras && !sale { l.truncate(i + 2) }
+    l.splice(i..i + 2, r);
     true
 }
 
