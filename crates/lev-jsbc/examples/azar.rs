@@ -125,6 +125,8 @@ impl G {
             23 => { let e = self.ex(1); let c = self.ex(1); self.l(&format!("if ({c}) throw {e};")) }
             24 | 25 => {
                 let e = self.ex(1);
+                // `switch (-0)`: Hermes hasta la versión 94 descarta por error el `case 0`.
+                let e = if e == "-0" { "0".into() } else { e };
                 self.l(&format!("switch ({e}) {{"));
                 self.sangria += 1;
                 self.bucles.push((String::new(), false));
