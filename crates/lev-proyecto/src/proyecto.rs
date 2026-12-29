@@ -237,6 +237,9 @@ pub struct Proyecto {
     pub archivos: Vec<ArchivoSalida>,
     /// Ordenados por función.
     pub sitios: Vec<Sitio>,
+    /// Lo que se sabe de cada unidad nativa, en su orden; lo retira quien lo reúne.
+    #[serde(skip)]
+    pub grafos: Vec<lev_comun::grafo::Obra>,
     /// Lo que no se pudo hacer, dicho con claridad.
     pub notas: Vec<String>,
 }

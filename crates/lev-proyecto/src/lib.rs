@@ -24,6 +24,7 @@ pub mod origen;
 #[doc(hidden)]
 pub mod proposito;
 pub mod proyecto;
+mod relaciones;
 mod rutas;
 #[doc(hidden)]
 pub mod texto;
@@ -58,6 +59,7 @@ struct Analisis {
     grupos: Vec<modulos::Grupo>,
     origenes: origen::Origenes,
     tipos: Vec<Tipo>,
+    campos: Vec<tipos::UsoCampo>,
     conc_tipos: Vec<Conclusion>,
     sentidos: Vec<proposito::Sentido>,
 }
@@ -89,9 +91,9 @@ pub fn reconstruir(m: &Material, op: &Opciones) -> Proyecto {
         let grupos = modulos::agrupar(i, &origenes, &modulos::PESOS);
         let propias = propias(&origenes);
         let mut conc_tipos = vec![];
-        let tipos = tipos::tipos(i, &propias, &mut conc_tipos);
+        let (tipos, campos) = tipos::con_usos(i, &propias, &mut conc_tipos);
         let sentidos = proposito::interpretar(i, &origenes, &tipos);
-        Analisis { grupos, origenes, tipos, conc_tipos, sentidos }
+        Analisis { grupos, origenes, tipos, campos, conc_tipos, sentidos }
     }).collect();
 
     let mut rutas = rutas::Rutas::default();
@@ -103,7 +105,7 @@ pub fn reconstruir(m: &Material, op: &Opciones) -> Proyecto {
     let mut carpetas = Unicos::default();
     let mut cmakes = vec![];
     for (i, a) in ix.iter().zip(an) {
-        let Analisis { grupos, origenes, tipos, conc_tipos, sentidos } = a;
+        let Analisis { grupos, origenes, tipos, campos, conc_tipos, sentidos } = a;
         for r in &i.repetidas {
             let f = &i.u.funciones[*r as usize];
             p.notas.push(format!("La función {:#x} de {} llegó repetida: se conserva la primera{}.", f.dir, i.u.nombre, if i.f[i.pos[&f.dir] as usize].texto == f.texto { "" } else { " y se descarta otra con texto distinto" }));
@@ -131,6 +133,7 @@ pub fn reconstruir(m: &Material, op: &Opciones) -> Proyecto {
             p.modulos.push(Modulo { unidad: i.n, nombre, origen: g.origen, funciones: g.funciones.iter().map(|k| i.f[*k as usize].dir).collect(), usa: vec![], certeza: g.certeza, archivos: vec![] });
         }
         emitir::dependencias(i, &mut p.modulos[primero as usize..], primero);
+        p.grafos.push(relaciones::obra(i, &tipos, &campos, &p.modulos[primero as usize..]));
 
         for (k, f) in i.f.iter().enumerate() {
             let su = Sujeto::Funcion(Ref { unidad: i.n, dir: f.dir });

@@ -166,7 +166,21 @@ struct Visto {
     func: BTreeSet<u32>,
 }
 
+/// Una función lee o escribe un campo de un tipo, `n` veces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UsoCampo {
+    /// Posición de la función en el índice.
+    pub f: u32,
+    pub tipo: u32,
+    pub desp: u64,
+    pub escribe: bool,
+    pub n: u32,
+}
+
 pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Tipo> {
+    con_usos(i, propias, conc).0
+}
+pub fn con_usos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> (Vec<Tipo>, Vec<UsoCampo>) {
     let n = i.f.len();
     // Un parámetro cuenta si su función accede a él o lo pasa a otra que lo hace.
     let mut mira: Vec<Vec<bool>> = i.f.par_iter().map(|f| {
@@ -379,6 +393,7 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
         c.func.extend(v.func);
     }
 
+    let raices: Vec<Vec<u32>> = nod.iter().map(|x| x.val.iter().map(|v| u.raiz(*v)).collect()).collect();
     // Estructura: algún campo más allá del principio. Se numeran por su primer uso.
     let mut ids: Vec<(u64, u32)> = vis.iter().filter(|(r, c)| {
         let f: BTreeSet<u32> = c.values().flat_map(|v| v.func.iter().take(8).copied()).collect();
@@ -446,7 +461,15 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
         conc.push(Conclusion { sujeto: Sujeto::Tipo(id), tema: Tema::Tipo, texto: format!("el campo +{d:#x} de {dueno} toma valores de una lista"), certeza: Certeza::Propuesto, evidencia: vec![Evidencia::en(f, format!("se compara con {} constantes", v.len()))] });
         tipos.push(Tipo { unidad: i.n, nombre, clase: ClaseTipo::Enumeracion { valores: v.into_iter().collect() }, campos: vec![], tam_minimo: 0, tam_reservado: None, usos: vec![], globales: vec![], metodos: vec![], base: None, certeza: Certeza::Propuesto });
     }
-    tipos
+    let mut quien: Vec<UsoCampo> = i.f.par_iter().enumerate().flat_map_iter(|(k, f)| {
+        let mut v: Vec<UsoCampo> = f.accesos.iter().filter(|a| a.desp >= 0 && a.ancho.is_power_of_two() && a.ancho <= 8)
+            .filter_map(|a| Some(UsoCampo { f: k as u32, tipo: *num.get(raices[k].get(a.v as usize)?)?, desp: a.desp as u64, escribe: a.escribe, n: 1 })).collect();
+        v.sort_unstable();
+        v.dedup_by(|a, b| { let si = (a.tipo, a.desp, a.escribe) == (b.tipo, b.desp, b.escribe); if si { b.n += a.n } si });
+        v
+    }).collect();
+    quien.sort_unstable();
+    (tipos, quien)
 }
 
 /// Elige un ancho por campo y resuelve los solapes.
