@@ -17,3 +17,6 @@ traza = []
 opt-level = 1
 
 [workspace]
+
+[dev-dependencies]
+memchr = "2.8.4"
