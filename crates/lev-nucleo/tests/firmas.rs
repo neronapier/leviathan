@@ -1,6 +1,6 @@
 //! Una sola firma por función en todo el programa, deducida de su código y de quienes la llaman.
 use iced_x86::code_asm::*;
-use lev_nucleo::{convenio::*, func::*, generar::*, ir::masc, programa::estabilizar};
+use lev_nucleo::{convenio::*, func::*, generar::*, ir::masc, programa::{estabilizar, estabilizar_con, resumir, Resumen}};
 use rustc_hash::FxHashMap;
 use std::sync::RwLock;
 
@@ -115,4 +115,50 @@ fn variadica_sin_registros_vectoriales() {
     assert_eq!(f.params, [(Lugar::Entero(0), 32)]);
     let c = texto(&p, 1).1;
     assert!(c.contains("f0(7, 1, 2, 3, 4, 5, 66, 77)"), "{c}");
+}
+/// `f0` la llaman cinco. `f1` la usa siempre como un real; las demás solo votan al ver que lo es, así que sus votos llegan
+/// después de la primera votación. Ganan ellas, y da igual en qué orden lleguen las funciones.
+#[test]
+fn los_votos_tardios_cuentan_en_cualquier_orden() {
+    let vota = |orden: &[u64], contrarias: u64| {
+        let p = Prog { cod: vec![], dirs: (0..6).collect(), firmas: Default::default(), exigidos: Default::default() };
+        let resumen = |d: u64| {
+            let ret = if d == 0 { p.retorno_exigido(0).unwrap_or(Ret::Entero(64)) } else { Ret::Nada };
+            let real = matches!(p.firma(0).unwrap().ret, Ret::Flotante(_));
+            let retornos_usados = match d {
+                0 => vec![],
+                1 => vec![(0, Ret::Flotante(64))],
+                _ if d < 2 + contrarias && real => vec![(0, Ret::Entero(64))],
+                _ if d < 2 + contrarias && p.retorno_exigido(0).is_some() => vec![(0, Ret::Entero(64))],
+                _ => vec![],
+            };
+            let firma = Firma { nombre: p.funcion(d), params: vec![], ret, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false };
+            Some(Resumen { firma, llama: if d == 0 { vec![] } else { vec![0] }, retornos_usados, fija_segundo: false, pisa_real: false, niega: vec![] })
+        };
+        assert!(estabilizar_con(&p, orden, &|d| p.funcion(d), &p.firmas, &p.exigidos, &resumen) < 50);
+        p.firma(0).unwrap().ret
+    };
+    let mut orden: Vec<u64> = (0..6).collect();
+    for k in 0..720usize {
+        // Todas las permutaciones, por su número.
+        let (mut resto, mut n) = ((0..6).collect::<Vec<u64>>(), k);
+        orden.iter_mut().for_each(|x| { let m = resto.len(); *x = resto.remove(n % m); n /= m; });
+        assert_eq!(vota(&orden, 4), Ret::Entero(64), "{orden:?}");
+        assert_eq!(vota(&orden, 0), Ret::Flotante(64), "{orden:?}");
+    }
+}
+/// Lo que deja en XMM0 una llamada que devuelve un entero no es un resultado; salvo que se reenvíe todo lo que ella devuelva,
+/// que no dice si es un entero o un real.
+#[test]
+fn reenviar_una_llamada_no_descarta_un_real() {
+    let pisa = |propio: bool| {
+        let p = dos(
+            |a| { a.pxor(xmm0, xmm0).unwrap(); a.mov(eax, edi).unwrap(); a.ret().unwrap() },
+            |a, f| { a.sub(rsp, 8).unwrap(); a.call(f).unwrap(); if propio { a.mov(eax, 7).unwrap(); } a.add(rsp, 8).unwrap(); a.ret().unwrap() },
+        );
+        assert!(matches!(p.firma(p.dirs[0]).unwrap().ret, Ret::Entero(_)));
+        resumir(&p, p.dirs[1], p.funcion(p.dirs[1])).unwrap().pisa_real
+    };
+    assert!(pisa(true));
+    assert!(!pisa(false));
 }

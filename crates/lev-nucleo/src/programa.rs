@@ -23,6 +23,7 @@ pub struct Resumen {
     pub llama: Vec<u64>,
     pub retornos_usados: Vec<(u64, Ret)>,
     pub fija_segundo: bool,
+    pub pisa_real: bool,
     pub niega: Vec<(u8, Option<Vec<(u64, u8)>>)>,
 }
 /// `None` si no se puede construir.
@@ -32,7 +33,7 @@ pub fn resumir(e: &dyn Entorno, d: u64, nombre: String) -> Option<Resumen> {
         Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
         _ => None,
     }).collect();
-    Some(Resumen { firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, fija_segundo: f.fija_segundo, niega: f.niega })
+    Some(Resumen { firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, fija_segundo: f.fija_segundo, pisa_real: f.pisa_real, niega: f.niega })
 }
 
 /// Deduce las firmas de todas las funciones hasta que dejan de cambiar. Devuelve las rondas.
@@ -50,10 +51,12 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
     }));
     let mut llamadores: FxHashMap<u64, FxHashSet<u64>> = FxHashMap::default();
     let mut votos: FxHashMap<u64, Vec<(u64, Ret)>> = FxHashMap::default();
-    // Funciones cuyo retorno ya se decidió por votación.
-    let mut votadas: FxHashSet<u64> = FxHashSet::default();
+    // Funciones cuyo retorno ya se decidió por votación, y con cuántos votos.
+    let mut votadas: FxHashMap<u64, usize> = FxHashMap::default();
     // Funciones que en todas sus salidas dejan un valor propio en el segundo registro.
     let mut fijan: FxHashSet<u64> = FxHashSet::default();
+    // Funciones que no pueden devolver un real, por mucho que lo pida quien las llama.
+    let mut pisan: FxHashSet<u64> = FxHashSet::default();
     // Go: registros que cada función no puede devolver, y los que ya se sabe que no devuelve.
     let mut niegan: FxHashMap<u64, Vec<(u8, Option<Vec<(u64, u8)>>)>> = FxHashMap::default();
     let mut negados: FxHashSet<(u64, u8)> = FxHashSet::default();
@@ -65,9 +68,10 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         let mut cambian: Vec<u64> = vec![];
         let mut fs = firmas.write().unwrap();
         for (d, r) in res {
-            let nueva = r.map(|Resumen { firma: mut f, llama, retornos_usados: ret, fija_segundo: segundo, niega: no }| {
+            let nueva = r.map(|Resumen { firma: mut f, llama, retornos_usados: ret, fija_segundo: segundo, pisa_real: pisa, niega: no }| {
                 if no.is_empty() { niegan.remove(&d); } else { niegan.insert(d, no); }
                 if segundo { fijan.insert(d); } else { fijan.remove(&d); }
+                if pisa { pisan.insert(d); } else { pisan.remove(&d); }
                 llama.into_iter().for_each(|x| { llamadores.entry(x).or_default().insert(d); });
                 votos.insert(d, ret);
                 // Tras muchas rondas solo se admite crecer, para que siempre termine.
@@ -119,7 +123,7 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         if sig.is_empty() {
             // Con todo estable, manda el tipo de retorno que usan quienes llaman; una vez por función.
             let mut cuenta: FxHashMap<u64, (usize, usize, usize, usize, usize)> = FxHashMap::default();
-            for (x, r) in votos.values().flatten().filter(|(x, r)| e.convenio_de(*x).go.is_none() && (*r != Ret::Desconocido || fijan.contains(x))) {
+            for (x, r) in votos.values().flatten().filter(|(x, r)| e.convenio_de(*x).go.is_none() && match r { Ret::Desconocido => fijan.contains(x), Ret::Flotante(_) | Ret::ParFlot => !pisan.contains(x), _ => true }) {
                 let c = cuenta.entry(*x).or_default();
                 match r { Ret::Flotante(_) => c.0 += 1, Ret::Par | Ret::Desconocido => c.2 += 1, Ret::Real80 => c.3 += 1, Ret::ParFlot => c.4 += 1, _ => c.1 += 1 }
             }
@@ -128,6 +132,11 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                     v.iter().for_each(|(x, r)| eprintln!("voto {ronda} de {} para {}: {r:?}", nombre(*de), nombre(*x)));
                 }
             }
+            // Donde todos están conformes no hay nada que decidir.
+            let fs = firmas.read().unwrap();
+            let discutidas: FxHashSet<u64> = votos.values().flatten().filter(|(x, r)| !matches!((fs.get(x).map(|f| f.ret), r), (Some(Ret::Entero(_)), Ret::Entero(_)) | (Some(Ret::Flotante(_)), Ret::Flotante(_)))).map(|x| x.0).collect();
+            drop(fs);
+            cuenta.retain(|d, _| discutidas.contains(d));
             let mut ex = exigidos.write().unwrap();
             // En Go cada función devuelve lo que más pida quien la llama, hasta el primer registro que no puede devolver.
             loop {
@@ -168,8 +177,13 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
             for (d, (f, n, p, s, pf)) in cuenta {
                 let r = if pf > 0 && pf + f >= n.max(p).max(s) { Ret::ParFlot } else if s > 0 && s >= f.max(n).max(p) { Ret::Real80 } else if p > 0 && p >= f { Ret::Par } else if f >= n { Ret::Flotante(64) } else { Ret::Entero(64) };
                 // Se puede pasar de un registro a dos, nunca al revés. Lo fijado antes de votar era lo que se creía
-                // entonces: el uso que hacen quienes llaman manda sobre ello.
-                if votadas.insert(d) && ex.get(&d) != Some(&r) || !ex.contains_key(&d) || matches!(r, Ret::Par | Ret::ParFlot) && !matches!(ex[&d], Ret::Par | Ret::ParFlot) {
+                // entonces: el uso que hacen quienes llaman manda sobre ello. Y lo votado solo cede ante más votos: así se
+                // cuentan también los que llegan después, y siempre termina.
+                let a_favor = match r { Ret::ParFlot => pf + f, Ret::Real80 => s, Ret::Par => p, Ret::Flotante(_) => f, _ => n };
+                let gana = votadas.get(&d).is_none_or(|k| a_favor > *k);
+                if gana { votadas.insert(d, a_favor); }
+                let doble = matches!(ex.get(&d), Some(Ret::Par | Ret::ParFlot));
+                if gana && !doble && ex.get(&d) != Some(&r) || !ex.contains_key(&d) || matches!(r, Ret::Par | Ret::ParFlot) && !matches!(ex[&d], Ret::Par | Ret::ParFlot) {
                     ex.insert(d, r);
                     sig.insert(d);
                 }

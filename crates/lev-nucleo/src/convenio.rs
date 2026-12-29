@@ -397,6 +397,11 @@ impl Convenio {
             _ => self.seg,
         }
     }
+    /// Dónde puede haber ya parámetros en la pila. En ELFv2 una función local puede recibirlos en la zona que el convenio
+    /// guarda para los registros: LLVM no la reserva si no hace falta.
+    pub fn pila_local(&self) -> i64 {
+        if matches!(self.arq, Arq::Ppc(m) if m.x64) { 32 } else { self.pila0 }
+    }
     /// ¿Se devuelven valores por la pila de la x87? Los `long double` de System V y todo flotante en 32 bits.
     pub fn x87(&self) -> bool {
         matches!(self.arq, Arq::X64 | Arq::X86) && !self.comunes
