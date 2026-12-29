@@ -9,6 +9,7 @@ use crate::motores::{self, Salida};
 use lev_juegos::{Arbol, Carpeta, Memoria};
 use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
+use lev_comun::grafo::{Grafo, Obra};
 use lev_proyecto::proyecto::Proyecto;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -68,8 +69,8 @@ pub enum Contenido {
     Fuentes(#[serde(with = "motores::guardar")] Salida),
     /// Imágenes, audio, fuentes, bases de datos… que acompañan a los programas.
     Recursos(Vec<Recurso>),
-    /// Todo lo anterior, relacionado. `programas` es la carpeta de cada unidad del proyecto.
-    Proyecto { proyecto: Box<Proyecto>, programas: Vec<PathBuf> },
+    /// Todo lo anterior, relacionado. `programas` es la carpeta de cada unidad del proyecto y de cada programa del grafo.
+    Proyecto { proyecto: Box<Proyecto>, programas: Vec<PathBuf>, grafo: Box<Grafo> },
     Fallo(String),
 }
 
@@ -149,7 +150,7 @@ pub fn analizar(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Control) -> Res
             origen: ruta.into(),
             dir: salida.join(PROYECTO),
             ficha: ficha::de_proyecto(),
-            contenido: Contenido::Proyecto { proyecto: Box::new(r.proyecto), programas: r.programas },
+            contenido: Contenido::Proyecto { proyecto: Box::new(r.proyecto), programas: r.programas, grafo: Box::new(r.grafo) },
         });
     }
     Ok(docs)
@@ -159,26 +160,32 @@ pub struct Reconstruido {
     pub proyecto: Proyecto,
     /// Carpeta de cada unidad, en el mismo orden.
     pub programas: Vec<PathBuf>,
+    /// Lo que se sabe de todos ellos. Sus programas van en ese orden; detrás pueden ir los recursos.
+    pub grafo: Grafo,
 }
 
 /// Reúne los programas en un solo proyecto y lo escribe. `None` si ninguno dio código.
 fn reconstruir(nombre: &str, docs: &mut [Documento], salida: &Path, ctl: &Control) -> Result<Option<Reconstruido>> {
     let mut m = lev_proyecto::Material { nombre: nombre.into(), unidades: vec![] };
     let mut programas = vec![];
+    let mut obras: Vec<Option<Obra>> = vec![];
+    let mut recursos = Obra::default();
     for d in docs {
+        if let Contenido::Recursos(v) = &d.contenido { for r in v { recursos.nodo(lev_comun::grafo::Clase::Recurso, &format!("r@{}", r.ruta), &r.ruta); } }
+        let obra = match &mut d.contenido { Contenido::Fuentes(s) => s.grafo.take().map(|x| *x), _ => None };
         let u = match &mut d.contenido {
             Contenido::Nativo { programa, .. } => programa.unidad.take(),
             Contenido::Fuentes(s) => s.unidad.take(),
             Contenido::Recursos(_) | Contenido::Proyecto { .. } | Contenido::Fallo(_) => None,
         };
-        programas.extend(u.is_some().then(|| d.dir.clone()));
+        if u.is_some() { programas.push(d.dir.clone()); obras.push(obra) }
         m.unidades.extend(u.map(|u| lev_proyecto::material::Unidad { nombre: d.nombre.clone(), ..*u }));
     }
     if m.unidades.is_empty() {
         return Ok(None);
     }
     ctl.fijar(format!("Reconstruyendo el proyecto de {nombre}"), 0)?;
-    let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lev_proyecto::reconstruir(&m, &Default::default()))).map_err(|_| anyhow!("fallo interno al reconstruir el proyecto"))?;
+    let mut p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lev_proyecto::reconstruir(&m, &Default::default()))).map_err(|_| anyhow!("fallo interno al reconstruir el proyecto"))?;
     ctl.comprobar()?;
     p.escribir(&m, &salida.join(PROYECTO)).context("no se pudo escribir el proyecto")?;
     // Las conclusiones, para otras herramientas. El texto de los archivos ya está en la carpeta.
@@ -187,7 +194,12 @@ fn reconstruir(nombre: &str, docs: &mut [Documento], salida: &Path, ctl: &Contro
         "archivos": p.archivos.iter().map(|a| &a.ruta).collect::<Vec<_>>(),
     });
     std::fs::write(salida.join("proyecto.json"), serde_json::to_vec(&j)?).context("no se pudo escribir proyecto.json")?;
-    Ok(Some(Reconstruido { proyecto: p, programas }))
+    // De un programa nativo lo sabe el reconstructor; de los demás, su motor.
+    let mut nativas = std::mem::take(&mut p.grafos).into_iter();
+    let mut obras: Vec<(String, Obra)> = m.unidades.iter().zip(obras).map(|(u, o)| (u.nombre.clone(), { let n = nativas.next().unwrap_or_default(); o.unwrap_or(n) })).collect();
+    if !recursos.vacia() { obras.push(("Recursos".into(), recursos)) }
+    let grafo = lev_comun::grafo::unir(obras);
+    Ok(Some(Reconstruido { proyecto: p, programas, grafo }))
 }
 
 /// Como `analizar`, con las conclusiones sobre el proyecto entero.

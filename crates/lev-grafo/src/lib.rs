@@ -347,6 +347,14 @@ impl Obra {
         for x in &mut self.publica { if let Some(n) = cambia(&x.0) { x.0 = n } }
         self.por_id = self.nodos.iter().enumerate().map(|(k, n)| (n.id.clone(), k as u32)).collect();
     }
+    /// Pone este prefijo a todos los módulos y a lo que hay en ellos: así no se confunden con los de otra obra.
+    pub fn colgar(&mut self, carpeta: &str) {
+        for n in &mut self.nodos {
+            if let Some((c @ ("m" | "t" | "f" | "k" | "d"), r)) = n.id.split_once('@') { n.id = format!("{c}@{carpeta}{r}") }
+        }
+        for x in &mut self.publica { x.0.insert_str(0, carpeta) }
+        self.por_id = self.nodos.iter().enumerate().map(|(k, n)| (n.id.clone(), k as u32)).collect();
+    }
     /// Añade lo de otra obra del mismo programa; los nodos con el mismo id son el mismo.
     pub fn sumar(&mut self, o: Obra) {
         let pos: Vec<u32> = o.nodos.iter().map(|n| {
@@ -416,6 +424,24 @@ fn enlazar(nombres: &[String], obras: &[Obra]) -> Vec<Union> {
     r
 }
 
+/// Una cadena que acaba en la ruta de un recurso probablemente lo nombra. Si puede ser de varios, no se elige ninguno.
+fn recursos(g: &mut Grafo) {
+    let corto = |r: &str| r.rsplit(['/', '\\']).next().unwrap_or(r).to_lowercase();
+    let mut por: FxHashMap<String, Vec<u32>> = FxHashMap::default();
+    for (k, n) in g.nodos.iter().enumerate().filter(|x| x.1.clase == Clase::Recurso) { por.entry(corto(&n.nombre)).or_default().push(k as u32) }
+    por.retain(|n, _| n.contains('.') && n.len() > 3);
+    if por.is_empty() { return }
+    let mut mas = vec![];
+    for (k, n) in g.nodos.iter().enumerate().filter(|x| x.1.clase == Clase::Cadena) {
+        let Some(v) = por.get(&corto(&n.nombre)) else { continue };
+        let pide = n.nombre.rsplit_once("://").map_or(&n.nombre[..], |x| x.1).replace('\\', "/").to_lowercase();
+        let pide = pide.trim_start_matches(['.', '/']);
+        let mut c = v.iter().filter(|r| { let r = g.nodos[**r as usize].nombre.to_lowercase(); r == pide || r.strip_suffix(pide).is_some_and(|x| x.ends_with('/')) });
+        if let (Some(r), None) = (c.next(), c.next()) { mas.push(Arista { de: k as u32, a: *r, que: Relacion::Cita, certeza: Certeza::Deducida, fuente: Fuente::Nombre, veces: 1 }) }
+    }
+    g.aristas.extend(mas)
+}
+
 /// Reúne varios programas en un solo grafo y une lo que uno declara y otro define.
 pub fn unir(obras: Vec<(String, Obra)>) -> Grafo {
     let mut vistos: FxHashMap<String, u32> = FxHashMap::default();
@@ -450,6 +476,7 @@ pub fn unir(obras: Vec<(String, Obra)>) -> Grafo {
         g.notas.extend(o.notas);
         base.push(pos);
     }
+    recursos(&mut g);
     g.aristas.extend(en.into_iter().map(|(p, a, q, b, certeza)| Arista { de: base[p][a as usize], a: base[q][b as usize], que: Relacion::Enlaza, certeza, fuente: Fuente::Nombre, veces: 1 }));
     // De la misma relación vale la mejor razón, y las veces se suman.
     g.aristas.sort_unstable_by_key(|a| (a.de, a.que, a.a, a.certeza, a.fuente, Reverse(a.veces)));

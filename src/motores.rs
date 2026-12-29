@@ -1,9 +1,10 @@
 //! Motores para formatos que conservan código de alto nivel (Java, Android, .NET, Python, JavaScript).
 //! Su salida no pasa por el verificador: se entrega marcada como «sin verificar».
 use anyhow::{anyhow, bail, Context, Result};
+use lev_comun::grafo::{guiones, Obra};
 use lev_proyecto::material::{ArchivoFuente, Unidad};
 use rayon::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path};
 
 pub struct Salida {
@@ -12,6 +13,8 @@ pub struct Salida {
     pub notas: Vec<String>,
     /// Los mismos archivos para el reconstructor de proyectos; lo retira quien lo usa.
     pub unidad: Option<Box<Unidad>>,
+    /// Lo que se sabe del programa, con los archivos tal como se han escrito. También lo retira quien lo usa.
+    pub grafo: Option<Box<Obra>>,
 }
 
 /// Un motor de lenguaje. Para añadir uno basta con escribir su crate y sumarlo a `MOTORES`:
@@ -200,11 +203,12 @@ pub fn reconocer(b: &[u8]) -> Option<(&'static Motor, &'static str)> {
 /// Una unidad ilegible se anota y no impide recuperar las demás.
 pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path) -> Result<Salida> {
     let hechas: Vec<_> = unidades.par_iter().map(|(n, b)| (n, (m.decompilar)(b))).collect();
-    let mut t = Salida { lenguaje: "", archivos: 0, notas: vec![], unidad: None };
+    let mut t = Salida { lenguaje: "", archivos: 0, notas: vec![], unidad: None, grafo: None };
     let mut todos: Vec<ArchivoFuente> = vec![];
     let mut usadas: HashSet<String> = HashSet::new();
     let mut fallos = vec![];
     let varias = unidades.len() > 1;
+    let mut obra = Obra::default();
     for (n, r) in hechas {
         let s = match r {
             Ok(s) => s,
@@ -217,7 +221,10 @@ pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path) -> 
         t.notas.extend(s.notas.into_iter().map(|x| if varias { format!("{n}: {x}") } else { x }));
         // Un motor que no conoce el nombre del programa lo llama «programa»: aquí sí se sabe.
         let sin_nombre = s.archivos.iter().any(|a| a.ruta.starts_with("programa."));
+        let mut suya = if s.grafo.vacia() { del_texto(s.archivos.iter().map(|a| (&a.ruta[..], &a.texto[..]))) } else { s.grafo };
+        let mut puestas: Vec<(String, String)> = vec![];
         for a in s.archivos {
+            let vieja = a.ruta.clone();
             // Un archivo suelto conserva el lugar que tenía dentro de su paquete.
             let base = Path::new(n).parent().filter(|_| varias && !a.ruta.contains('/')).map(|p| p.join(&a.ruta).to_string_lossy().into_owned());
             let ruta = if varias && sin_nombre {
@@ -230,17 +237,49 @@ pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path) -> 
             } else {
                 base.unwrap_or(a.ruta)
             };
-            escribir(destino, &ruta, a.texto.as_bytes(), &mut usadas)?;
+            let d = escribir(destino, &ruta, a.texto.as_bytes(), &mut usadas)?;
+            puestas.push((vieja, desde(&d, destino)));
             todos.push(ArchivoFuente { ruta, texto: a.texto });
             t.archivos += 1;
         }
+        situar(&mut suya, &puestas);
+        if varias { obra.sumar(suya) } else { obra = suya }
     }
     if t.archivos == 0 {
         bail!("no se recuperó código: {}", fallos.first().map_or("el archivo no contiene código", |f| f));
     }
     t.notas.extend(fallos);
+    t.grafo = Some(Box::new(obra));
     t.unidad = Some(Box::new(Unidad { lenguaje: t.lenguaje.to_lowercase(), archivos: todos, ..Default::default() }));
     Ok(t)
+}
+
+/// Lo que se puede saber leyendo el código entregado, si el motor no lo dice él mismo.
+pub(crate) fn del_texto<'a>(v: impl Iterator<Item = (&'a str, &'a str)>) -> Obra {
+    let (js, otros): (Vec<_>, Vec<_>) = v.partition(|a| dinamico(a.0) && !guiones::sabe(a.0));
+    let mut o = guiones::grafo(otros.into_iter());
+    if !js.is_empty() { o.sumar(lev_js::grafo(&js.into_iter().map(|(r, t)| lev_comun::Archivo { ruta: r.into(), texto: t.into() }).collect::<Vec<_>>())) }
+    o
+}
+/// Lenguajes en los que un módulo se llama como su archivo.
+fn dinamico(ruta: &str) -> bool {
+    ruta.rsplit_once('.').is_some_and(|x| ["js", "mjs", "cjs", "jsx", "ts", "tsx", "mts", "cts", "py", "lua"].contains(&x.1))
+}
+pub(crate) fn desde(p: &Path, base: &Path) -> String {
+    p.strip_prefix(base).unwrap_or(p).to_string_lossy().replace('\\', "/")
+}
+/// Pone los archivos del grafo donde se han escrito. `v`: (ruta que les dio el motor, la definitiva).
+fn situar(o: &mut Obra, v: &[(String, String)]) {
+    if v.iter().all(|x| x.0 == x.1) { return }
+    let nuevas: HashMap<&str, &str> = v.iter().map(|x| (&x.0[..], &x.1[..])).collect();
+    o.mudar(|r| nuevas.get(r).map(|x| x.to_string()));
+    let sin = |r: &str| r.rsplit_once('.').map_or(r, |x| x.0).to_string();
+    match v {
+        [(a, b)] if dinamico(a) => o.renombrar_modulo(&sin(a), &sin(b), "/"),
+        // Todos cuelgan de una carpeta nueva.
+        [(a, b), ..] if dinamico(a) => if let Some(c) = b.strip_suffix(a.as_str()) { o.colgar(c) },
+        _ => {}
+    }
 }
 
 pub(crate) fn escribir(destino: &Path, ruta: &str, datos: &[u8], usadas: &mut HashSet<String>) -> Result<std::path::PathBuf> {
@@ -275,6 +314,6 @@ pub(crate) mod guardar {
         static VISTOS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(vec![]);
         let mut v = VISTOS.lock().unwrap_or_else(|e| e.into_inner());
         let lenguaje = v.iter().find(|x| **x == l).copied().unwrap_or_else(|| { let l: &'static str = l.leak(); v.push(l); l });
-        Ok(Salida { lenguaje, archivos, notas, unidad: None })
+        Ok(Salida { lenguaje, archivos, notas, unidad: None, grafo: None })
     }
 }
