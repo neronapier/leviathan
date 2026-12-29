@@ -141,7 +141,7 @@ fn leer_dex(b: &[u8], nombre: &str, e: &mut Entrada) -> Result<(), String> {
 }
 
 fn leer_zip(b: &[u8], e: &mut Entrada) -> Result<(), String> {
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).map_err(|x| format!("ZIP no válido: {x}"))?;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).map_err(|x| if b.windows(4).any(|w| w == b"PK\x05\x06") { format!("ZIP dañado: {x}") } else { "ZIP cortado: falta el directorio central, que va al final".to_string() })?;
     let mut total = 0u64;
     let mut datos: Vec<(String, Vec<u8>)> = vec![];
     let (mut otros, mut anidados) = (0usize, vec![]);
