@@ -295,7 +295,7 @@ impl App {
         if self.en_grafo && self.hay_grafo() {
             // El código sigue al lado, si queda sitio para que se lean los dos.
             if w > 820.0 {
-                Panel::right("junto_al_grafo").default_size(w * 0.42).size_range(320.0..=w - 400.0).frame(hoja(ui)).show(ui, |ui| if nativo { self.decompilado(ui) } else { self.fuente(ui) });
+                Panel::right("junto_al_grafo").default_size(w * 0.36).size_range(320.0..=w - 400.0).frame(hoja(ui)).show(ui, |ui| if nativo { self.decompilado(ui) } else { self.fuente(ui) });
             }
             CentralPanel::default().frame(hoja(ui)).show(ui, |ui| {
                 cabecera(ui, "Grafo", |ui| {

@@ -55,7 +55,7 @@ const SIN_GRAFO: &str = "No hay relaciones guardadas de este programa. Vuelve a 
 const ALTO: f32 = 26.0;
 const PASO: f32 = 34.0;
 /// Entre columnas: sitio para la curva y lo que dice.
-const HUECO: f32 = 64.0;
+const HUECO: f32 = 56.0;
 /// Ancho de los nodos con que caben tres columnas a su tamaño: una letra reducida pierde los guiones bajos.
 fn ancho_nodo(panel: f32) -> f32 {
     ((panel - 24.0 - 2.0 * HUECO) / 3.0).floor().clamp(136.0, 196.0)
@@ -102,6 +102,14 @@ fn recortado(ui: &Ui, t: String, f: FontId, c: Color32, ancho: f32) -> std::sync
     let mut j = LayoutJob::simple_singleline(t, f, c);
     j.wrap = egui::text::TextWrapping::truncate_at_width(ancho.max(20.0));
     ui.painter().layout_job(j)
+}
+
+/// Un nombre que no cabe entero pierde primero el espacio de nombres y la clase: lo que lo distingue va al final.
+fn sin_principio(ui: &Ui, t: &str, c: Color32, ancho: f32) -> std::sync::Arc<egui::Galley> {
+    let mut r = t;
+    // `Clase..ctor`: el punto de `.ctor` es suyo.
+    while ui.painter().layout_no_wrap(r.into(), mono(), c).size().x > ancho && let Some((_, x)) = r.split_once('.').filter(|x| !x.0.is_empty() && !x.1.is_empty()) { r = x }
+    recortado(ui, r.into(), mono(), c, ancho)
 }
 
 /// La vista del proyecto que recoge un documento, su grafo y el nodo del programa.
@@ -266,7 +274,8 @@ impl App {
                     });
                     if let Some((n, t)) = &dentro {
                         ui.label(RichText::new("en").color(q.tenue));
-                        if ui.add(egui::Link::new(RichText::new(t).font(mono()))).clicked() { ir = Some(*n) }
+                        let l = egui::Label::new(RichText::new(t).font(mono()).color(q.acento)).truncate().sense(Sense::click());
+                        if ui.add(l).on_hover_text(t).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { ir = Some(*n) }
                     }
                 });
             });
@@ -414,7 +423,8 @@ impl App {
                 let o = pt.layout_no_wrap(fuera, FontId::proportional(11.5), q.tenue);
                 let fin = r.right() - 7.0 - o.size().x;
                 pt.galley(Pos2::new(fin, r.center().y - o.size().y / 2.0), o, q.tenue);
-                let t = recortado(ui, nombre.clone(), mono(), q.texto, fin - r.left() - 32.0);
+                let hueco = fin - r.left() - 32.0;
+                let t = if matches!(x.clase, Clase::Cadena | Clase::Archivo | Clase::Recurso) { recortado(ui, nombre.clone(), mono(), q.texto, hueco) } else { sin_principio(ui, &nombre, q.texto, hueco) };
                 ui.painter().galley(Pos2::new(r.left() + 27.0, r.center().y - t.size().y / 2.0), t, q.texto);
                 if resp.clicked() { ir = Some(n.0) }
                 resp.on_hover_ui(|ui| { ui.label(RichText::new(nombre).font(mono())); ui.label(RichText::new(sitio(g, n.0)).color(q.tenue)); });
