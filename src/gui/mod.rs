@@ -2,9 +2,10 @@
 //! izquierda, desensamblado al centro, código decompilado a la derecha y detalle abajo.
 mod codigo;
 mod correcciones;
-pub(crate) mod datos;
+pub mod datos;
 mod grafo;
 mod paneles;
+mod propuestas;
 pub mod tema;
 pub use codigo::reservada;
 
@@ -50,6 +51,7 @@ enum Detalle {
     Referencias,
     Buscar,
     Consola,
+    Propuestas,
 }
 enum Dialogo {
     IrA(String),
@@ -60,6 +62,8 @@ enum Dialogo {
     /// `antes`: la que se cambia, si ya existía.
     Estructura { antes: Option<String>, texto: String, error: Option<String> },
     Bruto { ruta: PathBuf, maquina: Maquina, base: String, error: Option<String> },
+    /// Los que se pueden descargar.
+    Modelos(Vec<crate::ia::proceso::Descargable>),
     Atajos,
 }
 enum Aviso {
@@ -69,6 +73,9 @@ enum Aviso {
     Exportar(PathBuf, PathBuf),
     ExportarCarpeta(PathBuf, PathBuf),
     ExportarGrafo(PathBuf),
+    Modelo(PathBuf),
+    /// Cuál se descarga y en qué carpeta.
+    Descargar(String, PathBuf),
     Listo(correcciones::Origen, Result<Abierto>),
 }
 struct Tarea {
@@ -83,6 +90,9 @@ struct Tarea {
 struct Preferencias {
     recientes: Vec<PathBuf>,
     claro: bool,
+    /// El modelo de la IA, si se ha elegido.
+    ia_modelo: Option<PathBuf>,
+    ia_espanol: bool,
 }
 
 pub struct App {
@@ -131,11 +141,12 @@ pub struct App {
     rx: Receiver<Aviso>,
     base: PathBuf,
     pref: Preferencias,
+    ia: propuestas::Ia,
 }
 
 /// Una ruta que hay que preguntar. Las que se escriben llevan el nombre propuesto.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Pedido { Abrir, AbrirBruto, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String) }
+pub enum Pedido { Abrir, AbrirBruto, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String), Modelo, CarpetaModelo }
 type ElegirRuta = std::sync::Arc<dyn Fn(Pedido) -> Option<PathBuf> + Send + Sync>;
 /// El diálogo del sistema.
 fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
@@ -145,6 +156,8 @@ fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
         Pedido::AbrirBruto => d("Abrir código máquina sin formato").pick_file(),
         Pedido::AbrirCarpeta => d("Abrir la carpeta de un programa o un juego").pick_folder(),
         Pedido::CarpetaDestino => d("Carpeta donde exportar el código").pick_folder(),
+        Pedido::Modelo => d("Elegir un modelo GGUF").add_filter("Modelo GGUF", &["gguf"]).pick_file(),
+        Pedido::CarpetaModelo => d("Carpeta donde guardar el modelo").pick_folder(),
         Pedido::Programa(n) => crate::exportar::FORMATOS.iter().fold(d("Exportar programa").set_file_name(n).add_filter("Código C", &["c"]), |d, (e, t)| d.add_filter(*t, &[*e])).save_file(),
         // El último es el del nombre propuesto: va el primero.
         Pedido::Grafo(n) => lev_comun::grafo::Formato::TODOS.iter().rev().fold(d("Exportar grafo").set_file_name(n), |d, f| d.add_filter(f.descripcion(), &[f.extension()])).save_file(),
@@ -199,6 +212,7 @@ impl eframe::App for App {
     /// Al cerrar, espera a que el análisis pare para no dejar procesos sueltos.
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.cancelar();
+        self.cerrar_ia();
         let fin = Instant::now() + std::time::Duration::from_secs(5);
         while self.tarea.is_some() && Instant::now() < fin {
             match self.rx.recv_timeout(std::time::Duration::from_millis(200)) {
@@ -216,7 +230,7 @@ impl App {
         Self {
             puestos: vec![], teclado: false, elegir_ruta: std::sync::Arc::new(dialogo_del_sistema), vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
             ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, mapa: Default::default(), en_grafo: false, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
-            busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], origenes: Default::default(), tx, rx, base, pref,
+            busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], origenes: Default::default(), tx, rx, base, pref, ia: Default::default(),
         }
     }
     /// De las posiciones del dibujo del grafo a las de la ventana.
@@ -229,6 +243,10 @@ impl App {
         self.marcar_linea(i);
         (self.palabra, self.ir_linea) = (Some(w.into()), Some(i));
         self.seguir();
+    }
+    /// El código que se ve.
+    pub fn codigo_visto(&self) -> String {
+        self.abierta.as_ref().map(|a| a.lineas.join("\n")).unwrap_or_default()
     }
     /// La línea elegida, el nombre elegido en ella y el archivo que se ve.
     pub fn elegido(&self) -> (String, Option<String>, Option<PathBuf>) {
@@ -311,6 +329,8 @@ impl App {
                     let r = self.de_carpeta(&de).and_then(|v| v.carpeta_exportable().ok_or_else(|| "no tiene código que exportar".into())).and_then(|(de, nombre)| copiar_nueva(&de, &p, &nombre).map_err(|e| e.to_string()));
                     self.exportado("", &p, r);
                 }
+                Aviso::Modelo(p) => self.elegido_modelo(p),
+                Aviso::Descargar(id, p) => self.bajar_modelo(id, p, ctx),
                 Aviso::ExportarGrafo(p) => {
                     let r = self.exportar_grafo(&p);
                     self.exportado("el grafo ", &p.clone(), r.map(|()| p));
@@ -328,6 +348,7 @@ impl App {
                             }));
                             self.consola.extend(avisos.into_iter().map(|a| (true, a)));
                             self.recordar(&origen.ruta);
+                            self.leer_propuestas(&origen.salida);
                             let sitio = tarea.correccion.and_then(|_| self.sitio());
                             let foco = self.mapa.foco.take().map(|f| f.id);
                             self.mapa.olvidar();
@@ -654,8 +675,8 @@ impl App {
         if k(M::COMMAND, Key::W) { self.cerrar() }
         if k(M::NONE, Key::F1) { self.dialogo = Some(Dialogo::Atajos) }
         let nativo = self.vista().is_some_and(|v| v.programa().is_some());
-        for (t, d) in [(Key::Num1, Detalle::Evidencia), (Key::Num2, Detalle::Referencias), (Key::Num3, Detalle::Buscar), (Key::Num4, Detalle::Consola)] {
-            if k(M::COMMAND, t) {
+        for (t, d) in [(Key::Num1, Detalle::Evidencia), (Key::Num2, Detalle::Referencias), (Key::Num3, Detalle::Buscar), (Key::Num4, Detalle::Consola), (Key::Num5, Detalle::Propuestas)] {
+            if k(M::COMMAND, t) && (d != Detalle::Propuestas || nativo) {
                 self.detalle = d;
                 if d == Detalle::Buscar { self.enfocar = Some("buscar") }
             }
@@ -669,6 +690,8 @@ impl App {
         }
         let suelto = ctx.memory(|m| m.focused().is_none());
         if suelto && self.tarea.is_some() && k(M::NONE, Key::Escape) { self.cancelar() }
+        if suelto && self.ia_ocupada() && k(M::NONE, Key::Escape) { self.cancelar_ia() }
+        if nativo && k(M::NONE, Key::P) { self.pedir_propuestas(false, ctx) }
         if k(M::NONE, Key::G) && (nativo || self.hay_grafo()) {
             self.preguntar(Dialogo::IrA(String::new()));
         }
@@ -749,6 +772,7 @@ impl App {
     pub fn pintar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.recibir(&ctx);
+        self.recibir_ia();
         for p in ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>()) {
             self.analizar(p, &ctx);
         }
