@@ -28,12 +28,12 @@ pub const CA: Reg = Reg(20);
 pub const SO: Reg = Reg(21);
 pub const OV: Reg = Reg(184);
 /// Bit `n` de CR, contado desde el más significativo: campo n / 4; dentro, LT, GT, EQ y SO.
-pub fn cr(n: u32) -> Reg {
+pub const fn cr(n: u32) -> Reg {
     const N: [u8; 32] = [16, 17, 18, 19, 186, 187, 188, 189, 172, 173, 174, 175, 195, 196, 197, 198, 199, 166, 167, 185, 168, 169, 170, 171, 180, 181, 182, 183, 176, 177, 178, 179];
     Reg(N[n as usize & 31])
 }
 /// Mitad 0 (más significativa) o 1 de un registro vectorial; 0-31 contienen los reales y 32-63 son v0-v31.
-pub fn vsr(n: u32, mitad: u32) -> Reg {
+pub const fn vsr(n: u32, mitad: u32) -> Reg {
     let (n, m) = (n & 63, mitad & 1);
     if n < 32 {
         return Reg::v(n as u8, m == 1);
@@ -151,16 +151,15 @@ impl V<'_> {
         let v = self.opk(B::Add, d, n);
         if self.w == 32 { self.opk(B::And, v, 0xffff_ffff) } else { v }
     }
-    fn vuelta(&mut self, v: Id, si: bool) -> Id {
+    fn vuelta(&mut self, v: Id) -> Id {
         let w = self.g.w(v);
-        if si && w > 8 { self.un(U::Bswap, v, w) } else { v }
+        if w > 8 { self.un(U::Bswap, v, w) } else { v }
     }
+    // Las lecturas y escrituras son en el orden del programa: quien ejecuta la IR sabe cuál es.
     fn carga(&mut self, d: Id, w: u8) -> Id {
-        let v = self.lee_mem(d, w);
-        self.vuelta(v, self.m.mayor)
+        self.lee_mem(d, w)
     }
     fn descarga(&mut self, d: Id, v: Id) {
-        let v = self.vuelta(v, self.m.mayor);
         self.guarda(d, v);
     }
     fn accede(&mut self, d: Id, a: Acceso, w: u8, actualiza: bool) -> R<()> {
@@ -544,11 +543,11 @@ impl V<'_> {
                 let d = self.dir_x();
                 if matches!(xo, 534 | 790 | 532) {
                     let v = self.lee_mem(d, e);
-                    let v = self.vuelta(v, !self.m.mayor);
+                    let v = self.vuelta(v);
                     self.pon_r(rt, v);
                 } else {
                     let v = self.lee(rt, e);
-                    let v = self.vuelta(v, !self.m.mayor);
+                    let v = self.vuelta(v);
                     self.guarda(d, v);
                 }
             }
@@ -764,6 +763,20 @@ impl V<'_> {
         pasos.push(Paso { efectos: vec![], regs, fin });
         Ok(Some(pasos))
     }
+}
+
+/// Registro base y desplazamiento de la ranura que lee un trozo de la PLT que solo salta a su contenido. `w` da sus palabras.
+pub fn ranura_plt(w: impl Fn(u64) -> u32, m: Modo) -> Option<(Reg, i64)> {
+    let bajo = |p: u32| (p as i16) as i64;
+    if m.x64 {
+        // [std r2, 24(r1)]; [addis r12, r2, n]; ld r12, n(r12); mtctr r12; bctr
+        let k = u64::from(w(0) == 0xf841_0018);
+        let (alto, k, base) = if w(k) >> 16 == 0x3d82 { (bajo(w(k)) << 16, k + 1, 0xe98c) } else { (0, k, 0xe982) };
+        return (w(k) >> 16 == base && w(k) & 3 == 0 && w(k + 1) == 0x7d89_03a6 && w(k + 2) == 0x4e80_0420).then(|| (Reg::x(2), alto + bajo(w(k))));
+    }
+    // [addis r11, r30, n | lis r11, n]; lwz r11, n(r11); mtctr r11; bctr
+    let (r, alto, k) = match w(0) >> 16 { 0x3d7e => (30, bajo(w(0)) << 16, 1), 0x3d60 => (0, bajo(w(0)) << 16, 1), _ => (30, 0, 0) };
+    (w(k) >> 16 == if k == 1 { 0x816b } else { 0x817e } && w(k + 1) == 0x7d69_03a6 && w(k + 2) == 0x4e80_0420).then(|| (Reg::x(r), alto + bajo(w(k))))
 }
 
 /// Traduce la instrucción `palabra` (ya en el orden del procesador), que está en `dir`.

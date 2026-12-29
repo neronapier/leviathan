@@ -39,6 +39,8 @@ struct V<'a> {
     w: u8,
     /// Condición que hace saltar una trampa antes de todo lo demás.
     trampa: Option<Id>,
+    /// Encima de un `float` quedan ceros, y no algo sin definir.
+    ceros: bool,
 }
 impl<'a> std::ops::Deref for V<'a> {
     type Target = T<'a>;
@@ -103,6 +105,7 @@ impl V<'_> {
     fn si(&mut self, c: Id, a: Id, b: Id) -> Id { self.t.g.si(c, a, b) }
 
     // ---- Memoria ----
+    // Las lecturas y escrituras son en el orden del programa: quien ejecuta la IR sabe cuál es.
     fn base(&mut self) -> Id {
         let b = self.lee(self.rs(), self.w);
         let i = self.cs(15, 0) as u64 & masc(self.w);
@@ -115,12 +118,9 @@ impl V<'_> {
         self.un(U::Zext, d, 64)
     }
     fn carga(&mut self, d: Id, w: u8) -> Id {
-        let v = self.lee_mem(d, w);
-        if self.m.mayor && w > 8 { self.un(U::Bswap, v, w) } else { v }
+        self.lee_mem(d, w)
     }
     fn descarga(&mut self, d: Id, v: Id) {
-        let w = self.g.w(v);
-        let v = if self.m.mayor && w > 8 { self.un(U::Bswap, v, w) } else { v };
         self.guarda(d, v);
     }
     /// LWL, LWR y sus parejas: parte de la palabra alineada que contiene la dirección. `izq` toma la alta.
@@ -174,8 +174,7 @@ impl V<'_> {
             // Con registros de 64 bits, la mitad alta queda sin definir.
             let (r, alta) = self.sitio_f(n);
             let v = if self.m.fr {
-                let i = self.t.g.indef(32);
-                self.junta(&[v, i])
+                if self.ceros { self.un(U::Zext, v, 64) } else { let i = self.t.g.indef(32); self.junta(&[v, i]) }
             } else {
                 let otra = self.f32(n ^ 1);
                 self.junta(&if alta { [otra, v] } else { [v, otra] })
@@ -677,6 +676,11 @@ pub fn largo(bytes: &[u8], m: Modo) -> Option<u8> {
 
 /// Traduce la instrucción de `bytes`, que está en `dir`, y su ranura de retardo si salta.
 pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8], m: Modo) -> R<Vec<Paso>> {
+    traducir_con(g, dir, bytes, m, false)
+}
+/// Con `ceros`, la mitad alta de un registro de 64 bits que recibe un `float` es 0: UNPREDICTABLE según el manual, así que
+/// ningún programa correcto la mira, y sin definir no se vería que la función devuelve un `float`.
+pub fn traducir_con(g: &mut Grafo, dir: u64, bytes: &[u8], m: Modo, ceros: bool) -> R<Vec<Paso>> {
     let falta = NoSoportada(0, "instrucción incompleta");
     let w = if m.x64 { 64 } else { 32 };
     let dir = dir & masc(w);
@@ -684,7 +688,7 @@ pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8], m: Modo) -> R<Vec<Paso>> 
         return Err(NoSoportada(0, "dirección sin alinear"));
     }
     let p = palabra(bytes, 0, m).ok_or(falta)?;
-    let mut v = V { t: T::nueva(g, dir, p), m, w, trampa: None };
+    let mut v = V { t: T::nueva(g, dir, p), m, w, trampa: None, ceros };
     let salto = v.salto()?;
     let n = if salto.is_some() { 8 } else { 4 };
     let sigue = Destino(dir.wrapping_add(n) & masc(w), 0);

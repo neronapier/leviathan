@@ -5,7 +5,7 @@ use crate::mips::Modo;
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32, Arm32, Mips(Modo) }
+pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32, Arm32, Mips(Modo), Ppc(crate::ppc::Modo) }
 impl Arq {
     pub fn es_x86(self) -> bool {
         matches!(self, Arq::X64 | Arq::X86)
@@ -228,7 +228,62 @@ pub fn de_mips(m: Modo, suave: bool) -> &'static Convenio {
     if m.x64 { &MIPS64[n] } else { &MIPS32[n | (m.fr as usize) << 3] }
 }
 
+// PowerPC: r0, r3-r12, LR, CTR, CA, OV, SO, los campos de CR que no son 2, 3 y 4, f0-f13, v0-v19 y la segunda mitad de los
+// registros que contienen los reales. Con 64 bits, r2 es la base de la TOC y r13, el hilo; con 32, el hilo es r2.
+const VOL_PPC: [Reg; 122] = {
+    use crate::ppc::{cr, vsr, CA, CTR, LR, OV, SO};
+    let (mut v, mut n, mut k) = ([Reg(64); 122], 1, 0);
+    while k < 10 { v[n] = Reg(67 + k); n += 1; k += 1; }
+    let sueltos = [LR, CTR, CA, OV, SO];
+    k = 0;
+    while k < 5 { v[n] = sueltos[k as usize]; n += 1; k += 1; }
+    k = 0;
+    while k < 32 { if k < 8 || k >= 20 { v[n] = cr(k as u32); n += 1; } k += 1; }
+    k = 0;
+    while k < 32 { v[n] = vsr(k as u32, 1); n += 1; if k < 14 { v[n] = vsr(k as u32, 0); n += 1; } k += 1; }
+    k = 32;
+    while k < 52 { v[n] = vsr(k as u32, 0); v[n + 1] = vsr(k as u32, 1); n += 2; k += 1; }
+    assert!(n == 122);
+    v
+};
+const GUARDA_PPC: [Reg; 73] = {
+    use crate::ppc::{cr, vsr, LR};
+    let (mut v, mut n, mut k) = ([LR; 73], 1, 14);
+    while k < 32 { v[n] = Reg(64 + k); v[n + 1] = vsr(k as u32, 0); n += 2; k += 1; }
+    k = 8;
+    while k < 20 { v[n] = cr(k as u32); n += 1; k += 1; }
+    k = 52;
+    while k < 64 { v[n] = vsr(k as u32, 0); v[n + 1] = vsr(k as u32, 1); n += 2; k += 1; }
+    assert!(n == 73);
+    v
+};
+const PPC32_BASE: Convenio = Convenio {
+    arq: Arq::Ppc(crate::ppc::Modo { x64: false, mayor: true }), ptr: 32,
+    enteros: &seguidos::<8>(67, 1), fijos: 8, flotantes: &seguidos::<8>(98, 2),
+    ent: Reg(67), seg: Reg(68), flot: Some(Reg(98)), sp: Reg(65), enlace: Some(crate::ppc::LR),
+    volatiles: &VOL_PPC, guardados: &GUARDA_PPC,
+    ret_pila: 0, pila0: 8, hueco: 4, comunes: false, al: false, var_pila: false, canario: Some((Reg(66), 0xffff_8ff8)),
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: Some(Reg(66)),
+};
+/// System V de 32 bits: los `float` viajan como `double`.
+pub static PPC32: Convenio = PPC32_BASE;
+const ELFV2: Convenio = Convenio {
+    arq: Arq::Ppc(crate::ppc::Modo { x64: true, mayor: false }), ptr: 64, flotantes: &seguidos::<13>(98, 2),
+    pila0: 96, hueco: 8, canario: Some((Reg(77), 0x7010u64.wrapping_neg())), corto: Corto::Signo, var_entera: true, hilo: Some(Reg(77)), ..PPC32_BASE
+};
+/// ELFv2 de 64 bits, en los dos órdenes.
+pub static PPC64LE: Convenio = ELFV2;
+pub static PPC64: Convenio = Convenio { arq: Arq::Ppc(crate::ppc::Modo { x64: true, mayor: true }), ..ELFV2 };
+
 impl Convenio {
+    /// ¿Va primero en memoria el byte de más peso?
+    pub fn mayor(&self) -> bool {
+        matches!(self.arq, Arq::Mips(Modo { mayor: true, .. }) | Arq::Ppc(crate::ppc::Modo { mayor: true, .. }))
+    }
+    /// Desplazamiento, dentro de un dato de `n` bytes, de los `k` que empiezan en el byte `o`: en bits, desde el de menos peso.
+    pub fn bits_en(&self, n: i64, o: i64, k: i64) -> i64 {
+        8 * if self.mayor() { n - o - k } else { o }
+    }
     /// Registro (o variable de pila) en que llega un parámetro.
     pub fn registro(&self, l: Lugar) -> Reg {
         match l {
@@ -263,7 +318,7 @@ impl Convenio {
     }
     /// ¿Es un registro de uso general? Los de ARM64 y RISC-V comparten números con los YMM.
     pub fn es_general(&self, r: Reg) -> bool {
-        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0), Arq::Arm32 => (64..79).contains(&r.0), Arq::Mips(_) => (65..96).contains(&r.0) }
+        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0), Arq::Arm32 => (64..79).contains(&r.0), Arq::Mips(_) => (65..96).contains(&r.0), Arq::Ppc(_) => (64..96).contains(&r.0) }
     }
 }
 
@@ -294,7 +349,7 @@ impl Instr {
                     _ => false,
                 },
             // Los valores no se confunden entre arquitecturas: los de una no existen en las otras.
-            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13 | 0xe1a0_0000 | 0xe320_f000 | NOP_THUMB | 0, 4) | (1 | NOP_THUMB, 2)),
+            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13 | 0xe1a0_0000 | 0xe320_f000 | 0x6000_0000 | NOP_THUMB | 0, 4) | (1 | NOP_THUMB, 2)),
         }
     }
     /// ¿Es de las que usan la pila por definición (`push`, `call`...)?
@@ -359,9 +414,21 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
             let ps = traducir(g, d, p, if arq == Arq::Riscv64 { Xlen::X64 } else { Xlen::X32 }).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
             Ok((ps, Instr::Fija(d, p, n)))
         }
+        Arq::Ppc(m) => {
+            let p = palabra_ppc(cod, m).ok_or_else(|| NoEsCodigo(format!("instrucción inválida en 0x{d:x}")))?;
+            // `ld r2, 24(r1)` tras una llamada repone la TOC, que en todo el módulo es la misma: la guardó quien sirve de paso.
+            if m.x64 && p == 0xe841_0018 {
+                return Ok((vec![Paso { efectos: vec![], regs: vec![], fin: Fin::Sigue(Destino(d.wrapping_add(4), 0)) }], Instr::Fija(d, p, 4)));
+            }
+            let mut ps = crate::ppc::traducir(g, d, p, m).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
+            for q in &mut ps {
+                destino_ppc(e, g, d, q, m);
+            }
+            Ok((ps, Instr::Fija(d, p, 4)))
+        }
         Arq::Mips(m) => {
             let n = crate::mips::largo(cod, m).ok_or_else(|| NoEsCodigo(format!("instrucción inválida en 0x{d:x}")))?;
-            let ps = crate::mips::traducir(g, d, cod, m).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
+            let ps = crate::mips::traducir_con(g, d, cod, m, true).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
             Ok((ps, Instr::Fija(d, crate::mips::palabra(cod, 0, m).unwrap_or(0), n)))
         }
         Arq::Arm32 => {
@@ -380,6 +447,45 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
             };
             Ok((ps, Instr::Fija(d, p, n)))
         }
+    }
+}
+fn palabra_ppc(cod: &[u8], m: crate::ppc::Modo) -> Option<u32> {
+    cod.first_chunk::<4>().map(|b| if m.mayor { u32::from_be_bytes(*b) } else { u32::from_le_bytes(*b) })
+}
+/// Las llamadas a través de un trozo de la PLT leen aquí mismo su ranura, y las que entran detrás del cálculo de la TOC van
+/// al inicio de la función.
+fn destino_ppc(e: &dyn Entorno, g: &mut Grafo, d: u64, q: &mut Paso, m: crate::ppc::Modo) {
+    let en = |x: u64| e.codigo(x).and_then(|c| palabra_ppc(c, m)).unwrap_or(0);
+    // `addis r2, r12, n; addi r2, r2, n`
+    let global = |x: u64| if m.x64 && en(x.wrapping_sub(8)) >> 16 == 0x3c4c && en(x.wrapping_sub(4)) >> 16 == 0x3842 { x.wrapping_sub(8) } else { x };
+    let propio = |x: u64| {
+        let y = global(x);
+        // Volver al principio de la función en curso no es llamarla.
+        y == x || y <= d && (d - y > 0x4_0000 || !(1..=(d - y) / 4).any(|k| e.es_funcion(y + 4 * k)))
+    };
+    let salta = |x: &mut Destino| if x.0 != d.wrapping_add(4) && !propio(x.0) { x.0 = global(x.0) };
+    let ranura = |x: u64| crate::ppc::ranura_plt(|k| en(x.wrapping_add(4 * k)), m);
+    let leida = |g: &mut Grafo, q: &mut Paso, (r, k): (Reg, i64)| {
+        let w = if m.x64 { 64 } else { 32 };
+        let b = q.regs.iter().find(|x| x.0 == r).map_or_else(|| g.reg(r), |x| x.1);
+        let (b, k) = (g.un(U::Trunc, b, w), g.k(k as u64 & masc(w), w));
+        let a = g.bin(B::Add, b, k);
+        let a = g.un(U::Zext, a, 64);
+        let (t, v) = g.tmp(w);
+        q.efectos.push(Efecto::Leer { t, w, dir: a });
+        g.un(U::Zext, v, 64)
+    };
+    match &mut q.fin {
+        Fin::Llama { a, .. } => if let Some(x) = g.constante(*a) {
+            let n = match ranura(x) { Some(s) => leida(g, q, s), None => g.k(global(x), 64) };
+            if let Fin::Llama { a, .. } = &mut q.fin { *a = n }
+        },
+        Fin::Sigue(x) if x.0 != d.wrapping_add(4) => match ranura(x.0) {
+            Some(s) => { let a = leida(g, q, s); q.fin = Fin::Indirecto(a) }
+            None => salta(x),
+        },
+        Fin::Rama { si, no, .. } => { salta(si); salta(no) }
+        _ => {}
     }
 }
 /// El código independiente de la posición de 32 bits averigua su dirección con `call` a la instrucción
@@ -421,7 +527,7 @@ mod pruebas {
     }
     #[test]
     fn volatiles_y_guardados_no_se_cruzan() {
-        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE].into_iter().chain(&MIPS32).chain(&MIPS64).enumerate() {
+        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE, &PPC32, &PPC64, &PPC64LE].into_iter().chain(&MIPS32).chain(&MIPS64).enumerate() {
             let v = Regs::de(c.volatiles);
             let mut vistos = Regs::default();
             for r in c.volatiles {

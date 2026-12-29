@@ -75,8 +75,9 @@ fn comprueba(destino: &[&str], exentas: &[&str]) {
     }
 }
 
-/// Llama a un puntero cualquiera; `_start` no termina; y en `-O0` un real que vuelve también en un entero es ambiguo.
-const COMUNES: [&str; 2] = ["llama", "_start"];
+/// `llama` va a un puntero cualquiera; `_start` no termina; en `fact`, una vuelta más en el límite multiplica por 1, y en
+/// `fbucle`, con cero elementos no acabaría: no se puede ver que importe esa frontera.
+const COMUNES: [&str; 4] = ["llama", "_start", "fact", "fbucle"];
 
 #[test]
 fn riscv64() {
@@ -108,5 +109,14 @@ fn mipsel() {
 }
 #[test]
 fn mips64el() {
-    comprueba(&["--target=mips64el-linux-gnuabi64", "-march=mips64r2"], &COMUNES);
+    comprueba(&["--target=mips64el-linux-gnuabi64", "-march=mips64r2"], &[&COMUNES[..], &["cmpf -O0"]].concat());
+}
+/// En el orden mayor la mitad alta va en el primer registro.
+#[test]
+fn mips() {
+    comprueba(&["--target=mips-linux-gnu", "-march=mips32r2"], &[&COMUNES[..], &O32].concat());
+}
+#[test]
+fn mips64() {
+    comprueba(&["--target=mips64-linux-gnuabi64", "-march=mips64r2"], &[&COMUNES[..], &["cmpf -O0"]].concat());
 }

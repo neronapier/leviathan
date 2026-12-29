@@ -816,13 +816,16 @@ impl Constructor<'_> {
             }
             let i = if r == conv.ent {
                 // Un resultado de 32 bits llega con la mitad alta a cero.
-                if mitad { corto(g, v) } else if ret == Ret::Entero(32) { entero(g, v) } else { v }
+                if mitad && conv.mayor() && ret == Ret::Entero(64) {
+                    let k = g.k(32, 64);
+                    g.bin(B::Shr, v, k)
+                } else if mitad { corto(g, v) } else if ret == Ret::Entero(32) { entero(g, v) } else { v }
             } else if Some(r) == conv.flot {
                 if ret != Ret::Flotante(32) { vf } else if conv.encajado { encaja(g, vf) } else { corto(g, vf) }
             } else if r == segundo && r != conv.seg && (ret == Ret::ParFlot || vx.is_some()) {
                 vx.unwrap_or(vs)
             } else if r == conv.seg && ret != Ret::ParFlot {
-                if mitad && matches!(ret, Ret::Entero(64) | Ret::Desconocido) {
+                if mitad && conv.mayor() { corto(g, if ret == Ret::Entero(64) { v } else { vs }) } else if mitad && matches!(ret, Ret::Entero(64) | Ret::Desconocido) {
                     let k = g.k(32, 64);
                     g.bin(B::Shr, v, k)
                 } else if mitad { corto(g, vs) } else { vs }
@@ -1762,12 +1765,14 @@ impl Func {
                         let ((p, x), (q, y)) = (self.g.tmp(32), self.g.tmp(32));
                         self.b[b].ef.extend([(d, Ef::Leer { t: p, w: 32, dir }), (d, Ef::Leer { t: q, w: 32, dir: alta })]);
                         let (x, y) = (self.g.un(U::Zext, x, 64), self.g.un(U::Zext, y, 64));
+                        let (x, y) = if conv.mayor() { (y, x) } else { (x, y) };
                         let y = self.g.bin(B::Shl, y, c);
                         sub.insert(Nodo::Tmp(t), self.g.bin(B::Or, x, y));
                     }
                     Ef::Escribir { val, .. } => {
                         let y = self.g.bin(B::Shr, val, c);
                         let (x, y) = (self.g.un(U::Trunc, val, 32), self.g.un(U::Trunc, y, 32));
+                        let (x, y) = if conv.mayor() { (y, x) } else { (x, y) };
                         self.b[b].ef.extend([(d, Ef::Escribir { w: 32, dir, val: x }), (d, Ef::Escribir { w: 32, dir: alta, val: y })]);
                     }
                     _ => {}
@@ -1876,7 +1881,9 @@ impl Func {
                 };
                 self.directas.insert(dir);
                 let w = self.var_w[&v];
-                let desp = self.g.k((d - base) as u64 * 8, w);
+                let we = match &e { Ef::Leer { w, .. } | Ef::Escribir { w, .. } => *w, _ => 0 };
+                let bit = self.conv.bits_en(w as i64 / 8, d - base, we as i64 / 8) as u64;
+                let desp = self.g.k(bit, w);
                 let mut actual = |s: &mut Self| *act.entry(v).or_insert_with(|| {
                     let (t, x) = s.g.tmp(w);
                     s.b[b].ent.push((v, t));
@@ -1894,7 +1901,7 @@ impl Func {
                             val
                         } else {
                             let x = actual(self);
-                            let m = self.g.k(!(masc(we) << ((d - base) * 8)), w);
+                            let m = self.g.k(!(masc(we) << bit), w);
                             let x = self.g.bin(B::And, x, m);
                             let v = self.g.un(U::Zext, val, w);
                             let v = self.g.bin(B::Shl, v, desp);
@@ -2118,6 +2125,7 @@ impl Func {
                 }
                 let (ent, flot, seg) = match self.ret {
                     Ret::Entero(64) if mitad => {
+                        let (ent, seg) = if self.conv.mayor() { (seg, ent) } else { (ent, seg) };
                         let (lo, k) = (self.g.un(U::Trunc, ent, 32), self.g.k(32, 64));
                         let (lo, hi) = (self.g.un(U::Zext, lo, 64), self.g.bin(B::Shl, seg, k));
                         (self.g.bin(B::Or, hi, lo), z, z)
@@ -2250,6 +2258,12 @@ impl Func {
         let pide = if mitad { self.demanda() } else { FxHashMap::default() };
         let altos: FxHashSet<u32> = pide.into_iter().filter(|x| x.1 > 32).filter_map(|x| if let Nodo::Tmp(t) = self.g.n(x.0) { Some(t) } else { None }).collect();
         for (_, e) in self.b.iter().flat_map(|b| &b.ef) {
+            // En el orden mayor, sin firma no se sabe si los dos registros son un solo número.
+            if let (true, Ef::Llamar { seg, firma, .. }) = (mitad && self.conv.mayor(), e) {
+                if firma.as_ref().is_none_or(|f| f.ret == Ret::Desconocido) && firmes.contains(&Nodo::Tmp(*seg)) {
+                    self.dudas.insert("usa dos resultados de una llamada".into());
+                }
+            }
             if let Ef::Llamar { t, flot, firma: None, .. } = e {
                 if u.contains(&Nodo::Tmp(*t)) && u.contains(&Nodo::Tmp(*flot)) {
                     self.dudas.insert("usa dos resultados de una llamada".into());

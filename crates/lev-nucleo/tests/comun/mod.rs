@@ -131,7 +131,8 @@ impl Entorno for Prog {
         }
         let s = self.secc.iter().find(|s| s.3 && d >= s.0 && d < s.0 + s.1.len() as u64)?;
         let b = s.1.get((d - s.0) as usize..)?.get(..w as usize / 8)?;
-        Some(b.iter().rev().fold(0, |a, x| a << 8 | *x as u64))
+        let suma = |a, x: &u8| a << 8 | *x as u64;
+        Some(if self.conv.mayor() { b.iter().fold(0, suma) } else { b.iter().rev().fold(0, suma) })
     }
     fn convenio(&self) -> &'static Convenio {
         self.conv

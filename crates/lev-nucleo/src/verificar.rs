@@ -778,6 +778,10 @@ struct Ctx<'a> {
     marco: (i64, i64),
 }
 impl<'a> Ctx<'a> {
+    /// Primer bit, en una palabra de 8 bytes, del dato de `n` que empieza en su byte `o`.
+    fn bit(&self, o: u64, n: u64) -> u32 {
+        self.conv.bits_en(8, o as i64, n as i64) as u32
+    }
     fn base(&self, d: u64) -> Base {
         if let Some(b) = self.base.borrow().get(&d) {
             return *b;
@@ -785,16 +789,18 @@ impl<'a> Ctx<'a> {
         let (mut v, mut m) = (0u64, 0u64);
         for i in 0..8 {
             if let Some(x) = self.p.byte(d + i) {
-                v |= (x as u64) << (8 * i);
-                m |= 0xff << (8 * i);
+                let b = self.bit(i, 1);
+                v |= (x as u64) << b;
+                m |= 0xff << b;
             }
         }
         let n = self.mapa.w as u64 / 8;
         let mut fija = 0;
         for o in (0..8).step_by(n as usize) {
-            let bits = masc(self.mapa.w) << (8 * o);
+            let bit = self.bit(o, n);
+            let bits = masc(self.mapa.w) << bit;
             if self.p.es_ranura(d + o) {
-                v = v & !bits | self.mapa.importadas.wrapping_add(d + o) << (8 * o) & bits;
+                v = v & !bits | self.mapa.importadas.wrapping_add(d + o) << bit & bits;
                 m |= bits;
                 fija |= bits;
             } else if m & bits == bits && (self.p.constante(d + o, self.mapa.w).is_some() || self.p.codigo(d + o).is_some()) {
@@ -803,7 +809,7 @@ impl<'a> Ctx<'a> {
                 // Palabra a medias: el final de una zona constante.
                 for i in o..o + n {
                     if self.p.constante(d + i, 8).is_some() {
-                        fija |= 0xff << (8 * i);
+                        fija |= 0xff << self.bit(i, 1);
                     }
                 }
             }
@@ -898,19 +904,25 @@ impl Mem<'_, '_> {
     }
     fn lee(&mut self, d: u64, n: u8) -> u64 {
         let (a, o) = (d & !7, (d & 7) as u8);
-        let x = self.palabra(a).v >> (8 * o);
-        let m = masc(8 * n);
+        let (v, m) = (self.palabra(a).v, masc(8 * n));
         if o + n <= 8 {
-            return x & m;
+            return v >> self.cx.bit(o.into(), n.into()) & m;
         }
         let y = self.palabra(a.wrapping_add(8)).v;
-        (x | y << (8 * (8 - o))) & m
+        if self.cx.conv.mayor() { (v << (8 * (o + n - 8)) | y >> (8 * (16 - o - n))) & m } else { (v >> (8 * o) | y << (8 * (8 - o))) & m }
     }
     /// Bits ya escritos de lo que se leería ahí.
     fn escrito(&mut self, d: u64, n: u8) -> u64 {
-        let (a, o) = (d & !7, 8 * (d & 7));
-        let x = abre(self.palabra(a).esc) >> o;
-        (if o == 0 { x } else { x | abre(self.palabra(a.wrapping_add(8)).esc) << (64 - o) }) & masc(8 * n)
+        if !self.cx.conv.mayor() {
+            let (a, o) = (d & !7, 8 * (d & 7));
+            let x = abre(self.palabra(a).esc) >> o;
+            return (if o == 0 { x } else { x | abre(self.palabra(a.wrapping_add(8)).esc) << (64 - o) }) & masc(8 * n);
+        }
+        (0..n as u64).fold(0, |x, i| {
+            let q = d.wrapping_add(i);
+            let b = abre(self.palabra(q & !7).esc) >> self.cx.bit(q & 7, 1) & 0xff;
+            x | b << self.cx.conv.bits_en(n.into(), i as i64, 1)
+        })
     }
     fn pon(&mut self, a: u64, m: u8, v: u64) {
         let p = self.palabra(a);
@@ -924,6 +936,15 @@ impl Mem<'_, '_> {
     fn escribe(&mut self, d: u64, n: u8, v: u64) {
         let (a, o) = (d & !7, (d & 7) as u8);
         let m = ((1u16 << n) - 1) as u8;
+        if self.cx.conv.mayor() {
+            if o + n <= 8 {
+                let k = 8 - o - n;
+                return self.pon(a, m << k, v << (8 * k));
+            }
+            let k = o + n - 8;
+            self.pon(a, m >> k, (v & masc(8 * n)) >> (8 * k));
+            return self.pon(a.wrapping_add(8), 0xff << (8 - k), v << (8 * (8 - k)));
+        }
         self.pon(a, m << o, v << (8 * o));
         if o + n > 8 {
             self.pon(a.wrapping_add(8), m >> (8 - o), v >> (8 * (8 - o)));
@@ -981,9 +1002,9 @@ enum Suceso {
 }
 /// Cada suceso con la instrucción de la que sale (0 en el C).
 type Traza = Vec<(Suceso, u64)>;
-fn apunta_escritura(t: &mut Option<Traza>, d: u64, n: u8, v: u64, ip: u64) {
+fn apunta_escritura(t: &mut Option<Traza>, conv: &Convenio, d: u64, n: u8, v: u64, ip: u64) {
     if let Some(t) = t.as_mut().filter(|t| t.len() < 1 << 20) {
-        t.extend((0..n).map(|k| (Suceso::Escribe(d.wrapping_add(k as u64), (v >> (8 * k)) as u8), ip)));
+        t.extend((0..n).map(|k| (Suceso::Escribe(d.wrapping_add(k as u64), (v >> conv.bits_en(n.into(), k.into(), 1)) as u8), ip)));
     }
 }
 /// Primer punto en que se separan las dos trazas.
@@ -1142,6 +1163,8 @@ impl<'c, 'a> Original<'c, 'a> {
                     0x11 => w >> 21 & 31 >= 16 && matches!(w & 63, 17..=19 | 48..),
                     _ => false,
                 }),
+                // ISEL y FSEL.
+                Arq::Ppc(_) => matches!((w >> 26, w >> 1 & 31), (31, 15) | (63, 23)),
                 _ => false,
             },
         };
@@ -1196,7 +1219,8 @@ impl<'c, 'a> Original<'c, 'a> {
         if o + n > 8 {
             return (v, 0);
         }
-        let parte = |or: &mut Origen, k: u32, o: u8, de: u8| if k == 0 || o == 0 && n == de { k } else { or.nodo(So::Parte(k, 8 * o), 8 * de, 8 * n, v) };
+        let conv = self.cx.conv;
+        let parte = |or: &mut Origen, k: u32, o: u8, de: u8| if k == 0 || o == 0 && n == de { k } else { or.nodo(So::Parte(k, conv.bits_en(de.into(), o.into(), n.into()) as u8), 8 * de, 8 * n, v) };
         if let Some(e) = self.som.get(&a) {
             if let Some(e) = e.iter().find(|e| e.0 <= o && o + n <= e.0 + e.1) {
                 return (v, parte(&mut self.or, e.2, o - e.0, e.1));
@@ -1217,7 +1241,7 @@ impl<'c, 'a> Original<'c, 'a> {
         (v, parte(&mut self.or, k, o, 8))
     }
     fn escribir(&mut self, m: &mut Mem, d: u64, n: u8, v: u64, s: u32) {
-        apunta_escritura(&mut self.traza, d, n, v, self.ip);
+        apunta_escritura(&mut self.traza, self.cx.conv, d, n, v, self.ip);
         m.escribe(d, n, v);
         if s != 0 && !self.cx.mapa.propia(d) {
             self.or.raices.push(s);
@@ -1602,7 +1626,7 @@ impl<'c, 'a> Original<'c, 'a> {
             let w = r.ancho().min(if conv.es_general(*r) { conv.ptr } else { 64 });
             (regs[r.0 as usize], self.sregs[r.0 as usize]) = (m.basura() & masc(w), 0);
         }
-        for (i, (r, v)) in [(Some(conv.ent), resp.0 & masc(conv.ptr)), (conv.flot, resp.1), (Some(conv.segundo(ret.unwrap_or(Ret::Desconocido))), resp.2)].into_iter().enumerate() {
+        for (i, (r, v)) in [(Some(conv.ent), if conv.ptr == 32 && conv.mayor() && ret == Some(Ret::Entero(64)) { resp.0 >> 32 } else { resp.0 & masc(conv.ptr) }), (conv.flot, resp.1), (Some(conv.segundo(ret.unwrap_or(Ret::Desconocido))), resp.2)].into_iter().enumerate() {
             if let Some(r) = r.filter(|r| cambia.is_none_or(|m| m.tiene(*r))) {
                 (regs[r.0 as usize], self.sregs[r.0 as usize]) = (v, self.or.celda(Celda::Resp(k, i as u8), v));
             }
@@ -1628,7 +1652,7 @@ fn ampliado(v: u64, w: u8) -> (u64, u64) {
 fn en_pila(c: &Convenio, fl: &[u64], o: i64, w: u8) -> Option<u64> {
     let k = c.flotantes.len() + usize::try_from((o - c.ret_pila) / c.hueco).ok()?;
     let v = *fl.get(k)?;
-    if c.hueco == 4 && w > 32 { Some(v & masc(32) | fl.get(k + 1)? << 32) } else { Some(v) }
+    if c.hueco == 4 && w > 32 { let y = *fl.get(k + 1)?; Some(if c.mayor() { v << 32 | y & masc(32) } else { v & masc(32) | y << 32 }) } else { Some(v) }
 }
 fn respuesta(en: &Entrada, k: u32, ret: Option<Ret>, mapa: &Mapa, conv: &Convenio) -> (u64, u64, u64) {
     let z = mez(en.s ^ (k as u64) << 50 ^ 0x11);
@@ -1639,7 +1663,8 @@ fn respuesta(en: &Entrada, k: u32, ret: Option<Ret>, mapa: &Mapa, conv: &Conveni
     if mapa.w == 32 {
         // Las dos mitades de un resultado de 64 bits.
         let (e, s) = (e & masc(32), s & masc(32));
-        return (if ret == Some(Ret::Entero(32)) { e } else { e | s << 32 }, if ret == Some(Ret::Flotante(32)) { f as u32 as u64 } else { f }, s);
+        let junto = if !conv.mayor() { e | s << 32 } else if ret == Some(Ret::Entero(64)) { e << 32 | s } else { e };
+        return (if ret == Some(Ret::Entero(32)) { e } else { junto }, if ret == Some(Ret::Flotante(32)) { f as u32 as u64 } else { f }, s);
     }
     // Una función que devuelve 32 bits deja a cero la mitad alta, o la llena como diga el convenio.
     match ret {
@@ -1667,7 +1692,7 @@ impl Memoria for Copia<'_, '_, '_> {
         Some(self.m.lee(d, n))
     }
     fn escribir(&mut self, d: u64, n: u8, v: u64) -> Option<()> {
-        apunta_escritura(&mut self.traza, d, n, v, 0);
+        apunta_escritura(&mut self.traza, self.m.cx.conv, d, n, v, 0);
         self.m.escribe(d, n, v);
         Some(())
     }
@@ -1955,7 +1980,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         som: FxHashMap::default(), leidas: vec![], camino: vec![], saltos: vec![], pasadas: FxHashSet::default(), reg: vec![], fuera: false, pasos: 0, ip: 0, traza: None, forzada: None, pasa: pasa(c),
     };
     // Dirección del canario y palabra en la que está.
-    let canario = conv.canario.map(|(_, d)| mapa.hilo + d).or_else(|| p.canario_global().map(|c| match c { Canario::Dato(d) => d, Canario::Ranura(r) => mapa.importadas.wrapping_add(r) & masc(conv.ptr) }));
+    let canario = conv.canario.map(|(_, d)| mapa.hilo.wrapping_add(d) & masc(conv.ptr)).or_else(|| p.canario_global().map(|c| match c { Canario::Dato(d) => d, Canario::Ranura(r) => mapa.importadas.wrapping_add(r) & masc(conv.ptr) }));
     o.or.canario = canario.unwrap_or(0) & !7;
     let mut r = Resultado { dudas: dudas(f), ..Default::default() };
     r.dudas.extend(incoherencias(f, c));
@@ -1997,8 +2022,9 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         let fijas: FxHashMap<u64, u64> = en.fijas.iter().filter_map(|(c, v)| if let Celda::Mem(d) = c { Some((*d, *v)) } else { None }).collect();
         let nueva = || Mem { cx: &cx, en: &en, fijas: &fijas, pal: FxHashMap::default(), huella: 0, relleno: 0 };
         let mut m1 = nueva();
-        let args: Vec<u64> = ps.iter().map(|(l, _)| match *l {
-            Lugar::Pila(d) => m1.lee(mapa.pila.wrapping_add_signed(d), 8),
+        let args: Vec<u64> = ps.iter().map(|(l, w)| match *l {
+            // En el orden mayor, un parámetro de un solo hueco no está al principio de los 8 bytes.
+            Lugar::Pila(d) => m1.lee(mapa.pila.wrapping_add_signed(d), if conv.mayor() && *w <= 32 { conv.hueco as u8 } else { 8 }),
             l => ini[conv.registro(l).0 as usize],
         }).collect();
         let mut regs = ini;
@@ -2049,7 +2075,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         if mal.is_none() {
             mal = match (fin1, &fin2) {
                 (Fin1::Vuelve, FinC::Retorna(v)) => match (f.ret, v) {
-                    (Ret::Entero(w), Some(v)) if *v != devuelto(conv, &regs) & masc(w) => Some(format!("devuelve {v:x} y era {:x}", devuelto(conv, &regs) & masc(w))),
+                    (Ret::Entero(w), Some(v)) if *v != devuelto(conv, &regs, w) => Some(format!("devuelve {v:x} y era {:x}", devuelto(conv, &regs, w))),
                     (Ret::Flotante(w), Some(v)) if conv.flot.is_none() => {
                         let (st, va) = ((regs[Reg::st(0, false).0 as usize], regs[Reg::st(0, true).0 as usize]), ampliado(*v, w));
                         (st != va).then(|| format!("devuelve {va:x?} y era {st:x?}"))
@@ -2194,13 +2220,14 @@ fn pasados(conv: &Convenio, args: Option<&Vec<(bool, u8)>>, r: &Registro) -> Vec
     }).collect()
 }
 /// Resultado entero completo.
-fn devuelto(conv: &Convenio, r: &Banco) -> u64 {
+fn devuelto(conv: &Convenio, r: &Banco, w: u8) -> u64 {
     let (e, s) = (r[conv.ent.0 as usize], r[conv.seg.0 as usize]);
-    if conv.ptr == 32 { e & masc(32) | s << 32 } else { e }
+    let v = if conv.ptr != 32 { e } else if conv.mayor() && w > 32 { e << 32 | s & masc(32) } else { e & masc(32) | s << 32 };
+    v & masc(w)
 }
 fn observable(f: &Func, conv: &Convenio, r: &Banco) -> (u64, u64) {
     match f.ret {
-        Ret::Entero(w) => (devuelto(conv, r) & masc(w), 0),
+        Ret::Entero(w) => (devuelto(conv, r, w), 0),
         Ret::Par => (r[conv.ent.0 as usize], r[conv.seg.0 as usize]),
         Ret::ParFlot => (r[conv.flot.unwrap_or(conv.ent).0 as usize], r[conv.segundo(f.ret).0 as usize]),
         Ret::Real80 => (r[Reg::st(0, false).0 as usize], r[Reg::st(0, true).0 as usize]),
@@ -2694,6 +2721,13 @@ fn constantes(i: &Instr, arq: Arq) -> Vec<u64> {
         Instr::Fija(_, w, _) if matches!(arq, Arq::Mips(_)) => match w >> 26 {
             8..=11 | 0x18 | 0x19 => pon(*w as i16 as u64),
             12..=14 => pon((w & 0xffff) as u64),
+            15 => pon((w << 16) as i32 as u64),
+            _ => {}
+        },
+        // ADDI, ADDIS, comparaciones, y operaciones lógicas y aritméticas con inmediato.
+        Instr::Fija(_, w, _) if matches!(arq, Arq::Ppc(_)) => match w >> 26 {
+            7 | 8 | 11..=14 => pon(*w as i16 as u64),
+            10 | 24 | 26 | 28 => pon((w & 0xffff) as u64),
             15 => pon((w << 16) as i32 as u64),
             _ => {}
         },
