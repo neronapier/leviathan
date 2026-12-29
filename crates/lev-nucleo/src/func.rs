@@ -2944,6 +2944,10 @@ impl Func {
         // Al cambiar de ventana, SPARC repone siempre los registros de argumentos.
         let ventana = matches!(self.conv.arq, Arq::Sparc(_));
         let repone = |v: &[(bool, u8)]| !ventana && hay(v) && v.iter().all(|x| x.1 == 0 || x.1 & REPUESTO != 0);
+        // Aunque lo pida quien llama, tiene que ser suyo: lo ha repuesto o lo usa para algo más que volver. Si no, quien llama
+        // recoge lo que ya había ahí antes.
+        let usadas = if exigido.is_some() && !(pe.is_empty() && pf.is_empty()) { self.usados_con(&|e| e.usa(), &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() }) } else { FxHashSet::default() };
+        let cabe = |v: &[(bool, u8)], r: Option<Reg>| v.iter().any(|x| !x.0 && x.1 != 0) && (!ventana && v.iter().any(|x| x.1 & !INTACTO != 0) || r.is_some_and(|r| usadas.contains(&Nodo::Reg(r))));
         let (en, fl) = (vale(self, |x| x.0, self.conv.ent) || repone(&pe), self.conv.flot.is_some_and(|r| vale(self, |x| x.1, r)) || repone(&pf));
         if !m68k { self.pisa_real = self.pisa_real(false) }
         let segs: Vec<Id> = self.b.iter().filter_map(|b| if let FinB::Retorna { seg, .. } = b.fin { Some(seg) } else { None }).collect();
@@ -2955,7 +2959,7 @@ impl Func {
         // a propósito (una constante) o sale de convertir el valor de XMM0.
         let flotante = match exigido {
             // Alguna salida tiene que dejar algo en XMM0.
-            Some(x) => matches!(x, Ret::Flotante(_) | Ret::ParFlot) && (rs.iter().any(|x| self.trae_algo(x.1, self.conv.flot)) || pf.iter().any(|x| !x.0 && x.1 != 0)),
+            Some(x) => matches!(x, Ret::Flotante(_) | Ret::ParFlot) && (rs.iter().any(|x| self.trae_algo(x.1, self.conv.flot)) || cabe(&pf, self.conv.flot)),
             // Copiar estructuras o poner ceros también pasa por XMM0: hace falta una señal de cálculo.
             None => fl && (repone(&pf) || rs.iter().any(|x| self.de_flotante(x.1))) && !(en && rs.iter().any(|x| self.g.constante(x.0).is_some() || x.0 != x.1 && self.depende(x.0, x.1))),
         };
@@ -2982,7 +2986,7 @@ impl Func {
             Ret::Flotante(if rs.iter().all(|x| real(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
         } else if exigido == Some(Ret::Par) && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
             if mitad { Ret::Entero(64) } else { Ret::Par }
-        } else if en || matches!(exigido, Some(Ret::Entero(_))) && (rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) || pe.iter().any(|x| !x.0 && x.1 != 0)) {
+        } else if en || matches!(exigido, Some(Ret::Entero(_))) && (rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) || cabe(&pe, Some(self.conv.ent))) {
             // Con que en un camino los bits altos sean lo que dejó una llamada, quien llama no puede contar con ellos.
             let sucios = self.sucios();
             let w = if mitad || self.conv.corto == Corto::Signo { 64 } else { rs.iter().map(|x| self.definidos(x.0, true, &sucios, &mut FxHashMap::default())).filter(|w| *w >= 8).min().unwrap_or(64) };

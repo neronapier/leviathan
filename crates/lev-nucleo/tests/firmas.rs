@@ -241,3 +241,22 @@ fn no_se_sabe_si_devuelve_el_parametro_que_no_toca() {
     let p = arm64(&[&[PONE, RET], &[ABRE, bl(3, 0), CIERRA, RET]], None);
     assert!(duda(&p, 0).1 && duda(&p, 1).1, "{}", duda(&p, 1).2);
 }
+/// Que quien llama lea XMM0 no convierte en resultado lo que ya había ahí: `f0` ni lo repone ni lo usa.
+#[test]
+fn lo_que_no_es_suyo_no_se_devuelve_aunque_lo_pidan() {
+    let mut a = CodeAssembler::new(64).unwrap();
+    let (mut f0, mut f1, mut l) = (a.create_label(), a.create_label(), a.create_label());
+    a.set_label(&mut f0).unwrap();
+    a.test(edi, edi).unwrap(); a.je(l).unwrap();
+    a.sub(rsp, 8).unwrap(); a.call(rsi).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap();
+    a.set_label(&mut l).unwrap();
+    a.ret().unwrap();
+    a.set_label(&mut f1).unwrap();
+    a.sub(rsp, 8).unwrap(); a.call(f0).unwrap(); a.mulsd(xmm0, xmm0).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap();
+    let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
+    let dirs = vec![r.label_ip(&f0).unwrap(), r.label_ip(&f1).unwrap()];
+    let p = Prog { cod: r.inner.code_buffer, dirs, firmas: Default::default(), exigidos: Default::default(), conv: &SYSV, exportada: None };
+    estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    let (f, c) = texto(&p, 0);
+    assert!(f.ret == Ret::Nada && f.parametros().iter().all(|x| !matches!(x.0, Lugar::Flotante(_))), "{:?} {c}", f.ret);
+}
