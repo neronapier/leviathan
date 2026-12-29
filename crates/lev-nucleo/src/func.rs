@@ -3661,6 +3661,13 @@ impl Func {
             }
             let Some((x, casos, muestra)) = hallado else {
                     if viejo.is_none() && self.tiene_tabla(v, &defs, e) {
+                        // Con la pila como al entrar, y si ni suponiendo dónde acaba es la tabla de un `switch`, lo que se lee
+                        // son punteros a función.
+                        let final_ = matches!(self.b[b].fin, FinB::Indirecto { sp, .. } if pila(&self.g, sp) == Some(0));
+                        if final_ && tablas.abiertas.contains(&salto) && self.es_puntero_leido(v, &defs) {
+                            nuevas |= tablas.finales.insert(salto);
+                            continue;
+                        }
                         pendientes.push(self.b[b].fin_dir);
                     }
                     if viejo.is_some() {
@@ -4197,6 +4204,19 @@ impl Func {
         };
         visto.remove(&i);
         r.filter(|x: &BTreeSet<u64>| x.len() <= MAX)
+    }
+    /// ¿Es una palabra leída tal cual, sin cuentas?
+    fn es_puntero_leido(&self, v: Id, defs: &FxHashMap<u32, (Id, u8)>) -> bool {
+        let mut i = v;
+        loop {
+            i = match self.g.n(i) {
+                Nodo::Tmp(t) => return defs.get(&t).is_some_and(|d| d.1 == self.conv.ptr),
+                Nodo::Un(U::Zext | U::Trunc, x) => x,
+                // El bit que elige el modo en ARM, o los que PowerPC y RISC-V no miran.
+                Nodo::Bin(B::And, x, k) if self.g.constante(k).is_some_and(|k| !k & masc(self.conv.ptr) < 4) => x,
+                _ => return false,
+            }
+        }
     }
     /// ¿El destino sale de memoria constante?
     fn tiene_tabla(&self, v: Id, defs: &FxHashMap<u32, (Id, u8)>, e: &dyn Entorno) -> bool {

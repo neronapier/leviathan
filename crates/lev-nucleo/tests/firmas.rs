@@ -312,3 +312,11 @@ fn quien_devuelve_una_estructura_no_devuelve_edx() {
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Entero(32), "{c}");
 }
+/// `(*tabla[i].f)(x)` como última acción: la tabla es de punteros a función, no de los casos de un `switch`.
+#[test]
+fn llamada_final_por_una_tabla_de_funciones() {
+    // movz x9, #0x40, lsl #16; add x9, x9, #0x18; ldr x10, [x9, x0, lsl #3]; mov x0, x1; br x10; nop
+    let p = arm64(&[&[0xd2a00809, 0x91006129, 0xf860792a, 0xaa0103e0, 0xd61f0140, 0xd503201f], &[0x400028, 0, 0x400030, 0], &[0x8b000000, RET], &[0xcb0003e0, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert!(!f.dudas.contains(SALTO_ABIERTO) && !c.contains("trap"), "{:?}\n{c}", f.dudas);
+}
