@@ -132,6 +132,14 @@ fn codigo_sin_formato() {
     h.state_mut().preguntar_bruto(f);
     h.run_steps(4);
     capturar(&mut h, "bruto");
+    // La última de la lista se puede elegir, y se vuelve a la primera.
+    for (de, a) in [("x86-64", "PowerPC de 64 bits"), ("PowerPC de 64 bits", "x86-64")] {
+        h.get_by_value(de).click();
+        h.run_steps(4);
+        capturar(&mut h, "bruto_lista");
+        h.get_by_label(a).click();
+        h.run_steps(4);
+    }
     h.get_by_label("Analizar").click();
     esperar(&mut h);
     h.get_by_label("Código máquina sin formato");

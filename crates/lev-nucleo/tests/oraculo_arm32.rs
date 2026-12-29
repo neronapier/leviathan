@@ -418,6 +418,38 @@ fn semantica_igual_al_oraculo() {
             bloques += 1;
         }
     }
+    // Seguidas de A32 con la misma condición que mueven la pila, y bloques IT iguales.
+    for i in 0..600u64 {
+        let (z, cond) = (mez(i ^ 0x2929), (i % 14) as u32);
+        let mueve = |z: u64, t: bool| match (z % 3, t) {
+            (0, false) => (0x028d_d000 | (z >> 8) as u32 & 0x3f, 4),
+            (1, false) => (0x08bd_0000 | (z >> 8) as u32 & 0x1fff | 1, 4),
+            (_, false) => (0x0cbd_0b00 | ((z >> 8) as u32 & 7) << 12 | 2 * ((z >> 16) as u32 % 4 + 1), 4),
+            (0, true) => (0xb000 | (z >> 8) as u32 & 0x3f, 2),
+            (1, true) => (0xbc00 | (z >> 8) as u32 & 0xff | 1, 2),
+            (_, true) => (0xecbd_0b00 | ((z >> 8) as u32 & 7) << 12 | 2 * ((z >> 16) as u32 % 4 + 1), 4),
+        };
+        let t = i & 1 == 1;
+        let n = 2 + z as usize % 2;
+        let mut ps: Vec<_> = (0..n).map(|k| mueve(mez(z ^ k as u64), t)).collect();
+        if t {
+            let m = (0..n - 1).fold(0, |m, k| m | (cond & 1) << (3 - k)) | 1 << (4 - n);
+            ps.insert(0, (0xbf00 | cond << 4 | m, 2));
+        } else {
+            ps.iter_mut().for_each(|p| p.0 |= cond << 28);
+        }
+        let c = Cod { thumb: t, ps };
+        assert!(traduce(&c).is_ok(), "{:08x?}", c.ps);
+        formas.entry((12, i as u32)).or_default().push(c);
+    }
+    // Llamadas hechas con `mov lr, pc` y un salto.
+    for i in 0..200u64 {
+        let z = mez(i ^ 0x3131);
+        let q = match i % 4 { 0 => 0xea00_0000 | (z >> 8) as u32 & 0xff_ffff, 1 => 0xe12f_ff10 | z as u32 % 13, 2 => 0xe1a0_f000 | z as u32 % 13, _ => 0xe590_f000 | (z as u32 % 13) << 16 | (z >> 8) as u32 & 0xffc };
+        let c = Cod { thumb: false, ps: vec![(0xe1a0_e00f, 4), (q, 4)] };
+        assert!(traduce(&c).is_ok(), "{q:08x}");
+        formas.entry((13, i as u32)).or_default().push(c);
+    }
     println!("{} formas, {reales} de ellas en los binarios", formas.len());
     let lista: Vec<_> = formas.iter().flat_map(|(k, v)| v.iter().map(|c| (*k, c))).collect();
     let huecos: Vec<_> = huecos.values().map(|x| &x.1).collect();

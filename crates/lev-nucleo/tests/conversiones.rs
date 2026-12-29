@@ -12,10 +12,10 @@ impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> { self.0.get(d.checked_sub(BASE)? as usize..).filter(|c| !c.is_empty()) }
     fn es_funcion(&self, d: u64) -> bool { d == BASE || d == INTERNA }
     fn firma(&self, d: u64) -> Option<Firma> {
-        (d == INTERNA).then(|| Firma { nombre: "interna".into(), params: vec![], ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0 })
+        (d == INTERNA).then(|| Firma { nombre: "interna".into(), params: vec![], ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
     }
     fn importada(&self, d: u64) -> Option<Firma> {
-        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: self.2, no_vuelve: false, modifica: None, limpia: 0 })
+        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: self.2, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
     }
     fn constante(&self, _: u64, _: u8) -> Option<u64> { None }
     fn convenio(&self) -> &'static Convenio { &SYSV }
@@ -101,7 +101,7 @@ fn el_tipo_de_una_ayuda_es_el_del_preludio() {
 #[test]
 fn las_etiquetas_de_un_natural_estrecho_no_llevan_signo() {
     let e = E::Mem(Ty::N(8), bx(E::Var("p".into(), Ty::N(64))));
-    let c = FuncionC { nombre: "f".into(), ret: None, par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("p".into(), Ty::N(64))], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Conmuta(e, vec![(vec![158], vec![S::Rompe])], vec![])] };
+    let c = FuncionC { nombre: "f".into(), varios: None, ret: None, par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("p".into(), Ty::N(64))], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Conmuta(e, vec![(vec![158], vec![S::Rompe])], vec![])] };
     assert!(c.escribir().contains("case 158:"), "{}", c.escribir());
 }
 #[test]
@@ -119,7 +119,7 @@ fn lo_que_c_no_define_no_equivale_a_detenerse() {
 #[test]
 fn sumar_un_bit_es_cambiarlo() {
     let v = || bx(E::Var("v".into(), Ty::Bool));
-    let c = FuncionC { nombre: "f".into(), ret: Some(Ty::Bool), par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("v".into(), Ty::Bool)], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(E::Bin(B::Add, Ty::Bool, v(), bx(E::Num(1, Ty::Bool)))))] };
+    let c = FuncionC { nombre: "f".into(), varios: None, ret: Some(Ty::Bool), par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("v".into(), Ty::Bool)], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(E::Bin(B::Add, Ty::Bool, v(), bx(E::Num(1, Ty::Bool)))))] };
     assert!(c.escribir().contains("v != true"), "{}", c.escribir());
 }
 /// Si se recoge un `double` de una función que declara un entero, la llamada se escribe con una conversión de la función
@@ -205,4 +205,22 @@ fn un_int_devuelto_y_guardado_en_64_bits() {
     });
     let r = comparar(&p, BASE, &f, &c, 200);
     assert!(r.dif.is_none(), "{:?}\n{}", r.dif, c.escribir());
+}
+/// El original mira un bit de lo que devuelve la llamada; `_Bool r = f()` guardaría si es distinto de cero.
+#[test]
+fn un_bit_del_resultado_no_es_si_es_distinto_de_cero() {
+    let (p, f, c) = monta(vec![], |a| {
+        let mut no = a.create_label();
+        a.sub(rsp, 8).unwrap();
+        a.call(INTERNA).unwrap();
+        a.add(rsp, 8).unwrap();
+        a.bt(eax, 0).unwrap();
+        a.jnc(no).unwrap();
+        a.mov(eax, 7).unwrap();
+        a.ret().unwrap();
+        a.set_label(&mut no).unwrap();
+        a.mov(eax, 9).unwrap();
+        a.ret().unwrap();
+    });
+    assert!(n2(&p, &f, &c), "{:?}\n{}", comparar(&p, BASE, &f, &c, 400).dif, c.escribir());
 }

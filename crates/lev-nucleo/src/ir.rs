@@ -39,18 +39,20 @@ impl Reg {
         Reg(64 + 2 * n + alta as u8)
     }
     /// ARM64: x0-x30; el 31 es SP. Comparten números con YMM: nunca coinciden en un programa. Las banderas N, Z, C y V son SF, ZF, CF y OF.
-    pub fn x(n: u8) -> Reg {
+    pub const fn x(n: u8) -> Reg {
         Reg(64 + n)
     }
     pub const SP: Reg = Reg(95);
     /// ARM64: mitad baja o alta de v0-v31.
-    pub fn v(n: u8, alta: bool) -> Reg {
+    pub const fn v(n: u8, alta: bool) -> Reg {
         Reg(96 + 2 * n + alta as u8)
     }
     /// ARM64: base del bloque del hilo y monitor exclusivo (dirección y bytes; 0 = abierto).
     pub const TPIDR: Reg = Reg(192);
     pub const MON_DIR: Reg = Reg(193);
     pub const MON_TAM: Reg = Reg(194);
+    /// Go: dirección de los argumentos (y resultados) que van en la pila, como si fuera un parámetro más. No es un registro.
+    pub const MARCO: Reg = Reg(195);
     /// x87: significando (`exp` = false) o signo y exponente de ST(n), contado desde la cima.
     pub fn st(n: u8, exp: bool) -> Reg {
         Reg(160 + 8 * exp as u8 + n)

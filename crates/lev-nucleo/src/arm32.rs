@@ -1,7 +1,9 @@
 //! Semántica de ARM de 32 bits (A32 y Thumb-2, hasta ARMv7 con división, VFPv4 y NEON). Decodificador propio.
 //!
 //! El bit 0 de toda dirección de código indica Thumb, como en BX: en `dir`, en los destinos y en LR.
-//! Un bloque IT se traduce entero, como una sola instrucción con partes: a mitad de él no se puede saltar.
+//! Un bloque IT se traduce entero, como una sola instrucción con partes: a mitad de él no se puede saltar. También
+//! las seguidas con la misma condición que mueven la pila (`addeq sp, sp, #16; popeq {r11, pc}`): por separado, tras
+//! la primera no se sabría dónde queda. Y `mov lr, pc` con el salto que le sigue, que es una llamada.
 //!
 //! Registros: r0-r14 son `Reg::x`, con la mitad alta a cero (SP es `Reg::x(13)`); d0-d31, `d`; las
 //! banderas N, Z, C y V son SF, ZF, CF y OF; GE y las banderas de FPSCR, `ge` y `fcc`.
@@ -668,10 +670,28 @@ fn es_it(h: u32) -> Option<(u32, u32)> {
     (h >> 8 == 0xbf && h & 15 != 0).then_some((h >> 4 & 15, h & 15))
 }
 
+/// ¿Es `add sp, sp, #n`, `pop` o `vpop` de A32 con condición, sin saltar?
+fn mueve_pila(p: u32) -> bool {
+    p >> 28 < 14 && (p & 0x0fff_f000 == 0x028d_d000 || p & 0x0fff_8000 == 0x08bd_0000 || p & 0x0fbf_0e00 == 0x0cbd_0a00)
+}
+/// `mov lr, pc` deja la dirección que sigue al salto de detrás (`b`, `bx r`, `mov pc, r` o `ldr pc, …`): es una llamada.
+fn llama_a_mano(p: u32, q: u32) -> bool {
+    p == 0xe1a0_e00f && (q >> 24 == 0xea || q & 0xffff_fff0 == 0xe12f_ff10 || q & 0xffff_fff0 == 0xe1a0_f000 || q & 0xfc10_f000 == 0xe410_f000) && q & 0x0fff_ffff != 0x012f_ff1e
+}
 /// Bytes de la instrucción (o del bloque IT entero) que empieza en `bytes`; `None` si están incompletos.
 pub fn largo(dir: u64, bytes: &[u8]) -> Option<u8> {
     if dir & 1 == 0 {
-        return (bytes.len() >= 4).then_some(4);
+        let p = |k: usize| bytes.get(4 * k..4 * k + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let mut n = 1;
+        let mut esta = p(0)?;
+        if p(1).is_some_and(|q| llama_a_mano(esta, q)) {
+            return Some(8);
+        }
+        while let Some(q) = p(n).filter(|q| n < 4 && mueve_pila(esta) && q >> 28 == esta >> 28) {
+            esta = q;
+            n += 1;
+        }
+        return Some(4 * n as u8);
     }
     let (h, mut n) = palabra_t(bytes, 0)?;
     if n == 2 {
@@ -684,17 +704,39 @@ pub fn largo(dir: u64, bytes: &[u8]) -> Option<u8> {
     Some(n as u8)
 }
 
+/// Primera parte de varias instrucciones con una sola condición: si no se cumple, se saltan todas.
+fn entrada(g: &mut Grafo, pasos: &mut Vec<Paso>, cond: u32, dir: u64, sigue: u64) {
+    let mut a = A { t: T::nueva(g, dir & 0xffff_fffe, 0), thumb: false, en_it: false, aqui: 0, largo: 0, fin: None };
+    let c = a.condicion(cond);
+    pasos.push(Paso { efectos: vec![], regs: vec![], fin: Fin::Rama { c, si: Destino(dir & 0xffff_ffff, 1), no: Destino(sigue & 0xffff_ffff, 0) } });
+}
+/// ¿Alguna del bloque, sin ser la última, mueve la pila (`add sp, #n`, `pop` o `vpop`), y todas esas dejan las banderas?
+fn it_pila(b: &[u8], cuantas: u32) -> bool {
+    let (mut i, mut hay) = (2, false);
+    for _ in 1..cuantas {
+        let Some((p, n)) = palabra_t(b, i) else { return false };
+        let mueve = if n == 2 { p >> 7 == 0x160 || p >> 8 == 0xbc } else { matches!(p & 0xffff_8000, 0xf10d_0000 | 0xe8bd_0000) && (p >> 16 == 0xe8bd || p >> 8 & 15 == 13) || p & 0xffbf_0e00 == 0xecbd_0a00 };
+        // CMP, CMN y TST de 16 bits cambian las banderas aun dentro del bloque, y las largas, si llevan S.
+        if !mueve && (n == 4 || p >> 11 == 5 || matches!(p >> 6, 0x108 | 0x10a | 0x10b) || p >> 8 == 0x45) {
+            return false;
+        }
+        hay |= mueve;
+        i += n;
+    }
+    hay
+}
+
 /// Traduce la instrucción de `bytes`, que está en `dir` (bit 0 a uno: Thumb).
 pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8]) -> R<Vec<Paso>> {
     let total = largo(dir, bytes).ok_or(NoSoportada(0, "instrucción incompleta"))? as u64;
     let base = dir & 0xffff_fffe;
     let (mut pasos, mut fundida) = (vec![], false);
-    let mut una = |g: &mut Grafo, pasos: &mut Vec<Paso>, aqui: u64, p: u32, largo: u64, cond: Option<u32>, sigue: Option<()>| -> R<()> {
+    let mut una = |g: &mut Grafo, pasos: &mut Vec<Paso>, aqui: u64, p: u32, largo: u64, cond: Option<u32>, sigue: Option<()>, dentro: bool| -> R<()> {
         let thumb = dir & 1 == 1;
         let mut a = A { t: T::nueva(g, aqui, p), thumb, en_it: cond.is_some(), aqui, largo, fin: None };
         let propia = if !thumb { a.a32()? } else if largo == 4 { a.t32()? } else { a.t16()? };
         let cond = cond.or(propia).filter(|c| *c < 14);
-        let c = cond.map(|c| a.condicion(c));
+        let c = cond.filter(|_| !dentro).map(|c| a.condicion(c));
         fundida |= a.t.fundida;
         let (ef, regs, fin) = (a.t.ef, a.t.regs, a.fin);
         // El siguiente dentro del bloque es la parte que se añadirá después.
@@ -711,7 +753,26 @@ pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8]) -> R<Vec<Paso>> {
             return Err(NoSoportada(0, "dirección sin alinear"));
         }
         let p = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        una(g, &mut pasos, base, p, 4, None, None)?;
+        if total == 4 {
+            una(g, &mut pasos, base, p, 4, None, None, false)?;
+        } else if p == 0xe1a0_e00f {
+            let q = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+            una(g, &mut pasos, base + 4, q, 4, None, None, true)?;
+            let vuelve = (base + 8) & 0xffff_ffff;
+            let lr = g.k(vuelve, 64);
+            if let Some(u) = pasos.last_mut() {
+                let a = match u.fin { Fin::Sigue(d) => g.k(d.0, 64), Fin::Indirecto(a) | Fin::RetornaA(a) => a, _ => return Err(NoSoportada(q, "salto tras MOV LR, PC")) };
+                u.regs.retain(|x| x.0 != Reg::x(14));
+                u.regs.push((Reg::x(14), lr));
+                u.fin = Fin::Llama { a, vuelve };
+            }
+        } else {
+            entrada(g, &mut pasos, p >> 28, dir, base + total);
+            for k in (0..total).step_by(4) {
+                let b = &bytes[k as usize..];
+                una(g, &mut pasos, base + k, u32::from_le_bytes([b[0], b[1], b[2], b[3]]), 4, None, (k + 4 < total).then_some(()), true)?;
+            }
+        }
     } else {
         let falta = NoSoportada(0, "instrucción incompleta");
         let (p, n) = palabra_t(bytes, 0).ok_or(falta)?;
@@ -721,12 +782,18 @@ pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8]) -> R<Vec<Paso>> {
                 return Err(NoSoportada(p, "bloque IT sin definir"));
             }
             let mut i = 2;
+            // Con una sola condición, y si solo la última puede cambiar las banderas, se salta por encima de todas.
+            let solo = c < 14 && (0..cuantas - 1).all(|j| m >> (3 - j) & 1 == c & 1);
+            let solo = solo && cuantas > 1 && it_pila(bytes, cuantas);
+            if solo {
+                entrada(g, &mut pasos, c, dir, base + total | 1);
+            }
             for j in 0..cuantas {
                 let (q, n) = palabra_t(bytes, i).ok_or(falta)?;
                 // El bit bajo de la condición de cada una está en la máscara.
                 let cj = if j == 0 { c } else { c & 14 | m >> (4 - j) & 1 };
                 let ultima = j + 1 == cuantas;
-                una(g, &mut pasos, base + i as u64, q, n as u64, Some(cj), (!ultima).then_some(()))?;
+                una(g, &mut pasos, base + i as u64, q, n as u64, Some(cj), (!ultima).then_some(()), solo)?;
                 let salta = pasos.last().is_some_and(|p| !matches!(p.fin, Fin::Sigue(_)));
                 if salta && !ultima {
                     return Err(NoSoportada(q, "salto dentro de un bloque IT"));
@@ -734,11 +801,22 @@ pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8]) -> R<Vec<Paso>> {
                 i += n;
             }
         } else {
-            una(g, &mut pasos, base, p, n as u64, None, None)?;
+            una(g, &mut pasos, base, p, n as u64, None, None, false)?;
         }
     }
     if fundida && !cfg!(feature = "ampliado") {
         return Err(NoSoportada(0, "producto y suma fundidos: exige la característica «ampliado»"));
     }
     Ok(pasos)
+}
+/// Inmediato de doce bits de las operaciones de Thumb-2.
+pub(crate) fn expande(i: u32) -> u32 {
+    let b = i & 0xff;
+    match i >> 8 {
+        0 => b,
+        1 => b << 16 | b,
+        2 => b << 24 | b << 8,
+        3 => b * 0x0101_0101,
+        _ => (0x80 | b).rotate_right(i >> 7),
+    }
 }

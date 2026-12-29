@@ -12,6 +12,22 @@ pub fn u32(b: &[u8], p: usize) -> Option<u32> {
 pub fn u64(b: &[u8], p: usize) -> Option<u64> {
     arr(b, p).map(u64::from_le_bytes)
 }
+/// Lecturas en el orden de bytes del archivo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Orden {
+    pub mayor: bool,
+}
+impl Orden {
+    pub fn u16(self, b: &[u8], p: usize) -> Option<u16> {
+        u16(b, p).map(|v| if self.mayor { v.swap_bytes() } else { v })
+    }
+    pub fn u32(self, b: &[u8], p: usize) -> Option<u32> {
+        u32(b, p).map(|v| if self.mayor { v.swap_bytes() } else { v })
+    }
+    pub fn u64(self, b: &[u8], p: usize) -> Option<u64> {
+        u64(b, p).map(|v| if self.mayor { v.swap_bytes() } else { v })
+    }
+}
 /// Trozo `[p, p+n)` recortado al final de los datos.
 pub fn trozo(b: &[u8], p: u64, n: u64) -> &[u8] {
     let ini = usize::try_from(p).unwrap_or(usize::MAX).min(b.len());

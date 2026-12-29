@@ -1,5 +1,6 @@
 //! Cadenas de texto en las regiones de datos.
 
+use crate::lectura::Orden;
 use crate::modelo::*;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
@@ -17,7 +18,7 @@ pub fn buscar(b: &Binario) -> Vec<Cadena> {
             let mut v = vec![];
             en_c(r, *p, &mut v);
             if utf16 {
-                anchas(r, *p, &mut v);
+                anchas(r, b.orden(), *p, &mut v);
             }
             v
         })
@@ -65,10 +66,10 @@ fn en_c(r: &Region, desde: usize, v: &mut Vec<Cadena>) {
 }
 
 /// UTF-16 terminado en cero, alineado a dos bytes.
-fn anchas(r: &Region, desde: usize, v: &mut Vec<Cadena>) {
+fn anchas(r: &Region, o: Orden, desde: usize, v: &mut Vec<Cadena>) {
     let d = &r.datos;
     let fin = (desde + TROZO).min(d.len());
-    let u = |p: usize| crate::lectura::u16(d, p);
+    let u = |p: usize| o.u16(d, p);
     let valida = |c: u16| (0x20..0x7f).contains(&c) || matches!(c, 9 | 10 | 13) || (0xa0..0x2000).contains(&c) || (0x3000..0xd7a4).contains(&c);
     let mut p = desde;
     if desde >= 2 {
@@ -99,7 +100,8 @@ fn anchas(r: &Region, desde: usize, v: &mut Vec<Cadena>) {
 /// Pares (puntero, longitud) en datos: así guardan sus textos constantes Rust, Go y Swift.
 fn con_longitud(b: &Binario, regiones: &[&Region]) -> Vec<Cadena> {
     let n = b.arquitectura.bytes_puntero();
-    let leer = |d: &[u8], p: usize| if n == 8 { crate::lectura::u64(d, p) } else { crate::lectura::u32(d, p).map(u64::from) };
+    let o = b.orden();
+    let leer = |d: &[u8], p: usize| if n == 8 { o.u64(d, p) } else { o.u32(d, p).map(u64::from) };
     let pares: FxHashSet<(u64, u64)> = regiones
         .par_iter()
         .flat_map_iter(|r| {

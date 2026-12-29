@@ -113,5 +113,5 @@ pub fn al_azar(k: u64, bucle: bool) -> FuncionC {
     let ret = g.ty();
     let e = g.exp(3);
     cuerpo.push(S::Retorna(Some(e)));
-    FuncionC { nombre: format!("f{k}"), ret: Some(ret), par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params, vars, marco: None, registros: vec![], punteros: vec![], cuerpo }
+    FuncionC { nombre: format!("f{k}"), varios: None, ret: Some(ret), par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params, vars, marco: None, registros: vec![], punteros: vec![], cuerpo }
 }
