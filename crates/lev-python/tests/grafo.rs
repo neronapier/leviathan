@@ -47,7 +47,7 @@ const VERDAD: &str = "
 
 #[test]
 fn verdad_conocida() {
-    let f = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/programas/grafo/tienda.py");
+    let f = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/grafo/tienda.py");
     let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
     let casa = std::env::var("HOME").unwrap_or_default();
     let mut probadas = BTreeSet::new();

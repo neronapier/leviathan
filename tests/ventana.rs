@@ -192,6 +192,11 @@ fn otras_muestras() {
         h.state_mut().analizar(m.into(), &ctx);
         esperar(&mut h);
         capturar(&mut h, &format!("muestra{i}"));
+        h.key_press(eframe::egui::Key::X);
+        h.run_steps(3);
+        h.key_press(eframe::egui::Key::Space);
+        h.run_steps(4);
+        capturar(&mut h, &format!("muestra{i}_grafo"));
     }
 }
 

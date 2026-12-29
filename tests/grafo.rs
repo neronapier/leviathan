@@ -191,6 +191,9 @@ fn net_y_su_biblioteca_se_enlazan() {
         assert!(g.quien_llama(nativa(n)).iter().any(|u| u.quien == pagar), "{n}");
         assert!(g.camino(recibo, nativa(n)).is_none());
     }
-    // Lo que no está no se enlaza con nada.
-    assert_eq!(g.aristas.iter().filter(|a| a.que == Relacion::Enlaza).count(), 2);
+    // Lo que no está se queda en algo de fuera; código, solo el de esas dos.
+    let enlazadas: BTreeSet<u32> = g.aristas.iter().filter(|a| a.que == Relacion::Enlaza && g.nodos[a.a as usize].clase == Clase::Funcion).map(|a| a.a).collect();
+    assert_eq!(enlazadas, BTreeSet::from([nativa("cobrar"), nativa("caja_abrir")]));
+    let imprimir = gestionada("Caja.imprimir");
+    assert!(g.salen(imprimir).iter().all(|a| g.nodos[a.a as usize].clase == Clase::Importacion), "{:?}", g.salen(imprimir));
 }
