@@ -417,3 +417,15 @@ fn lo_elegido_por_la_condicion_del_salto_ya_se_sabe() {
     let (f, c) = texto(&p, 0);
     assert!(f.ret == Ret::Entero(32) && c.contains("114") && !c.contains("registro") && !c.contains("indefinido"), "{c}");
 }
+/// `return x != x ? NAN : x * x;`, con el NAN puesto a través de W0: que esa constante siga allí no la hace el resultado.
+#[test]
+fn la_constante_de_paso_de_un_real_no_es_un_entero_devuelto() {
+    // fcmp s0, s0; b.vs 1f; mov w0, #0x3f800000; fmul s0, s0, s0; ret; 1: mov w0, #0x7fc00000; fmov s0, w0; ret
+    let p = arm64(&[&[0x1e202000, 0x54000086, 0x52a7f000, 0x1e200800, RET, 0x52aff800, 0x1e270000, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    // Con un cero o un uno, en cambio, puede ser el resultado.
+    let p = arm64(&[&[0x1e202000, 0x54000086, 0x52800000, 0x1e200800, RET, 0x52800020, 0x1e270000, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert!(matches!(f.ret, Ret::Entero(_)), "{c}");
+}

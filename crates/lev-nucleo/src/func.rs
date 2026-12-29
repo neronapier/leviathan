@@ -3125,11 +3125,17 @@ impl Func {
         let exigido = exigido.filter(|x| *x != Ret::ParFlot || par_doble);
         // RAX sirve también de borrador, XMM0 rara vez: con ambos, entero solo si RAX se fijó
         // a propósito (una constante) o sale de convertir el valor de XMM0.
+        // Una página de datos o los bits altos de un real, que se cargan en el entero para llegar a otra cosa, dicen que es un borrador.
+        // Un solo bit no: puede ser el menor entero o una opción.
+        let borrador = rs.iter().any(|x| self.g.constante(x.0).is_some_and(|c| {
+            let v = signo(c, if c <= u32::MAX as u64 { 32 } else { 64 }).unsigned_abs();
+            v >= 1 << 16 && v & 0xfff == 0 && v.count_ones() > 1
+        }));
         let flotante = match exigido {
             // Alguna salida tiene que dejar algo en XMM0.
             Some(x) => matches!(x, Ret::Flotante(_) | Ret::ParFlot) && (rs.iter().any(|x| self.trae_algo(x.1, self.conv.flot)) || cabe(&pf, self.conv.flot)),
             // Copiar estructuras o poner ceros también pasa por XMM0: hace falta una señal de cálculo.
-            None => fl && (repone(&pf) || rs.iter().any(|x| self.de_flotante(x.1))) && !(en && rs.iter().any(|x| self.g.constante(x.0).is_some() || x.0 != x.1 && self.depende(x.0, x.1))),
+            None => fl && (repone(&pf) || rs.iter().any(|x| self.de_flotante(x.1))) && !(en && !borrador && rs.iter().any(|x| self.g.constante(x.0).is_some() || x.0 != x.1 && self.depende(x.0, x.1))),
         };
         let cortas: FxHashSet<u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| match &e.1 {
             Ef::Llamar { t, firma: Some(Firma { ret: Ret::Entero(32), .. }), .. } => Some(*t),
