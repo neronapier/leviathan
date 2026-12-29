@@ -2044,11 +2044,10 @@ impl Func {
         }
         false
     }
-    /// ¿El último argumento fijo es un texto constante sin ninguna conversión?
+    /// ¿El último argumento fijo es un texto constante que no pide ningún argumento?
     fn texto_sin_huecos(&self, e: &dyn Entorno, c: &Candidatos, fijos: usize) -> bool {
-        use crate::formato::{argumentos, cadena, Familia};
-        let texto = fijos.checked_sub(1).and_then(|k| c.ent.get(k)).and_then(|v| self.g.constante(*v)).and_then(|d| cadena(e, d));
-        texto.and_then(|t| argumentos(&t, Familia::Imprime)).is_some_and(|p| p.is_empty())
+        let texto = fijos.checked_sub(1).and_then(|k| c.ent.get(k)).and_then(|v| self.g.constante(*v)).and_then(|d| crate::formato::cadena(e, d));
+        texto.is_some_and(|t| crate::formato::sin_huecos(&t))
     }
     /// Los argumentos que pide el formato de una llamada variádica, si se conoce y se pueden escribir todos: cuántos
     /// registros enteros y reales, contando los fijos, y cuántos huecos de la pila. Dice también si es seguro.

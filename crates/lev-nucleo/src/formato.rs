@@ -35,6 +35,11 @@ pub fn cadena(e: &dyn Entorno, d: u64) -> Option<Vec<u8>> {
     }
     None
 }
+/// ¿Es solo texto corriente? Cada programa puede tener su lenguaje de formatos, con `$`, `@` o `{}` por huecos: cualquier
+/// signo que no sea de puntuación podría ser uno.
+pub fn sin_huecos(f: &[u8]) -> bool {
+    !f.is_empty() && f.iter().all(|c| c.is_ascii_alphanumeric() || *c >= 0x80 || b" \t\n.,:;'\"()-/!_".contains(c))
+}
 /// Los argumentos que consume, en orden. `None` si hay algo que no se entiende: entonces no se sabe nada.
 pub fn argumentos(f: &[u8], familia: Familia) -> Option<Vec<Pide>> {
     let (mut v, mut i) = (vec![], 0);
@@ -100,6 +105,11 @@ pub fn argumentos(f: &[u8], familia: Familia) -> Option<Vec<Pide>> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    #[test]
+    fn solo_el_texto_corriente_no_pide_nada() {
+        assert!(sin_huecos(b"FOREIGN KEY constraint failed"));
+        for t in ["$ must be a number.", "@ expected", "{} de {}", "%s", "", "#1", "~a"] { assert!(!sin_huecos(t.as_bytes()), "{t}") }
+    }
     #[test]
     fn cuenta_lo_que_consume_cada_conversion() {
         use Pide::*;
