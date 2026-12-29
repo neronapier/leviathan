@@ -96,15 +96,17 @@ impl Obra {
         let objetos = self.trabajo.join("target");
         let rutas = [(self.fuente.as_path(), "/leviathan"), (&casa, "/cargo"), (&objetos, "/target"), (&self.trabajo, "/trabajo")];
         let mut c = Command::new(cargo);
-        // Las opciones de quien lo genera no deben cambiar el resultado.
+        // Las opciones de quien lo genera no deben cambiar el resultado, ni las bibliotecas del cargo que ejecuta esto usarse
+        // con el rustc fijado.
         for (k, _) in std::env::vars_os() {
             let t = k.to_string_lossy();
-            if t.starts_with("CARGO_") && t != "CARGO_HOME" || t.starts_with("RUST") { c.env_remove(&k); }
+            if t.starts_with("CARGO_") && t != "CARGO_HOME" || t.starts_with("RUST") || t.ends_with("LIBRARY_PATH") { c.env_remove(&k); }
         }
         let bin = cargo.parent().context("cargo sin carpeta")?;
         let camino = std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())))?;
         c.current_dir(&self.fuente)
             .env("PATH", camino)
+            .env("RUSTC", bin.join("rustc"))
             .env("CARGO_TARGET_DIR", &objetos)
             .env("CARGO_INCREMENTAL", "0")
             .env("CARGO_PROFILE_RELEASE_STRIP", "symbols")

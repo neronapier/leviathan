@@ -1,7 +1,6 @@
 //! Linux: `tar.gz` para cualquier distribución y `.deb`, en x86-64 y ARM64.
 use crate::{Enlace, Obra, Pieza, herramientas, icono, tar_gz};
 use anyhow::{Result, ensure};
-use std::io::Read;
 
 /// glibc más antigua que se admite: la mínima de Rust. zig enlaza contra ella tenga lo que tenga este equipo.
 const GLIBC: (u32, u32) = (2, 17);
@@ -66,6 +65,7 @@ fn paquete_deb(o: &Obra, arq: &str, piezas: &[Pieza]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+    use std::io::Read;
     #[test]
     fn el_tar_se_lee_y_es_siempre_igual() {
         let p = [Pieza("bin/x".into(), b"hola".to_vec(), true), Pieza("bin/y".into(), vec![], false)];
