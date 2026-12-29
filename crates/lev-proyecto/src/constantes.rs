@@ -67,12 +67,19 @@ const TABLAS: &[Algoritmo] = &[
 fn formas(k: u64) -> impl Iterator<Item = u64> {
     [k, k.wrapping_neg()].into_iter().flat_map(|k| [k, k & 0xffff_ffff, k >> 32])
 }
+impl Algoritmo {
+    /// Cuáles de las suyas hay entre esas.
+    pub fn vistas(&self, ks: &[u64]) -> Vec<u64> {
+        let hay: BTreeSet<u64> = ks.iter().copied().flat_map(formas).collect();
+        self.constantes.iter().copied().filter(|c| esta(&hay, *c)).collect()
+    }
+}
+/// Una de 64 bits puede estar también en dos mitades.
+fn esta(hay: &BTreeSet<u64>, c: u64) -> bool { hay.contains(&c) || c >> 32 != 0 && hay.contains(&(c >> 32)) && hay.contains(&(c & 0xffff_ffff)) }
 /// Los que delatan unas constantes, cada uno una vez y por lo primero que se le ve.
 pub fn en_valores(ks: impl IntoIterator<Item = u64>) -> Vec<&'static Algoritmo> {
     let hay: BTreeSet<u64> = ks.into_iter().flat_map(formas).collect();
-    // Una de 64 bits puede estar también en dos mitades.
-    let esta = |c: &u64| hay.contains(c) || c >> 32 != 0 && hay.contains(&(c >> 32)) && hay.contains(&(c & 0xffff_ffff));
-    let mut r: Vec<&Algoritmo> = ALGORITMOS.iter().filter(|a| esta(&a.constantes[0]) && a.constantes.iter().filter(|c| esta(c)).count() >= a.faltan).collect();
+    let mut r: Vec<&Algoritmo> = ALGORITMOS.iter().filter(|a| esta(&hay, a.constantes[0]) && a.constantes.iter().filter(|c| esta(&hay, **c)).count() >= a.faltan).collect();
     let tiene = |r: &[&Algoritmo], n: &str| r.iter().any(|a| a.nombre == n);
     // Las mitades de unas son las otras.
     for (de, no) in [("sha512", "sha256"), ("sha384", "sha224"), ("sha1", "resumen_md4_md5_sha1"), ("md5", "resumen_md4_md5_sha1"), ("xxh64", "xxh32")] {
