@@ -632,8 +632,10 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
                 let (g, s) = (&a[2], &a[3]);
                 let f = |x: &Ex| matches!(x, Ex::Func(..));
                 if (f(g) || *g == Ex::Indef) && (f(s) || *s == Ex::Indef) && (f(g) || f(s)) {
-                    if f(g) { m.push(Miembro::Get(a[1].clone(), g.clone())) }
-                    if f(s) { m.push(Miembro::Set(a[1].clone(), s.clone())) }
+                    let mut v = vec![];
+                    if f(g) { v.push(Miembro::Get(a[1].clone(), g.clone())) }
+                    if f(s) { v.push(Miembro::Set(a[1].clone(), s.clone())) }
+                    match m.iter().position(|x| matches!(x, Miembro::Valor(k, Ex::Nulo) if clave_igual(k, &a[1]))) { Some(p) => { let n = p + v.len(); m.splice(p..=p, v); let mut i = 0; m.retain(|x| { i += 1; i <= n || !matches!(x, Miembro::Valor(k, Ex::Nulo) if clave_igual(k, &a[1])) }) } None => m.extend(v) }
                     true
                 } else { false }
             }
@@ -675,9 +677,10 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
             let Ex::Num(Real(k)) = a[1] else { return false };
             if m.iter().any(|x| matches!(x, Ex::Expande(_))) || k < 0.0 || k.fract() != 0.0 { return false }
             let k = k as usize;
-            if k < m.len() && m[k] == Ex::Vacio && quieto(&m[k + 1..]) { m[k] = a[2].clone(); true }
+            if k < m.len() && m[k].constante() && quieto(&m[k + 1..]) { m[k] = a[2].clone(); true }
             else if k == m.len() { m.push(a[2].clone()); true } else { false }
         }
+        (Ex::Matriz(m), Ex::Ayuda(Ay::Define, a)) if yo(&a[0]) && ajeno(&a[2]) && matches!(&a[1], Ex::Prop(o, k) if yo(o) && matches!(&**k, Ex::Str(k) if **k == *cad("length"))) => { m.push(a[2].clone()); true }
         (Ex::Matriz(m), x) => {
             // `n = expande(v, origen, posición)`: hay que consumir también los usos de `n`.
             let (dst, x) = match x { Ex::Asigna(d, x) => match **d { Ex::Var(d) => (Some(d), &**x), _ => return false }, x => (None, x) };
@@ -837,6 +840,9 @@ fn de_cada(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
     true
 }
 
+/// ¿Acaba siempre saltando?
+fn abrupta(l: &[St]) -> bool { match l.last() { Some(St::Ret(_) | St::Lanza(_) | St::Rompe(_) | St::Sigue(_)) => true, Some(St::Si(_, a, b)) => abrupta(a) && abrupta(b), _ => false } }
+
 /// `t = iterador(o); try { for (;;) { x = siguiente(t); if (vivo(t) === undefined) break; … } } finally { cierra(t) }`,
 /// que es como lo escribe V8. Aquí el cierre cubre cualquier salida, igual que en `for…of`.
 fn de_final(l: &mut Vec<St>, i: usize) -> bool {
@@ -853,11 +859,28 @@ fn de_final(l: &mut Vec<St>, i: usize) -> bool {
     let Ex::Var(mut v) = **d else { return false };
     if !matches!(&**x, Ex::Ayuda(k, a) if *k == (if asinc { Ay::SiguienteA } else { Ay::Siguiente }) && a[0] == Ex::Var(t)) { return false }
     let fin = |e: &Ex, si: Bin| matches!(e, Ex::Bin(b, a, n) if *b == si && **n == Ex::Indef && matches!(&**a, Ex::Ayuda(Ay::Vivo, a) if a[0] == Ex::Var(t)));
-    match cu.get(1) {
-        Some(St::Si(e, a, b)) if fin(e, Bin::IgE) && matches!(a[..], [St::Rompe(x)] if x == et) => { let b = b.clone(); cu.splice(0..=1, b); }
-        Some(St::Si(e, a, b)) if fin(e, Bin::NoIgE) && matches!(b[..], [St::Rompe(x)] if x == et) && cu.len() == 2 => { let a = a.clone(); cu = a }
-        Some(St::Si(e, a, b)) if fin(e, Bin::NoIgE) && b.is_empty() && cu.len() == 3 && matches!(cu[2], St::Rompe(x) if x == et) => { let a = a.clone(); cu = a }
+    // Lo que se hace al acabarse: salir del bucle, o algo que no vuelve a él (`return`), que entonces va detrás.
+    let (mut acaba, sigue) = match cu.get(1) {
+        Some(St::Si(e, a, b)) if fin(e, Bin::IgE) => { let mut b = b.clone(); if abrupta(a) { b.extend_from_slice(&cu[2..]) } else { return false } (a.clone(), b) }
+        Some(St::Si(e, a, b)) if fin(e, Bin::NoIgE) => { let mut f = b.clone(); if !abrupta(b) { if !b.is_empty() || !abrupta(&cu[2..]) || !abrupta(a) && !cu[2..].is_empty() { return false } f.extend_from_slice(&cu[2..]) } else if cu.len() > 2 { return false } (f, a.clone()) }
         _ => return false,
+    };
+    if matches!(acaba[..], [St::Rompe(x)] if x == et) { acaba.clear() }
+    fn toca(l: &[St], et: Option<Eti>, rompe: bool) -> bool {
+        l.iter().any(|s| match s {
+            St::Rompe(x) => *x == et,
+            St::Sigue(x) => !rompe && *x == et,
+            s => { let mut r = false; s.listas(&mut |l| r |= toca(l, et, rompe)); r }
+        })
+    }
+    cu.truncate(1);
+    cu.extend(sigue);
+    cu.remove(0);
+    if !acaba.is_empty() {
+        if et.is_none() || toca(&acaba, et, false) || toca(&cu, et, true) { return false }
+        let mut usa = false;
+        for s in &acaba { s.todas(&mut |e| usa |= *e == Ex::Var(t) || *e == Ex::Var(v)) }
+        if usa { return false }
     }
     let mut usos = 0;
     for s in cu.iter().chain(l.iter().skip(i + 2)) { s.todas(&mut |e| if *e == Ex::Var(t) { usos += 1 }) }
@@ -869,7 +892,9 @@ fn de_final(l: &mut Vec<St>, i: usize) -> bool {
         // La única mención que queda en la lista es la propia copia y el paso que la llena.
         if n <= 2 && !cu.iter().skip(1).any(|s| { let mut u = false; s.todas(&mut |e| u |= *e == Ex::Var(v)); u }) { v = *d; cu.remove(0); }
     }
-    l.splice(i..i + 2, [St::Cada(et, true, Ex::Var(v), o, cu)]);
+    // Sin otra salida del bucle, lo que venía detrás no se alcanza.
+    if !acaba.is_empty() { l.truncate(i + 2) }
+    l.splice(i..i + 2, std::iter::once(St::Cada(et, true, Ex::Var(v), o, cu)).chain(acaba));
     true
 }
 

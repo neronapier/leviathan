@@ -51,6 +51,8 @@ fn asienta(c: &mut Cuerpo) {
         ir::separar(c);
         ir::propagar(c);
         ir::constantes(c);
+        ir::separar(c);
+        ir::propagar(c);
         let mut cambio = false;
         for b in &mut c.bloques {
             b.cambia(&mut pliega);
@@ -91,12 +93,31 @@ fn juntar(b: &mut Vec<Bloque>) {
 /// El `finally` de V8: cada salida de la zona guarda un número y salta al mismo código, que al acabar lo consulta
 /// para saber por dónde seguir; la excepción es el 0.
 fn fichas(c: &mut Cuerpo) -> Result<bool, String> {
-    let mut algo = false;
     let mut hs: Vec<u32> = c.bloques.iter().flat_map(|x| x.man.iter().copied()).collect();
-    hs.sort_unstable();
+    // Primero los de fuera: así un `return` atraviesa todos de una vez.
+    hs.sort_by_key(|h| (c.bloques[*h as usize].man.len(), *h));
     hs.dedup();
-    for h in hs { algo |= ficha(&mut c.bloques, h) }
-    Ok(algo)
+    relanza(&mut c.bloques);
+    // De uno en uno: cada cambio simplifica los siguientes.
+    Ok(hs.into_iter().any(|h| ficha(&mut c.bloques, h)))
+}
+
+/// Relanzar dentro de otra zona se escribe guardando su ficha 0: vuelve a ser un `throw`.
+fn relanza(b: &mut [Bloque]) {
+    for i in 0..b.len() {
+        let Some(&h) = b[i].man.first() else { continue };
+        let q = &b[h as usize];
+        if h as usize == i || !con_ficha(q) || b[i].fin != q.fin { continue }
+        let Some(Op::Pon(exc, _)) = q.ops.first() else { continue };
+        let res = q.ops[1..].iter().find_map(|o| match o { Op::Pon(v, Ex::Var(x)) if x == exc => Some(*v), _ => None });
+        let n = b[i].ops.len();
+        if n < 2 { continue }
+        let (x, y) = (&b[i].ops[n - 2], &b[i].ops[n - 1]);
+        let cero = |o: &Op| matches!(o, Op::Pon(t, Ex::Num(Real(k))) if *k == 0.0 && q.ops[1..].iter().any(|p| matches!(p, Op::Pon(u, Ex::Num(Real(k))) if u == t && *k == 0.0)));
+        let valor = |o: &Op| match o { Op::Pon(v, e @ (Ex::Var(_) | Ex::Num(_) | Ex::Str(_) | Ex::Indef | Ex::Nulo | Ex::Bool(_))) if Some(*v) == res => Some(e.clone()), _ => None };
+        let e = if cero(x) { valor(y) } else if cero(y) { valor(x) } else { None };
+        if let Some(e) = e { b[i].ops.truncate(n - 2); b[i].fin = Fin::Lanza(e) }
+    }
 }
 
 fn ficha(b: &mut Vec<Bloque>, h: u32) -> bool {
@@ -130,11 +151,13 @@ fn ficha(b: &mut Vec<Bloque>, h: u32) -> bool {
         }
         let Some(d) = d.filter(|_| usos == 1) else { continue };
         let destino = |k: f64| -> u32 {
-            match &b[d as usize].fin {
+            let mut r = match &b[d as usize].fin {
                 Fin::Elige(_, v, o) => v.iter().find(|x| x.0 == Ex::num(k)).map_or(*o, |x| x.1),
                 Fin::Si(Ex::Bin(_, a, y), si, no) => if **a == Ex::num(k) || **y == Ex::num(k) { *si } else { *no },
                 _ => 0,
-            }
+            };
+            for _ in 0..64 { match b[r as usize] { Bloque { ref ops, fin: Fin::Salta(s), ref man, .. } if ops.is_empty() && *man == b[s as usize].man => r = s, _ => break } }
+            r
         };
         let r = &b[destino(0.0) as usize];
         if !r.ops.is_empty() || !matches!(&r.fin, Fin::Lanza(Ex::Var(v)) if *v == res) { continue }
@@ -165,7 +188,9 @@ fn ficha(b: &mut Vec<Bloque>, h: u32) -> bool {
             let y = &b[k as usize];
             // `return` desde la zona: el propio `return` pasa por el `finally`.
             if y.ops.is_empty() && matches!(&y.fin, Fin::Ret(e) if e.constante() || *e == Ex::Var(res)) && !cuerpo.iter().any(|x| b[*x as usize].ops.iter().any(|o| matches!(o, Op::Pon(v, _) if *v == res))) {
-                let fi = y.fin.clone();
+                let mut fi = y.fin.clone();
+                // El valor se acaba de guardar aquí mismo.
+                if fi == Fin::Ret(Ex::Var(res)) && let Some(Op::Pon(_, e @ (Ex::Var(_) | Ex::Num(_) | Ex::Str(_) | Ex::Bool(_) | Ex::Nulo | Ex::Indef))) = b[p as usize].ops.iter().rev().find(|o| matches!(o, Op::Pon(v, _) if *v == res)) { fi = Fin::Ret(e.clone()) }
                 let n = b.len() as u32;
                 b.push(Bloque { ops: vec![], fin: fi, man: dentro.clone(), pos: 0 });
                 b[p as usize].fin = Fin::Salta(n);
@@ -343,7 +368,7 @@ fn una(ar: &Archivo, f: &Funcion, b: Bajada, principal: bool, finales: bool) -> 
     ir::propagar(&mut cuerpo);
     if finales {
         fines(&mut cuerpo);
-        for _ in 0..64 { if !fichas(&mut cuerpo)? { break } ir::poda(&mut cuerpo.bloques); asienta_suave(&mut cuerpo) }
+        for _ in 0..512 { if !fichas(&mut cuerpo)? { break } ir::poda(&mut cuerpo.bloques); asienta_suave(&mut cuerpo) }
     }
     // Abandonar una generadora con `return()` pasa por sus `finally`: sin recomponerlos no lo haría.
     if f.clase.contains("Generator") {
@@ -481,6 +506,8 @@ fn cierres(l: &mut Vec<St>, nvars: &mut u32) -> Result<(), String> {
     va(l, &mut mal, nvars);
     let mut queda = false;
     for s in l.iter() { s.todas(&mut |e| queda |= matches!(e, Ex::Ayuda(Ay::Cierra, a) if a.len() == 1)) }
+    #[cfg(feature = "traza")]
+    if mal || queda { eprintln!("{l:#?}") }
     if mal || queda { return Err("recorrido que no se ha podido cerrar".into()) }
     Ok(())
 }

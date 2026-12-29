@@ -372,33 +372,44 @@ fn ampliar_bucles(b: &[Bloque], final_: &FxHashSet<u32>, bucles: &mut FxHashMap<
         sal.sort_by_key(|x| rpo[*x as usize]);
         let mut cerradas = vec![];
         let mut hay_abierta = false;
-        // El código de un `finally` cuya zona está en el bucle va con ella, salvo que la zona abarque el bucle entero.
-        let mut finales = vec![];
-        sal.retain(|s| {
-            if !final_.contains(s) || !b.iter().enumerate().all(|(i, x)| !x.man.contains(s) || l.contains(&(i as u32))) || l.iter().all(|x| b[*x as usize].man.contains(s)) { return true }
-            let mut v = vec![*s];
-            let mut k = 0;
-            while k < v.len() { v.extend(&hij[v[k] as usize]); k += 1 }
-            finales.push(v);
-            false
-        });
-        for &s in &sal {
+        let prueba = |s: u32, cerradas: &mut Vec<FxHashSet<u32>>| {
             // Todo lo dominado por `s` acaba sin salir de ahí.
             let mut v = vec![s];
             let mut k = 0;
             while k < v.len() && v.len() <= 64 { v.extend(&hij[v[k] as usize]); k += 1 }
             let set: FxHashSet<u32> = v.iter().copied().collect();
+            // Una excepción puede ir a un manejador que también cubre al bucle, o a parte de él.
+            let sale = v.iter().any(|x| matches!(b[*x as usize].fin, Fin::Sale(..)));
+            let recoge = |x: u32, t: &u32| !sale && b[x as usize].man.contains(t) && l.iter().any(|y| b[*y as usize].man.contains(t));
             let cerrada = v.len() <= 64 && pr[s as usize].iter().all(|p| l.contains(p)) && pr[s as usize].len() == 1
-                && v.iter().all(|&x| sucs(&b[x as usize]).iter().all(|t| set.contains(t)))
+                && v.iter().all(|&x| sucs(&b[x as usize]).iter().all(|t| set.contains(t) || recoge(x, t)))
                 && !v.iter().any(|x| bucles.contains_key(x) && *x == *h);
-            if cerrada { cerradas.push(set) } else { hay_abierta = true }
-        }
-        if !hay_abierta && !cerradas.is_empty() {
-            // La principal: la de la cabecera o, si no, la mayor.
+            if cerrada { cerradas.push(set) }
+            cerrada
+        };
+        for &s in sal.iter().filter(|s| !final_.contains(s)) { hay_abierta |= !prueba(s, &mut cerradas) }
+        // La principal: la de la cabecera o, si no, la mayor.
+        let quita_principal = |cerradas: &mut Vec<FxHashSet<u32>>| {
             let desde = |s: &FxHashSet<u32>| s.iter().any(|x| pr[*x as usize].contains(h));
             let i = cerradas.iter().position(desde).unwrap_or_else(|| (0..cerradas.len()).max_by_key(|&i| cerradas[i].len()).unwrap_or(0));
-            cerradas.remove(i);
+            cerradas.remove(i)
+        };
+        let principal = if !hay_abierta && !cerradas.is_empty() { Some(quita_principal(&mut cerradas)) } else { None };
+        // El código de un `finally` cuya zona está en el bucle va con ella, salvo que la zona abarque el bucle entero.
+        let mut finales = vec![];
+        let mut abierta_f = false;
+        for s in sal.iter().filter(|s| final_.contains(s)) {
+            let dentro = |x: u32| l.contains(&x) || cerradas.iter().any(|c| c.contains(&x));
+            if !b.iter().enumerate().all(|(i, x)| !x.man.contains(s) || dentro(i as u32)) || l.iter().all(|x| b[*x as usize].man.contains(s)) { abierta_f |= !prueba(*s, &mut cerradas); continue }
+            let mut v = vec![*s];
+            let mut k = 0;
+            while k < v.len() { v.extend(&hij[v[k] as usize]); k += 1 }
+            finales.push(v);
         }
+        // Si todas las salidas se cierran solas, la principal se queda fuera.
+        if !hay_abierta && abierta_f { hay_abierta = true }
+        if let Some(p) = principal { if hay_abierta { cerradas.push(p) } }
+        else if !hay_abierta && !cerradas.is_empty() { quita_principal(&mut cerradas); }
         for (g, m) in todos.iter() {
             // También en los bucles que contienen a este.
             if m.contains(h) && m.len() >= l.len() && let Some(x) = bucles.get_mut(g) { for c in &cerradas { x.extend(c) } for c in &finales { x.extend(c) } }

@@ -34,7 +34,7 @@ pub fn casa(ar: &Archivo, c: &Codigo, k: usize, patron: &'static str, previo: Op
         let mut p = p.split_whitespace().peekable();
         // Las copias intercaladas no tocan los registros del patrón.
         let quiere = p.clone().find(|x| !x.ends_with('>'))?;
-        while quiere != "Mov" && c.ins.get(k)?.op == "Mov" { let i = &c.ins[k]; r.copias.push((n, i.a[0], i.a[1])); k += 1 }
+        while quiere != "Mov" && quiere != "_" && c.ins.get(k)?.op == "Mov" { let i = &c.ins[k]; r.copias.push((n, i.a[0], i.a[1])); k += 1 }
         let i: &Instr = c.ins.get(k)?;
         while let Some(e) = p.peek().and_then(|x| x.strip_suffix('>')) { if !r.va(e, i.pos) { return None } p.next(); }
         let op = p.next()?;
