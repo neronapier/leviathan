@@ -32,7 +32,8 @@ impl Lector<'_> {
         let mut fijo = |n: usize, signo: bool| {
             let t = self.b.get(*p..*p + n)?;
             *p += n;
-            let v = t.iter().rev().fold(0u64, |v, b| v << 8 | u64::from(*b));
+            let suma = |v: u64, b: &u8| v << 8 | u64::from(*b);
+            let v = if bin.mayor { t.iter().fold(0, suma) } else { t.iter().rev().fold(0, suma) };
             let q = 64 - 8 * n as u32;
             Some(if signo { ((v << q) as i64 >> q) as u64 } else { v })
         };
@@ -73,23 +74,24 @@ pub fn eh_frame(c: &mut Carga) {
         let Some(b) = c.bin.desde(dir) else { continue };
         let b = &b[..b.len().min(tam as usize)];
         let l = Lector { b, base: dir, ancho: c.bin.arquitectura.bytes_puntero() };
+        let o = c.bin.orden();
         let (mut p, mut cies, mut rangos, mut pers) = (0usize, FxHashMap::<usize, Option<Cie>>::default(), vec![], vec![]);
         let mut malas = 0;
-        while let Some(largo) = crate::lectura::u32(b, p) {
+        while let Some(largo) = o.u32(b, p) {
             let (ini, largo) = match largo {
                 0 => {
                     // Un terminador interno aparece al juntar objetos; al final solo queda relleno.
                     p += 4;
                     continue;
                 }
-                0xffff_ffff => (p + 12, crate::lectura::u64(b, p + 4).unwrap_or(u64::MAX)),
+                0xffff_ffff => (p + 12, o.u64(b, p + 4).unwrap_or(u64::MAX)),
                 n => (p + 4, n.into()),
             };
             let Some(fin) = usize::try_from(largo).ok().and_then(|n| ini.checked_add(n)).filter(|f| *f <= b.len()) else {
                 malas += 1;
                 break;
             };
-            if let Some(id) = crate::lectura::u32(b, ini).filter(|i| *i != 0)
+            if let Some(id) = o.u32(b, ini).filter(|i| *i != 0)
                 && let Some(pos) = ini.checked_sub(id as usize)
             {
                 let cie = cies.entry(pos).or_insert_with(|| leer_cie(&l, &c.bin, pos));
@@ -126,9 +128,10 @@ pub fn eh_frame(c: &mut Carga) {
 }
 
 fn leer_cie(l: &Lector, bin: &Binario, pos: usize) -> Option<Cie> {
-    let largo = crate::lectura::u32(l.b, pos)?;
+    let o = bin.orden();
+    let largo = o.u32(l.b, pos)?;
     let mut p = if largo == 0xffff_ffff { pos + 12 } else { pos + 4 };
-    if crate::lectura::u32(l.b, p)? != 0 {
+    if o.u32(l.b, p)? != 0 {
         return None;
     }
     p += 4;

@@ -1,5 +1,6 @@
 //! De la función en SSA a C estructurado.
 use crate::c::*;
+use crate::convenio::Arq;
 use crate::func::*;
 use crate::ir::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -166,8 +167,10 @@ impl Gen<'_> {
         self.f.parametros().into_iter().enumerate().map(|(k, (l, _))| {
             let nodo = Nodo::Reg(self.f.conv.registro(l));
             let flot = matches!(l, Lugar::Flotante(_));
-            // Un `_Bool` recibiría si el argumento es distinto de cero, y un `double` llegaría en otro registro.
-            let t = match self.tipo_hoja(us.get(&nodo), flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if matches!(l, Lugar::Entero(_)) => Ty::N(w), t => t };
+            // Un `_Bool` recibiría si el argumento es distinto de cero, y un `double` llegaría en otro registro. En la pila, un real
+            // también son bits; en x86 y ARM64 se queda declarado como real, y el verificador lo avisa.
+            let bits = matches!(l, Lugar::Entero(_)) || !flot && !matches!(self.f.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64);
+            let t = match self.tipo_hoja(us.get(&nodo), flot, 64) { Ty::Bool => Ty::N(8), Ty::F(w) if bits => Ty::N(w), t => t };
             let v = (format!("param_{}", k + 1), t);
             for i in 0..self.f.g.tam() as u32 {
                 if self.f.g.n(Id(i)) == nodo {

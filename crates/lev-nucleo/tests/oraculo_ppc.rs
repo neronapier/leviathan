@@ -23,15 +23,16 @@ fn byte(d: u64) -> u8 {
     mez(d >> 3).to_le_bytes()[(d & 7) as usize]
 }
 #[derive(Default)]
-struct Mem(BTreeMap<u64, u8>, Vec<u64>);
+struct Mem(BTreeMap<u64, u8>, Vec<u64>, bool);
 impl Memoria for Mem {
     fn leer(&mut self, d: u64, n: u8) -> Option<u64> {
         self.1.extend([d, d.wrapping_add(n as u64 - 1)]);
-        Some((0..n as u64).rev().fold(0u64, |a, i| a << 8 | *self.0.get(&(d.wrapping_add(i))).unwrap_or(&byte(d.wrapping_add(i))) as u64))
+        let v = |a: u64, i: u64| a << 8 | *self.0.get(&(d.wrapping_add(i))).unwrap_or(&byte(d.wrapping_add(i))) as u64;
+        Some(if self.2 { (0..n as u64).fold(0, v) } else { (0..n as u64).rev().fold(0, v) })
     }
     fn escribir(&mut self, d: u64, n: u8, v: u64) -> Option<()> {
         self.1.extend([d, d.wrapping_add(n as u64 - 1)]);
-        (0..n as u64).for_each(|i| { self.0.insert(d.wrapping_add(i), (v >> (8 * i)) as u8); });
+        (0..n as u64).for_each(|i| { self.0.insert(d.wrapping_add(i), (v >> (8 * if self.2 { n as u64 - 1 - i } else { i })) as u8); });
         Some(())
     }
 }
@@ -170,7 +171,7 @@ impl Oraculo {
 }
 
 fn propio(p: u32, m: Modo, r0: &Regs, ind: u64, toca: &mut Vec<u64>) -> Res {
-    let (mut r, mut mem) = (*r0, Mem::default());
+    let (mut r, mut mem) = (*r0, Mem(BTreeMap::new(), vec![], m.mayor));
     let mut g = Grafo::default();
     let pasos = ppc::traducir(&mut g, IP, p, m).unwrap();
     let mut k = 0;
@@ -515,7 +516,7 @@ fn reservas_en_pareja() {
         for (lee, escribe) in [(0x7c60_2028u32, 0x7c80_292du32), (0x7c60_2028, 0x7c80_212d)] {
             let mut r = [0; Reg::TOTAL];
             (r[Reg::x(4).0 as usize], r[Reg::x(5).0 as usize]) = (0x4000_0000, 0x4000_0010);
-            let mut mem = Mem::default();
+            let mut mem = Mem(BTreeMap::new(), vec![], m.mayor);
             for p in [lee, escribe] {
                 let mut g = Grafo::default();
                 let s = ppc::traducir(&mut g, IP, p, m).unwrap();

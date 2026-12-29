@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use rustc_hash::FxHashMap;
 use std::sync::RwLock;
 
+mod abi;
+pub mod muta;
 
 pub struct Prog {
     secc: Vec<(u64, Vec<u8>, bool, bool)>, // dirección, datos, ejecutable, constante
@@ -16,6 +18,7 @@ pub struct Prog {
     pub firmas: RwLock<FxHashMap<u64, Firma>>,
     pub exigidos: RwLock<FxHashMap<u64, Ret>>,
     conv: &'static Convenio,
+    bin: Option<lev_binario::Binario>,
 }
 fn conocida(n: &str, conv: &Convenio) -> Option<Firma> {
     // (enteros, variádica, no vuelve, devuelve)
@@ -87,19 +90,11 @@ impl Prog {
             }
         }
         let func = o.symbols().filter(|s| s.kind() == SymbolKind::Text && s.size() > 0 && !s.name().is_ok_and(|n| n.contains(".cold"))).map(|s| (s.address(), s.name().unwrap().to_string())).collect();
-        Prog { secc, func, plt, got, firmas: RwLock::default(), exigidos: RwLock::default(), conv: &SYSV }
+        Prog { secc, func, plt, got, firmas: RwLock::default(), exigidos: RwLock::default(), conv: &SYSV, bin: None }
     }
     fn abrir_con_cargador(datos: &[u8]) -> Prog {
-        use lev_binario::Abi;
         let b = lev_binario::cargar(datos).unwrap();
-        let conv = match b.abi {
-            Abi::SysV => &SYSV,
-            Abi::Win64 => &WIN64,
-            Abi::SysV32 | Abi::Win32 => &X86,
-            Abi::Aapcs64 => &AAPCS64,
-            Abi::WinArm64 => &ARM64_WIN,
-            Abi::AppleArm64 => &APPLE64,
-        };
+        let conv = abi::convenio(b.abi);
         let nombre = |i: &lev_binario::Importacion| i.nombre.clone();
         let plt: HashMap<u64, String> = b.importaciones.iter().filter_map(|i| Some((i.trampolin?, nombre(i)))).collect();
         let got = b.importaciones.iter().filter_map(|i| Some((i.ranura?, nombre(i)))).collect();
@@ -109,7 +104,7 @@ impl Prog {
             v.resize((r.tam as usize).min(1 << 28).max(v.len()), 0);
             (r.dir, v, r.x, !r.w || r.nombre.starts_with(".got") || r.nombre.starts_with(".data.rel.ro") || r.nombre.contains("__DATA_CONST") || r.nombre.ends_with("__got"))
         }).collect();
-        Prog { secc, func, plt, got, firmas: RwLock::default(), exigidos: RwLock::default(), conv }
+        Prog { secc, func, plt, got, firmas: RwLock::default(), exigidos: RwLock::default(), conv, bin: Some(b) }
     }
     fn bytes(&self, d: u64, n: usize) -> Option<&[u8]> {
         self.secc.iter().find(|s| d >= s.0 && d < s.0 + s.1.len() as u64).and_then(|s| s.1.get((d - s.0) as usize..)?.get(..n))
@@ -117,6 +112,7 @@ impl Prog {
 }
 impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> {
+        let d = if self.conv.arq == Arq::Arm32 { d & !1 } else { d };
         self.secc.iter().find(|s| s.2 && d >= s.0 && d < s.0 + s.1.len() as u64).map(|s| &s.1[(d - s.0) as usize..])
     }
     fn es_funcion(&self, d: u64) -> bool {
@@ -135,10 +131,14 @@ impl Entorno for Prog {
         }
         let s = self.secc.iter().find(|s| s.3 && d >= s.0 && d < s.0 + s.1.len() as u64)?;
         let b = s.1.get((d - s.0) as usize..)?.get(..w as usize / 8)?;
-        Some(b.iter().rev().fold(0, |a, x| a << 8 | *x as u64))
+        let suma = |a, x: &u8| a << 8 | *x as u64;
+        Some(if self.conv.mayor() { b.iter().fold(0, suma) } else { b.iter().rev().fold(0, suma) })
     }
     fn convenio(&self) -> &'static Convenio {
         self.conv
+    }
+    fn valores_de_entrada(&self, d: u64) -> Vec<(lev_nucleo::ir::Reg, u64)> {
+        self.bin.iter().flat_map(|b| b.valores_de_entrada(d)).map(|(r, v)| (lev_nucleo::ir::Reg::x(r), v)).collect()
     }
     fn retorno_exigido(&self, d: u64) -> Option<Ret> {
         self.exigidos.read().unwrap().get(&d).copied()

@@ -5,7 +5,8 @@
 //! y las trampas condicionales dan varias partes.
 //!
 //! Registros: r0-r31 son `Reg::x`, `HI`, `LO`, `fcc` y f0-f31, `Reg::v(n, false)`. Con 32 bits, los generales
-//! tienen a cero la mitad alta. Sin `fr` (registros reales de 32 bits) también los reales, y un f64 ocupa dos.
+//! tienen a cero la mitad alta. Sin `fr` (registros reales de 32 bits) un f64 ocupa dos, y la pareja va entera en
+//! el `Reg::v` del par: el impar es su mitad alta.
 //!
 //! Supuestos: FCSR al más cercano y sin excepciones (tocarlo se rechaza), un solo hilo, direcciones alineadas
 //! donde se exige, operandos de 32 bits con el signo extendido si los registros son de 64 (lo exige el
@@ -38,6 +39,8 @@ struct V<'a> {
     w: u8,
     /// Condición que hace saltar una trampa antes de todo lo demás.
     trampa: Option<Id>,
+    /// Encima de un `float` quedan ceros, y no algo sin definir.
+    ceros: bool,
 }
 impl<'a> std::ops::Deref for V<'a> {
     type Target = T<'a>;
@@ -102,6 +105,7 @@ impl V<'_> {
     fn si(&mut self, c: Id, a: Id, b: Id) -> Id { self.t.g.si(c, a, b) }
 
     // ---- Memoria ----
+    // Las lecturas y escrituras son en el orden del programa: quien ejecuta la IR sabe cuál es.
     fn base(&mut self) -> Id {
         let b = self.lee(self.rs(), self.w);
         let i = self.cs(15, 0) as u64 & masc(self.w);
@@ -114,12 +118,9 @@ impl V<'_> {
         self.un(U::Zext, d, 64)
     }
     fn carga(&mut self, d: Id, w: u8) -> Id {
-        let v = self.lee_mem(d, w);
-        if self.m.mayor && w > 8 { self.un(U::Bswap, v, w) } else { v }
+        self.lee_mem(d, w)
     }
     fn descarga(&mut self, d: Id, v: Id) {
-        let w = self.g.w(v);
-        let v = if self.m.mayor && w > 8 { self.un(U::Bswap, v, w) } else { v };
         self.guarda(d, v);
     }
     /// LWL, LWR y sus parejas: parte de la palabra alineada que contiene la dirección. `izq` toma la alta.
@@ -151,34 +152,37 @@ impl V<'_> {
     }
 
     // ---- Coma flotante ----
+    /// Registro que contiene al real `n`, y si es en su mitad alta.
+    fn sitio_f(&self, n: u32) -> (Reg, bool) {
+        if self.m.fr { (Reg::v(n as u8, false), false) } else { (Reg::v(n as u8 & !1, false), n & 1 == 1) }
+    }
     fn f32(&mut self, n: u32) -> Id {
-        let v = self.t.g.reg(Reg::v(n as u8, false));
+        let (r, alta) = self.sitio_f(n);
+        let v = self.t.g.reg(r);
+        let v = if alta { self.opk(B::Shr, v, 32) } else { v };
         self.un(U::Trunc, v, 32)
     }
     fn lee_f(&mut self, n: u32, w: u8) -> R<Id> {
         if w == 32 {
             return Ok(self.f32(n));
         }
-        if self.m.fr {
-            return Ok(self.t.g.reg(Reg::v(n as u8, false)));
-        }
-        self.exige(n & 1 == 0, "registro real impar")?;
-        let (a, b) = (self.f32(n), self.f32(n + 1));
-        Ok(self.junta(&[a, b]))
+        self.exige(self.m.fr || n & 1 == 0, "registro real impar")?;
+        Ok(self.t.g.reg(Reg::v(n as u8, false)))
     }
     fn escribe_f(&mut self, n: u32, v: Id) -> R<()> {
         if self.g.w(v) == 32 {
             // Con registros de 64 bits, la mitad alta queda sin definir.
-            let v = if self.m.fr { let i = self.t.g.indef(32); self.junta(&[v, i]) } else { self.un(U::Zext, v, 64) };
-            self.pon(Reg::v(n as u8, false), v);
-        } else if self.m.fr {
-            self.pon(Reg::v(n as u8, false), v);
+            let (r, alta) = self.sitio_f(n);
+            let v = if self.m.fr {
+                if self.ceros { self.un(U::Zext, v, 64) } else { let i = self.t.g.indef(32); self.junta(&[v, i]) }
+            } else {
+                let otra = self.f32(n ^ 1);
+                self.junta(&if alta { [otra, v] } else { [v, otra] })
+            };
+            self.pon(r, v);
         } else {
-            self.exige(n & 1 == 0, "registro real impar")?;
-            let lo = self.opk(B::And, v, 0xffff_ffff);
-            let hi = self.opk(B::Shr, v, 32);
-            self.pon(Reg::v(n as u8, false), lo);
-            self.pon(Reg::v(n as u8 + 1, false), hi);
+            self.exige(self.m.fr || n & 1 == 0, "registro real impar")?;
+            self.pon(Reg::v(n as u8, false), v);
         }
         Ok(())
     }
@@ -209,20 +213,15 @@ impl V<'_> {
             match fmt {
                 0 => { let v = self.f32(fs); self.escribe(ft, v) }
                 1 => { self.exige(self.w == 64, "sin asignar")?; let v = self.lee_f(fs, 64)?; self.escribe(ft, v) }
-                3 if self.m.fr => { let v = self.t.g.reg(Reg::v(fs as u8, false)); let v = self.opk(B::Shr, v, 32); let v = self.un(U::Trunc, v, 32); self.escribe(ft, v) }
-                3 => { self.exige(fs & 1 == 0, "registro real impar")?; let v = self.f32(fs + 1); self.escribe(ft, v) }
+                3 => { let v = self.lee_f(fs, 64)?; let v = self.opk(B::Shr, v, 32); let v = self.un(U::Trunc, v, 32); self.escribe(ft, v) }
                 4 => { let v = self.lee(ft, 32); self.escribe_f(fs, v)? }
                 5 => { self.exige(self.w == 64, "sin asignar")?; let v = self.lee(ft, 64); self.escribe_f(fs, v)? }
                 7 => {
                     let v = self.lee(ft, 32);
-                    if self.m.fr {
-                        let a = self.f32(fs);
-                        let v = self.junta(&[a, v]);
-                        self.pon(Reg::v(fs as u8, false), v);
-                    } else {
-                        self.exige(fs & 1 == 0, "registro real impar")?;
-                        self.escribe_f(fs + 1, v)?;
-                    }
+                    self.exige(self.m.fr || fs & 1 == 0, "registro real impar")?;
+                    let a = self.f32(fs);
+                    let v = self.junta(&[a, v]);
+                    self.pon(Reg::v(fs as u8, false), v);
                 }
                 _ => return self.no("registro de control de coma flotante"),
             }
@@ -654,7 +653,8 @@ impl V<'_> {
     }
 }
 
-fn palabra(b: &[u8], i: usize, m: Modo) -> Option<u32> {
+/// Palabra de `i`, en el orden de bytes del modo.
+pub fn palabra(b: &[u8], i: usize, m: Modo) -> Option<u32> {
     let b: [u8; 4] = b.get(i..i + 4)?.try_into().ok()?;
     Some(if m.mayor { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
 }
@@ -676,6 +676,11 @@ pub fn largo(bytes: &[u8], m: Modo) -> Option<u8> {
 
 /// Traduce la instrucción de `bytes`, que está en `dir`, y su ranura de retardo si salta.
 pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8], m: Modo) -> R<Vec<Paso>> {
+    traducir_con(g, dir, bytes, m, false)
+}
+/// Con `ceros`, la mitad alta de un registro de 64 bits que recibe un `float` es 0: UNPREDICTABLE según el manual, así que
+/// ningún programa correcto la mira, y sin definir no se vería que la función devuelve un `float`.
+pub fn traducir_con(g: &mut Grafo, dir: u64, bytes: &[u8], m: Modo, ceros: bool) -> R<Vec<Paso>> {
     let falta = NoSoportada(0, "instrucción incompleta");
     let w = if m.x64 { 64 } else { 32 };
     let dir = dir & masc(w);
@@ -683,7 +688,7 @@ pub fn traducir(g: &mut Grafo, dir: u64, bytes: &[u8], m: Modo) -> R<Vec<Paso>> 
         return Err(NoSoportada(0, "dirección sin alinear"));
     }
     let p = palabra(bytes, 0, m).ok_or(falta)?;
-    let mut v = V { t: T::nueva(g, dir, p), m, w, trampa: None };
+    let mut v = V { t: T::nueva(g, dir, p), m, w, trampa: None, ceros };
     let salto = v.salto()?;
     let n = if salto.is_some() { 8 } else { 4 };
     let sigue = Destino(dir.wrapping_add(n) & masc(w), 0);

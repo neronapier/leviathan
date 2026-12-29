@@ -22,6 +22,8 @@ struct T<'a> {
     vex: Option<Vex>,
     /// Usa registros u operaciones que solo entrega `traducir_ampliado`.
     ampliada: bool,
+    /// FPREM que el programa repite mientras no termina.
+    repite: bool,
 }
 
 /// Las VEX repiten la operación SSE en cada carril de 128 bits.
@@ -1318,21 +1320,40 @@ fn ancho_mezcla(m: M) -> u8 {
 /// Rechaza AVX, FMA3, x87 y ROUNDxx, que usan registros por encima de `Reg::N` u operaciones que quien
 /// recorre el grafo debe conocer: para ellas, `traducir_ampliado`.
 pub fn traducir(g: &mut Grafo, i: &Instruction) -> R<Vec<Paso>> {
-    let (p, ampliada) = traduce(g, i)?;
+    let (p, ampliada) = traduce(g, i, false)?;
     if ampliada { Err(NoSoportada(i.mnemonic())) } else { Ok(p) }
 }
 /// Como `traducir`, con `Reg::ymm`, `Reg::st` y sus auxiliares, `Nodo::Fma`, `Nodo::Real80` y los redondeos de `U`.
 #[cfg(feature = "ampliado")]
 pub fn traducir_ampliado(g: &mut Grafo, i: &Instruction) -> R<Vec<Paso>> {
-    traduce(g, i).map(|x| x.0)
+    traduce(g, i, false).map(|x| x.0)
 }
-fn traduce(g: &mut Grafo, i: &Instruction) -> R<(Vec<Paso>, bool)> {
+/// Como `traducir_ampliado`, con el bucle ya hecho si es un FPREM que se repite mientras C2 sea 1. `cod` empieza en él.
+#[cfg(feature = "ampliado")]
+pub fn traducir_seguido(g: &mut Grafo, i: &Instruction, cod: &[u8]) -> R<Vec<Paso>> {
+    traduce(g, i, i.mnemonic() == M::Fprem && prem_en_bucle(i, cod)).map(|x| x.0)
+}
+/// `fprem; fnstsw ax` y, detrás, `sahf; jp` o `test` de C2 con `jne`, que vuelven al FPREM.
+#[cfg(feature = "ampliado")]
+fn prem_en_bucle(i: &Instruction, cod: &[u8]) -> bool {
+    let modo = if i.code_size() == CodeSize::Code32 { 32 } else { 64 };
+    let mut v = iced_x86::Decoder::with_ip(modo, cod, i.ip(), iced_x86::DecoderOptions::NONE).into_iter().skip(1).filter(|x| x.mnemonic() != M::Wait);
+    let (Some(e), Some(p), Some(s)) = (v.next(), v.next(), v.next()) else { return false };
+    let salta = match p.mnemonic() {
+        M::Sahf => s.mnemonic() == M::Jp,
+        M::Test if p.op1_kind() == OpKind::Immediate8 && p.op0_kind() == OpKind::Register => s.mnemonic() == M::Jne && p.op0_register() == Register::AH && p.immediate8() == 4,
+        M::Test => s.mnemonic() == M::Jne && p.op0_kind() == OpKind::Register && matches!(p.op0_register(), Register::AX | Register::EAX) && p.op1_kind() != OpKind::Register && p.immediate(1) == 0x400,
+        _ => false,
+    };
+    matches!(e.code(), Code::Fnstsw_AX | Code::Fstsw_AX) && salta && s.near_branch_target() == i.ip()
+}
+fn traduce(g: &mut Grafo, i: &Instruction, repite: bool) -> R<(Vec<Paso>, bool)> {
     let aqui = i.ip();
     let sigue = Fin::Sigue(Destino(i.next_ip(), 0));
     if i.code() == Code::INVALID || i.code_size() == CodeSize::Code16 || i.has_xacquire_prefix() || i.has_xrelease_prefix() {
         return Err(NoSoportada(i.mnemonic()));
     }
-    let mut t = T { g, i, ef: vec![], regs: vec![], m: i.mnemonic(), vex: None, ampliada: false };
+    let mut t = T { g, i, ef: vec![], regs: vec![], m: i.mnemonic(), vex: None, ampliada: false, repite };
     let cad = match i.mnemonic() {
         M::Movsb | M::Movsw | M::Movsq => Some(M::Movsb),
         M::Movsd if i.is_string_instruction() => Some(M::Movsb),

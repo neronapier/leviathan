@@ -1016,10 +1016,13 @@ impl App {
                     ui.add(egui::Label::new(ruta.file_name().unwrap_or_default().to_string_lossy()).truncate());
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        ui.label("Procesador");
-                        for m in Maquina::TODAS {
-                            ui.selectable_value(maquina, m, m.nombre());
-                        }
+                        let t = ui.label("Procesador").id;
+                        // Todas a la vista: caben sin desplazar la lista.
+                        egui::ComboBox::from_id_salt("procesador").selected_text(maquina.nombre()).width(ui.available_width()).height(420.0).show_ui(ui, |ui| {
+                            for m in Maquina::TODAS {
+                                ui.selectable_value(maquina, m, m.nombre());
+                            }
+                        }).response.labelled_by(t);
                     });
                     ui.add_space(8.0);
                     ui.label("Dirección del primer byte");

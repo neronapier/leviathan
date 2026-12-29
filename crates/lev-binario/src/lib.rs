@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod analisis;
+mod arm32;
 mod cadenas;
 mod carga;
 pub mod depuracion;
@@ -16,16 +17,25 @@ mod go;
 pub mod go_meta;
 mod lectura;
 mod macho;
+mod mips;
+mod ppc;
 mod modelo;
 pub mod nombres;
 mod objeto;
 mod pdb;
 mod pe;
 pub mod prototipos;
+mod riscv;
 mod swift;
+mod valores;
 
 pub use analisis::{desensamblar_arm64, TextoArm64};
+pub use arm32::texto as desensamblar_arm32;
+pub use mips::texto as desensamblar_mips;
+pub use ppc::texto as desensamblar_ppc;
 pub use modelo::*;
+pub use riscv::texto as desensamblar_riscv;
+pub use valores::Texto;
 
 use carga::Carga;
 use rustc_hash::FxHashMap;
@@ -67,8 +77,9 @@ fn completar(c: &mut Carga, pdb: Option<&[u8]>) {
     }
 
     let secciones = std::mem::take(&mut c.depuracion);
+    let mayor = c.bin.mayor;
     let (dwarf, pdb) = rayon::join(
-        || dwarf::leer(&secciones),
+        || dwarf::leer(&secciones, mayor),
         || pdb.map(|p| pdb::leer(p, c.bin.base, c.bin.arquitectura.bytes_puntero() as u8)),
     );
     let mut dep = dwarf;
@@ -108,6 +119,19 @@ fn completar(c: &mut Carga, pdb: Option<&[u8]>) {
     // Go y LC_FUNCTION_STARTS enumeran todo: deducir más solo añadiría errores.
     let con_c = c.bin.importaciones.iter().any(|i| i.original.contains("libc_start_main"));
     let exhaustivo = (!de_go.is_empty() && !con_c) || c.semillas.iter().any(|s| s.origen == Origen::FunctionStarts);
+    if matches!(c.bin.arquitectura, Arquitectura::Riscv64 | Arquitectura::Riscv32) {
+        c.bin.gp = riscv::gp(&c.bin);
+    }
+    if c.bin.arquitectura.es_mips() && c.got.is_none() {
+        // Programa de direcciones fijas: `gp` apunta a los datos pequeños y no cambia.
+        c.bin.gp = c.bin.simbolos.iter().find(|s| s.original == "_gp").map(|s| s.dir);
+    }
+    if c.bin.arquitectura == Arquitectura::Ppc64 {
+        c.bin.gp = ppc::toc(&c.bin);
+    }
+    if c.bin.arquitectura == Arquitectura::Ppc32 {
+        c.bin.gp = ppc::base_plt(&c.bin);
+    }
     funciones::buscar(c, exhaustivo);
 
     let s = &mut c.bin.simbolos;

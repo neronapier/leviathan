@@ -20,13 +20,14 @@ fn byte(d: u64) -> u8 {
     mez(d >> 3).to_le_bytes()[(d & 7) as usize]
 }
 #[derive(Default)]
-struct Mem(BTreeMap<u64, u8>);
+struct Mem(BTreeMap<u64, u8>, bool);
 impl Memoria for Mem {
     fn leer(&mut self, d: u64, n: u8) -> Option<u64> {
-        Some((0..n as u64).rev().fold(0u64, |a, i| a << 8 | *self.0.get(&(d.wrapping_add(i))).unwrap_or(&byte(d.wrapping_add(i))) as u64))
+        let v = |a: u64, i: u64| a << 8 | *self.0.get(&(d.wrapping_add(i))).unwrap_or(&byte(d.wrapping_add(i))) as u64;
+        Some(if self.1 { (0..n as u64).fold(0, v) } else { (0..n as u64).rev().fold(0, v) })
     }
     fn escribir(&mut self, d: u64, n: u8, v: u64) -> Option<()> {
-        (0..n as u64).for_each(|i| { self.0.insert(d.wrapping_add(i), (v >> (8 * i)) as u8); });
+        (0..n as u64).for_each(|i| { self.0.insert(d.wrapping_add(i), (v >> (8 * if self.1 { n as u64 - 1 - i } else { i })) as u8); });
         Some(())
     }
 }
@@ -37,6 +38,11 @@ const MODOS: [Modo; 6] =
     [m(false, true, false, false), m(false, false, false, false), m(false, false, true, true), m(false, true, true, true), m(true, true, true, false), m(true, false, true, false)];
 fn bytes(c: &[u32], m: Modo) -> Vec<u8> {
     c.iter().flat_map(|p| if m.mayor { p.to_be_bytes() } else { p.to_le_bytes() }).collect()
+}
+
+/// Con registros reales de 32 bits, el impar es la mitad alta del par.
+fn de_real(r: &Regs, i: u8, m: Modo) -> u64 {
+    if m.fr { r[Reg::v(i, false).0 as usize] } else { r[Reg::v(i & !1, false).0 as usize] >> (32 * (i & 1)) & 0xffff_ffff }
 }
 
 /// Un salto acaba al llegar a la primera instrucción de fuera.
@@ -61,7 +67,7 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs) -> Res {
     u.reg_write(V::FCSR, (0..8).fold(fs, |a, i| a | regs[mips::fcc(i).0 as usize] << cc(i))).unwrap();
     for i in 0..32 {
         u.reg_write(V::ZERO as i32 + i as i32, regs[Reg::x(i).0 as usize]).unwrap();
-        u.reg_write(V::F0 as i32 + i as i32, regs[Reg::v(i, false).0 as usize]).unwrap();
+        u.reg_write(V::F0 as i32 + i as i32, de_real(regs, i, m)).unwrap();
     }
     u.reg_write(V::HI, regs[mips::HI.0 as usize]).unwrap();
     u.reg_write(V::LO, regs[mips::LO.0 as usize]).unwrap();
@@ -74,7 +80,9 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs) -> Res {
     let mut s = *regs;
     for i in 0..32 {
         s[Reg::x(i).0 as usize] = u.reg_read(V::ZERO as i32 + i as i32).unwrap() & w;
-        s[Reg::v(i, false).0 as usize] = u.reg_read(V::F0 as i32 + i as i32).unwrap() & if m.fr { u64::MAX } else { 0xffff_ffff };
+        let v = u.reg_read(V::F0 as i32 + i as i32).unwrap();
+        let r = &mut s[Reg::v(if m.fr { i } else { i & !1 }, false).0 as usize];
+        *r = if m.fr { v } else if i & 1 == 0 { v & 0xffff_ffff } else { *r | v << 32 };
     }
     s[mips::HI.0 as usize] = u.reg_read(V::HI).unwrap() & w;
     s[mips::LO.0 as usize] = u.reg_read(V::LO).unwrap() & w;
@@ -93,7 +101,7 @@ fn oraculo(c: &[u32], m: Modo, regs: &Regs) -> Res {
 }
 
 fn propio(c: &[u32], m: Modo, r0: &Regs, ind: u64) -> Res {
-    let (mut r, mut mem) = (*r0, Mem::default());
+    let (mut r, mut mem) = (*r0, Mem(BTreeMap::new(), m.mayor));
     let mut g = Grafo::default();
     let pasos = mips::traducir(&mut g, IP, &bytes(c, m), m).unwrap();
     let mut k = 0;
@@ -131,10 +139,8 @@ fn compara(c: &[u32], m: Modo, r0: &Regs) -> Option<String> {
         (Some((r, pc, mm)), Some((r1, ..)), Some((q, qpc, qm))) => {
             let mut e = vec![];
             for i in (64..184).filter(|i| !(162..176).contains(i)) {
-                // Un f64 partido en dos registros también puede ser un NaN.
-                let (a, b) = if real && !m.fr && (96..160).contains(&i) { let j = (i - 96) / 4 * 4 + 96; (r[j] | r[j + 2] << 32, q[j] | q[j + 2] << 32) } else { (r[i], q[i]) };
                 let sabe = !(r[i] ^ r1[i]);
-                if (r[i] ^ q[i]) & sabe != 0 && !(real && (96..160).contains(&i) && nan_igual(a & if m.fr { sabe } else { !0 }, b & if m.fr { sabe } else { !0 })) {
+                if (r[i] ^ q[i]) & sabe != 0 && !(real && (96..160).contains(&i) && nan_igual(r[i] & sabe, q[i] & sabe)) {
                     e.push(format!("r{i}: {:x} frente a {:x}", r[i], q[i]));
                 }
             }
@@ -178,13 +184,14 @@ fn registros(c: &[u32], m: Modo, s: u64) -> Regs {
         let f = |z: u64| match z % 4 { 0 | 1 => (F[(z >> 8) as usize % 22] as f32).to_bits() as u64, 2 => (z >> 8 & 0x80ff_ffff) | [0, 0x7f80_0000, 0x3f80_0000][(z >> 40) as usize % 3], _ => mez(z) >> 32 };
         // Con registros de 32 bits, la pareja comparte la elección para que también salgan f64 con sentido.
         let par = mez(s ^ 0x66 ^ (i as u64 / 2) << 42);
-        r[Reg::v(i, false).0 as usize] = if m.fr {
+        let v = if m.fr {
             if z & 1 == 0 { F[(z >> 8) as usize % 22].to_bits() } else { f(mez(z)) | f(mez(z ^ 1)) << 32 }
         } else if par & 1 == 0 {
             F[(par >> 8) as usize % 22].to_bits() >> (32 * (i & 1)) & 0xffff_ffff
         } else {
             f(mez(z))
         };
+        if m.fr || i & 1 == 0 { r[Reg::v(i, false).0 as usize] = v } else { r[Reg::v(i - 1, false).0 as usize] |= v << 32 }
     }
     for i in 0..8 {
         r[mips::fcc(i).0 as usize] = mez(s) >> i & 1;

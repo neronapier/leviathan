@@ -144,6 +144,7 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
                     Arquitectura::X86_64 => u64(b, p + 16 + 16 * 8),
                     Arquitectura::Arm64 => u64(b, p + 16 + 32 * 8),
                     Arquitectura::X86 => u32(b, p + 16 + 10 * 4).map(u64::from),
+                    _ => None,
                 };
                 if let Some(e) = e.filter(|e| *e != 0) {
                     c.bin.entrada = Some(e);
