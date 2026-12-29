@@ -2092,7 +2092,8 @@ impl Func {
             }
         }
     }
-    /// JALR (RISC-V) borra el bit 0 del destino, que en una dirección de vuelta ya es 0. En ARM elige el modo.
+    /// JALR (RISC-V) borra el bit 0 del destino, que en una dirección de vuelta ya es 0. En ARM elige el modo. Con
+    /// 32 bits, la mitad alta del registro es siempre 0.
     fn sin_bit0(&self, a: Id) -> Id {
         let mut i = a;
         while let Nodo::Un(U::Zext, x) = self.g.n(i) {
@@ -2100,7 +2101,7 @@ impl Func {
         }
         match self.g.n(i) {
             Nodo::Bin(B::And, x, k) if self.conv.enlace.is_some() && self.g.constante(k) == Some(masc(self.g.w(i)) & !1) => x,
-            _ if self.conv.arq == Arq::Arm32 => i,
+            _ if self.conv.ptr == 32 && self.conv.enlace.is_some() => i,
             _ => a,
         }
     }

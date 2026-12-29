@@ -317,6 +317,7 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                             Arquitectura::Arm64 => trampolin_arm(cx.bin, ini) == Some(d),
                             Arquitectura::Riscv64 | Arquitectura::Riscv32 => a.instrucciones == 3 && crate::riscv::es_plt(cx.bin, ini),
                             Arquitectura::Arm32 => a.instrucciones <= 4 && modo == 0 && crate::arm32::es_plt(cx.bin, ini),
+                            Arquitectura::Mips32 | Arquitectura::Mips64 => a.instrucciones <= 4 && crate::mips::es_plt(cx.bin, ini),
                         };
                         if forma {
                             a.trampolin = cx.ranuras.contains_key(&d).then_some(d);
@@ -574,7 +575,11 @@ impl<'a> Maquina<'a> {
     fn nueva(bin: &Binario, b: &'a [u8], ini: u64, thumb: bool) -> Self {
         match bin.arquitectura {
             Arquitectura::Arm64 => Maquina::Arm { r: Box::new([None; 32]), cmp: None, b, ini, pos: 0 },
-            a if !a.es_x86() => Maquina::Otra { r: Box::new(Registros::nuevo(8 * a.bytes_puntero() as u8)), b, ini, thumb },
+            a if !a.es_x86() => {
+                let mut r = Registros::nuevo(8 * a.bytes_puntero() as u8);
+                bin.valores_de_entrada(ini).into_iter().filter(|_| a.es_mips()).for_each(|(n, v)| r.trae(n.into(), v));
+                Maquina::Otra { r: Box::new(r), b, ini, thumb }
+            }
             a => {
                 let bits64 = a == Arquitectura::X86_64;
                 Maquina::X86 { d: Decoder::with_ip(if bits64 { 64 } else { 32 }, b, ini, DecoderOptions::NONE), i: Instruction::default(), bits64, e: Box::default() }
@@ -627,6 +632,9 @@ impl<'a> Maquina<'a> {
                 if cx.bin.arquitectura == Arquitectura::Arm32 {
                     return crate::arm32::paso(cx, b, dir, *thumb, r, tablas);
                 }
+                if cx.bin.arquitectura.es_mips() {
+                    return crate::mips::paso(cx, dir, r, tablas);
+                }
                 crate::riscv::paso(cx, b, dir, cx.bin.arquitectura == Arquitectura::Riscv64, r, tablas)
             }
         }
@@ -654,6 +662,13 @@ pub fn saltar_relleno(bin: &Binario, dir: u64) -> u64 {
                 _ => return dir + p as u64,
             }
         }
+    }
+    if bin.arquitectura.es_mips() {
+        // `nop` es la palabra nula.
+        while crate::lectura::u32(b, p) == Some(0) {
+            p += 4;
+        }
+        return dir + p as u64;
     }
     if bin.arquitectura == Arquitectura::Arm64 {
         while let Some(0xd503_201f | 0 | 0xd43e_0000) = crate::lectura::u32(b, p) {

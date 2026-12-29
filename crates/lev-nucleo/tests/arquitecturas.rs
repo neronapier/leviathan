@@ -21,7 +21,7 @@ fn compilar(destino: &[&str], optimiza: &str) -> tempfile::TempDir {
     d
 }
 
-/// `exentas`: funciones que con razón se quedan en N1.
+/// `exentas`: funciones que con razón se quedan en N1, siempre o solo con `-O0`.
 fn comprueba(destino: &[&str], exentas: &[&str]) {
     for optimiza in ["-O2", "-O0"] {
         let dir = compilar(destino, optimiza);
@@ -68,7 +68,7 @@ fn comprueba(destino: &[&str], exentas: &[&str]) {
         for n in FUENTE.lines().filter_map(|l| l.strip_prefix("N ")).filter_map(|l| l.split('(').next()?.split([' ', '*']).next_back()) {
             assert!(nombres.contains(n), "{que}: no se ha encontrado {n}");
         }
-        let sobran: Vec<_> = faltan.iter().filter(|n| !exentas.contains(n)).collect();
+        let sobran: Vec<_> = faltan.iter().filter(|n| !exentas.contains(n) && !(optimiza == "-O0" && exentas.contains(&format!("{n} -O0").as_str()))).collect();
         assert!(sobran.is_empty(), "{que}: no llegan a N2 {sobran:?}");
         assert!(escapan * 100 < cazados, "{que}: escapan {escapan} mutantes de {cazados}");
         assert!(cazados > n2 * 3, "{que}: solo {cazados} mutantes detectados");
@@ -98,4 +98,15 @@ fn thumb() {
 #[test]
 fn arm32_suave() {
     comprueba(&["--target=armv7a-linux-gnueabi", "-mcpu=cortex-a15", "-mfloat-abi=softfp"], &COMUNES);
+}
+/// En o32 un `float` es la mitad de un par, como en ARM; y con dos divisiones por lo mismo, la segunda trampa de divisor
+/// cero nunca salta.
+const O32: [&str; 5] = ["mezclaf -O0", "fbucle -O0", "cmpf -O0", "divide -O0", "dividu -O0"];
+#[test]
+fn mipsel() {
+    comprueba(&["--target=mipsel-linux-gnu", "-march=mips32r2"], &[&COMUNES[..], &O32].concat());
+}
+#[test]
+fn mips64el() {
+    comprueba(&["--target=mips64el-linux-gnuabi64", "-march=mips64r2"], &COMUNES);
 }

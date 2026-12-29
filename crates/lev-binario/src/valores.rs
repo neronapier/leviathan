@@ -36,6 +36,10 @@ impl Registros {
     pub fn nuevo(bits: u8) -> Self {
         Registros { r: [None; REGISTROS], ultima: [None; REGISTROS], escrito: 0, cota: None, cmp: None, it: 0, masc: if bits == 32 { 0xffff_ffff } else { u64::MAX } }
     }
+    /// Valor que un registro trae al entrar en la función.
+    pub fn trae(&mut self, n: usize, v: u64) {
+        self.ultima[n] = Some(v);
+    }
     /// Empieza un camino nuevo.
     pub fn olvida(&mut self) {
         self.r = [None; REGISTROS];

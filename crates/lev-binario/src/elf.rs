@@ -195,9 +195,10 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
         (Some(243), false) => (Arquitectura::Riscv32, if marcas & 6 == 4 { Abi::Ilp32d } else if marcas & 6 == 0 { Abi::Ilp32 } else { return Err("RISC-V con un convenio de coma flotante no admitido".into()) }),
         // Marca del enlazador de que los reales van en registros de VFP.
         (Some(40), false) => (Arquitectura::Arm32, if marcas & 0x400 != 0 { Abi::Aapcs32 } else { Abi::Aapcs32Suave }),
+        (Some(8), es64) => mips(c, &e, marcas, es64)?,
         (m, _) => return Err(format!("ELF de arquitectura no admitida (e_machine {})", m.unwrap_or(0))),
     };
-    if e.o.mayor {
+    if e.o.mayor && !c.bin.arquitectura.es_mips() {
         return Err("ELF big endian: arquitectura no admitida".into());
     }
     c.bin.mayor = e.o.mayor;
@@ -213,7 +214,7 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
     dinamico(c, &e);
 
     for s in &e.secs {
-        if s.nombre.starts_with(".plt") && s.marcas & 4 != 0 {
+        if (s.nombre.starts_with(".plt") || s.nombre == ".MIPS.stubs") && s.marcas & 4 != 0 {
             c.trampolines.push((s.dir, s.dir.saturating_add(s.tam)));
         }
         if s.nombre == ".eh_frame" && s.tipo != 8 {
@@ -239,6 +240,25 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
     }
     secciones_dwarf(c, b);
     Ok(())
+}
+
+fn mips(c: &mut Carga, e: &Elf, marcas: u32, x64: bool) -> Result<(Arquitectura, Abi), String> {
+    if marcas & 0x20 != 0 {
+        return Err("MIPS con el convenio n32: no admitido".into());
+    }
+    if matches!(marcas >> 28, 9 | 10) {
+        return Err("MIPS de la versión 6: no admitido".into());
+    }
+    if marcas & 0x0200_0000 != 0 {
+        return Err("microMIPS: no admitido".into());
+    }
+    if marcas & 0x0400_0000 != 0 {
+        c.nota("tiene código de MIPS16, que no se decodifica");
+    }
+    // `.MIPS.abiflags`: versión, conjunto, tamaños de los registros y, en el octavo byte, qué reales usa el convenio.
+    let real = e.segs.iter().find(|s| s.tipo == 0x7000_0003).and_then(|s| trozo(e.b, s.pos, s.en_archivo).get(7)).copied();
+    let abi = Mips { x64, mayor: e.o.mayor, suave: real == Some(3), fr: x64 || matches!(real, Some(4 | 6 | 7)), nan2008: marcas & 0x400 != 0 };
+    Ok((if x64 { Arquitectura::Mips64 } else { Arquitectura::Mips32 }, Abi::Mips(abi)))
 }
 
 /// Tabla de excepciones de ARM: una entrada por función, en orden, con su dirección relativa.
@@ -333,6 +353,9 @@ fn dinamico(c: &mut Carga, e: &Elf) {
     let tabla = trozo(e.b, d.pos, d.en_archivo);
     let paso = if e.es64 { 16 } else { 8 };
     let (mut v, mut bibliotecas) = ([0u64; 64], vec![]);
+    // MIPS: entradas locales de la GOT, número de símbolos y primero de los que tienen entrada propia.
+    let (mut locales, mut simbolos, mut primero) = (0, 0, 0);
+    let mips = c.bin.arquitectura.es_mips();
     let (mut relr, mut relrsz, mut gnu_hash, mut versym, mut verneed, mut verneednum) = (0, 0, 0, 0, 0, 0);
     for t in tabla.chunks_exact(paso) {
         let (k, x) = if e.es64 {
@@ -350,6 +373,9 @@ fn dinamico(c: &mut Carga, e: &Elf) {
             0x6fff_fff0 => versym = x,
             0x6fff_fffe => verneed = x,
             0x6fff_ffff => verneednum = x,
+            0x7000_000a => locales = x,
+            0x7000_0011 => simbolos = x,
+            0x7000_0013 => primero = x,
             _ => {}
         }
     }
@@ -370,7 +396,9 @@ fn dinamico(c: &mut Carga, e: &Elf) {
         relocs.par_extend(t.par_chunks_exact(n).filter_map(|r| {
             Some(if e.es64 {
                 let i = o.u64(r, 8)?;
-                (o.u64(r, 0)?, (i & 0xffff_ffff) as u32, (i >> 32) as usize, o.u64(r, 16))
+                // En MIPS de 64 bits son tres tipos de un byte después del símbolo, en el orden del archivo.
+                let (tipo, s) = if mips { (r[15].into(), o.u32(r, 8)? as usize) } else { ((i & 0xffff_ffff) as u32, (i >> 32) as usize) };
+                (o.u64(r, 0)?, tipo, s, o.u64(r, 16))
             } else {
                 let i = o.u32(r, 4)?;
                 (o.u32(r, 0)?.into(), i & 0xff, (i >> 8) as usize, o.u32(r, 8).map(u64::from))
@@ -387,6 +415,9 @@ fn dinamico(c: &mut Carga, e: &Elf) {
     let mut n = o.u32(e.en(hash), 4).filter(|_| hash != 0).unwrap_or(0) as usize;
     if gnu_hash != 0 {
         n = n.max(contar_gnu_hash(e, gnu_hash).unwrap_or(0));
+    }
+    if mips {
+        n = n.max(simbolos.min(1 << 32) as usize);
     }
     n = n.max(relocs.iter().map(|r| r.2 + 1).max().unwrap_or(0)).min(tabla.len() / tam_sim);
     let versiones = leer_versiones(e, verneed, verneednum, textos);
@@ -415,6 +446,30 @@ fn dinamico(c: &mut Carga, e: &Elf) {
         }
     }
     aplicar_relr(c, e, relr, relrsz);
+    if mips && pltgot != 0 {
+        // La GOT no lleva reubicaciones: primero las entradas locales, que ya traen su valor, y después una por símbolo.
+        let en = |i: u64| pltgot.wrapping_add(i.wrapping_mul(puntero));
+        for i in 2..locales.min(1 << 20) {
+            c.punteros.extend(c.bin.puntero(en(i)));
+        }
+        for (k, i) in (primero as usize..sims.len()).enumerate() {
+            let (s, dir) = (&sims[i], en(locales.wrapping_add(k as u64)));
+            con_ranura[i] = true;
+            if s.seccion != 0 {
+                c.escribir_puntero(dir, s.valor);
+                c.punteros.push(s.valor);
+            } else if !s.nombre.is_empty() {
+                c.escribir_puntero(dir, 0);
+                let b = biblioteca(s);
+                // Un símbolo sin definir con valor es su trampolín.
+                let trampolin = Some(s.valor).filter(|v| *v != 0 && c.bin.es_codigo(*v));
+                if let Some(d) = trampolin {
+                    c.trampolines.push((d, d + 16));
+                }
+                c.importacion(s.nombre.clone(), b, Some(dir), trampolin);
+            }
+        }
+    }
     for (s, usado) in sims.iter().zip(con_ranura) {
         if s.seccion == 0 && !usado && !s.nombre.is_empty() {
             let b = biblioteca(s);
@@ -487,6 +542,11 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     let que = match (m, tipo) {
         (_, 0) => return,
         (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) | (Arm32, 23) => Relativa,
+        (Mips32 | Mips64, 3) => if s.is_some() { Simbolo { con_sumando: true, ranura: false } } else { Relativa },
+        (Mips32 | Mips64, 51 | 127) => Simbolo { con_sumando: false, ranura: true },
+        (Mips32 | Mips64, 126) => Copia,
+        (Mips32 | Mips64, 128) => Resolutor,
+        (Mips32 | Mips64, 38..=50) => Tls,
         (X86_64, 1) => Simbolo { con_sumando: true, ranura: false },
         (X86, 1) | (Arm32, 2) => Simbolo { con_sumando: true, ranura: false },
         (Arm64, 257) => Simbolo { con_sumando: true, ranura: false },

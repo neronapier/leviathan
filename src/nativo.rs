@@ -52,6 +52,7 @@ pub(crate) fn convenio(a: Abi) -> &'static Convenio {
         Abi::Ilp32 => &ILP32,
         Abi::Aapcs32 => &AAPCS32,
         Abi::Aapcs32Suave => &AAPCS32_SUAVE,
+        Abi::Mips(m) => lev_nucleo::convenio::de_mips(lev_nucleo::mips::Modo { x64: m.x64, mayor: m.mayor, fr: m.fr, nan2008: m.nan2008 }, m.suave),
     }
 }
 /// Traduce un prototipo de C al convenio de llamada. `None` si algún valor viaja de una forma que
@@ -63,10 +64,13 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         _ => None,
     };
     // `long double` solo es un `double` corriente en Windows y en ARM64 de Apple.
-    let doble = conv.comunes || std::ptr::eq(conv, &ARM64_WIN) || std::ptr::eq(conv, &APPLE64);
+    let doble = std::ptr::eq(conv, &WIN64) || std::ptr::eq(conv, &ARM64_WIN) || std::ptr::eq(conv, &APPLE64);
     let (mut e, mut f, mut pila) = (0u8, 0u8, conv.pila0);
     let mut sueltos = 0;
     let mut params = vec![];
+    // Posición de cada argumento de o32, en palabras, y si aún pueden ir en registros reales.
+    let (mut palabra, mut reales) = (0i64, !p.variadica);
+    let o32 = matches!(conv.arq, Arq::Mips(m) if !m.x64);
     for (n, (_, t)) in p.parametros.iter().enumerate() {
         let flot = match t.clase {
             ClaseTipo::Flotante(w) => Some(w),
@@ -80,6 +84,25 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
                 params.push((Lugar::Pila(pila), w.min(32)));
                 pila += 4;
             }
+            continue;
+        }
+        if o32 {
+            let n = if w > 32 { 2 } else { 1 };
+            palabra = (palabra + n - 1) & -n;
+            reales &= flot.is_some();
+            let lugar = if reales && (f as usize) < conv.flotantes.len() {
+                f += 1;
+                Lugar::Flotante(f - 1)
+            } else if palabra < 4 {
+                if n > 1 {
+                    return None;
+                }
+                Lugar::Entero(palabra as u8)
+            } else {
+                Lugar::Pila(4 * palabra)
+            };
+            params.push((lugar, w));
+            palabra += n;
             continue;
         }
         // Aún no se sabe expresar un valor repartido entre dos registros.
@@ -97,9 +120,9 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         let lugar = if conv.comunes {
             // Cada posición tiene su registro, sea entero o flotante.
             match (n, flot) {
-                (0..4, Some(_)) => Lugar::Flotante(n as u8),
-                (0..4, None) => Lugar::Entero(n as u8),
-                _ => Lugar::Pila(8 + 8 * n as i64),
+                (n, Some(_)) if n < conv.fijos && !(conv.var_entera && p.variadica) => Lugar::Flotante(n as u8),
+                (n, _) if n < conv.fijos => Lugar::Entero(n as u8),
+                _ => Lugar::Pila(conv.pila0 + 8 * (n - conv.fijos) as i64),
             }
         } else if flot.is_some() && (f as usize) < conv.flotantes.len() && !(conv.arq == Arq::Arm32 && p.variadica) {
             f += 1;
@@ -276,6 +299,7 @@ fn hexa(d: u64) -> String {
 fn desensamblar(a: Arquitectura, d: u64, palabra: u32) -> Texto {
     match a {
         Arquitectura::Riscv64 | Arquitectura::Riscv32 => lev_binario::desensamblar_riscv(d, palabra, a == Arquitectura::Riscv64),
+        Arquitectura::Mips32 | Arquitectura::Mips64 => lev_binario::desensamblar_mips(d, palabra, a == Arquitectura::Mips64),
         _ => {
             let t = lev_binario::desensamblar_arm64(d, palabra);
             Texto { nemonico: t.nemonico, operandos: t.operandos, destino: t.destino, termina_bloque: t.termina_bloque }
@@ -308,6 +332,19 @@ fn instrucciones(p: &Prog, f: &Func) -> (Vec<Instruccion>, Vec<String>) {
         let bytes = p.codigo(*d).map_or(String::new(), |c| c.iter().take(i.len()).map(|b| format!("{b:02x}")).collect());
         let i = match i {
             Instr::X86(i) => i,
+            Instr::Fija(_, _, 8) => {
+                // Un salto de MIPS se traduce con su ranura, pero son dos instrucciones.
+                let x64 = p.bin.arquitectura == Arquitectura::Mips64;
+                return [*d, d + 4].map(|d| {
+                    let t = lev_binario::desensamblar_mips(d, p.bin.u32(d).unwrap_or(0), x64);
+                    if t.termina_bloque {
+                        cabezas.insert(i.sigue());
+                        cabezas.extend(t.destino);
+                    }
+                    let b = p.bin.leer::<4>(d).unwrap_or_default();
+                    Instruccion { dir: d, bytes: b.iter().map(|b| format!("{b:02x}")).collect(), nem: t.nemonico, ops: t.operandos, destino: t.destino.map(hexa) }
+                }).into();
+            }
             Instr::Fija(_, palabra, _) => {
                 let t = desensamblar(p.bin.arquitectura, *d, *palabra);
                 if t.termina_bloque {
@@ -568,7 +605,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let b = &p.bin;
     let programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
-        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits" }.into(),
+        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Mips32 | Arquitectura::Mips64 => if b.arquitectura == Arquitectura::Mips64 { "MIPS de 64 bits" } else { "MIPS de 32 bits" } }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
         externas: b.importaciones.iter().zip(&p.importadas).map(|(i, n)| Simbolo { nombre: n.clone(), dir: i.trampolin.or(i.ranura).unwrap_or(0) }).collect(),
         cadenas: b.cadenas.iter().map(|c| Cadena { dir: c.dir, texto: c.texto.clone(), usos: usos.remove(&c.dir).unwrap_or_default() }).collect(),

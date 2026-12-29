@@ -30,6 +30,8 @@ pub enum Arquitectura {
     Riscv32,
     /// A32 y Thumb: el bit 0 de una dirección de función dice cuál.
     Arm32,
+    Mips32,
+    Mips64,
 }
 
 impl Arquitectura {
@@ -37,15 +39,18 @@ impl Arquitectura {
     pub fn alineacion(self) -> u64 {
         match self {
             Self::X86_64 | Self::X86 => 1,
-            Self::Arm64 => 4,
+            Self::Arm64 | Self::Mips32 | Self::Mips64 => 4,
             Self::Riscv64 | Self::Riscv32 | Self::Arm32 => 2,
         }
     }
     pub(crate) fn es_x86(self) -> bool {
         matches!(self, Self::X86_64 | Self::X86)
     }
+    pub(crate) fn es_mips(self) -> bool {
+        matches!(self, Self::Mips32 | Self::Mips64)
+    }
     pub fn bytes_puntero(self) -> usize {
-        if matches!(self, Self::X86 | Self::Riscv32 | Self::Arm32) { 4 } else { 8 }
+        if matches!(self, Self::X86 | Self::Riscv32 | Self::Arm32 | Self::Mips32) { 4 } else { 8 }
     }
 }
 
@@ -76,6 +81,20 @@ pub enum Abi {
     Aapcs32,
     /// AAPCS de 32 bits con los reales en registros enteros.
     Aapcs32Suave,
+    /// MIPS: o32 con 32 bits y n64 con 64.
+    Mips(Mips),
+}
+/// Variantes del convenio de MIPS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mips {
+    pub x64: bool,
+    pub mayor: bool,
+    /// Los reales viajan en registros enteros.
+    pub suave: bool,
+    /// Registros reales de 64 bits (siempre en n64).
+    pub fr: bool,
+    /// Conversiones a entero y NaN de IEEE 754-2008.
+    pub nan2008: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -280,9 +299,11 @@ impl Binario {
         self.region(dir).is_some_and(|r| r.x && dir - r.dir < r.datos.len() as u64)
     }
     /// Registros generales que siempre valen lo mismo al entrar en la función de `dir`.
-    pub fn valores_de_entrada(&self, _dir: u64) -> Vec<(u8, u64)> {
-        // En RISC-V, `gp` es x3.
-        self.gp.map(|v| (3, v)).into_iter().collect()
+    pub fn valores_de_entrada(&self, dir: u64) -> Vec<(u8, u64)> {
+        // En RISC-V, `gp` es x3. En MIPS es x28, y el código independiente de la posición lo calcula con t9 (x25), que por
+        // convenio trae la dirección de la función.
+        let gp = if self.arquitectura.es_mips() { 28 } else { 3 };
+        self.gp.map(|v| (gp, v)).into_iter().chain(self.arquitectura.es_mips().then_some((25, dir))).collect()
     }
     pub fn funcion(&self, dir: u64) -> Option<&Candidata> {
         self.funciones.binary_search_by_key(&dir, |f| f.dir).ok().map(|i| &self.funciones[i])

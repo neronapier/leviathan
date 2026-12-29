@@ -1,10 +1,11 @@
 //! Lo que cambia de una arquitectura a otra: registros, convenio de llamada y descodificación.
 use crate::func::{Entorno, Firma, Lugar, Ret, PARAM};
 use crate::ir::*;
+use crate::mips::Modo;
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32, Arm32 }
+pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32, Arm32, Mips(Modo) }
 impl Arq {
     pub fn es_x86(self) -> bool {
         matches!(self, Arq::X64 | Arq::X86)
@@ -189,6 +190,44 @@ pub static AAPCS32: Convenio = Convenio {
 /// Con los reales en registros enteros.
 pub static AAPCS32_SUAVE: Convenio = Convenio { flotantes: &[], flot: None, ..AAPCS32 };
 
+// MIPS: v0, v1, a0-a3, t0-t9 (en n64, a0-a7, t0-t3, t8 y t9), at, ra, HI, LO y las condiciones; `gp` solo se conserva en n64.
+const VOL_MIPS: [Reg; 28] = une::<18, 10, 28>(une::<15, 3, 18>(seguidos(65, 1), [Reg(88), Reg(89), Reg(95)]), une::<2, 8, 10>([crate::mips::HI, crate::mips::LO], seguidos(176, 1)));
+const VOL_O32: [Reg; 55] = une::<29, 26, 55>(une::<1, 28, 29>([Reg(92)], VOL_MIPS), une::<20, 6, 26>(seguidos(96, 2), seguidos(138, 4)));
+const VOL_N64: [Reg; 52] = une::<28, 24, 52>(VOL_MIPS, seguidos(96, 2));
+const ENT_MIPS: [Reg; 10] = une::<8, 2, 10>(seguidos(80, 1), [Reg(94), Reg(95)]);
+const ENT_N64: [Reg; 11] = une::<1, 10, 11>([Reg(92)], ENT_MIPS);
+const GUARDA_O32: [Reg; 16] = une::<10, 6, 16>(ENT_MIPS, seguidos(136, 4));
+const GUARDA_N64: [Reg; 19] = une::<11, 8, 19>(ENT_N64, seguidos(144, 2));
+const O32: Convenio = Convenio {
+    arq: Arq::X86, ptr: 32,
+    // Los dos primeros reales van en f12 y f14, si no hay antes un entero. Quien llama reserva sitio para a0-a3.
+    enteros: &seguidos::<4>(68, 1), fijos: 4, flotantes: &[Reg(120), Reg(124)],
+    ent: Reg(66), seg: Reg(67), flot: Some(Reg(96)), sp: Reg(93), enlace: Some(Reg(95)),
+    volatiles: &VOL_O32, guardados: &GUARDA_O32,
+    ret_pila: 0, pila0: 16, hueco: 4, comunes: false, al: false, var_pila: false, canario: None,
+    corto: Corto::Ceros, encajado: false, var_entera: true, hilo: None,
+};
+const N64: Convenio = Convenio {
+    ptr: 64, enteros: &seguidos::<8>(68, 1), fijos: 8, flotantes: &seguidos::<8>(120, 2),
+    volatiles: &VOL_N64, guardados: &GUARDA_N64, pila0: 0, hueco: 8, comunes: true, corto: Corto::Signo, ..O32
+};
+/// Convenio de MIPS del modo que dicen los bits de `n`: 1 orden mayor, 2 IEEE 754-2008, 4 reales en registros enteros y
+/// 8 registros reales de 64 bits (o32).
+const fn mips(x64: bool, n: u8) -> Convenio {
+    let c = if x64 { N64 } else { O32 };
+    let arq = Arq::Mips(Modo { x64, mayor: n & 1 != 0, fr: x64 || n & 8 != 0, nan2008: n & 2 != 0 });
+    // Sin reales en el convenio no se comparte ninguna posición.
+    if n & 4 != 0 { Convenio { arq, flotantes: &[], flot: None, comunes: false, ..c } } else { Convenio { arq, ..c } }
+}
+static MIPS32: [Convenio; 16] = [mips(false, 0), mips(false, 1), mips(false, 2), mips(false, 3), mips(false, 4), mips(false, 5), mips(false, 6), mips(false, 7),
+    mips(false, 8), mips(false, 9), mips(false, 10), mips(false, 11), mips(false, 12), mips(false, 13), mips(false, 14), mips(false, 15)];
+static MIPS64: [Convenio; 8] = [mips(true, 0), mips(true, 1), mips(true, 2), mips(true, 3), mips(true, 4), mips(true, 5), mips(true, 6), mips(true, 7)];
+/// o32 o n64, con sus variantes.
+pub fn de_mips(m: Modo, suave: bool) -> &'static Convenio {
+    let n = m.mayor as usize | (m.nan2008 as usize) << 1 | (suave as usize) << 2;
+    if m.x64 { &MIPS64[n] } else { &MIPS32[n | (m.fr as usize) << 3] }
+}
+
 impl Convenio {
     /// Registro (o variable de pila) en que llega un parámetro.
     pub fn registro(&self, l: Lugar) -> Reg {
@@ -202,6 +241,7 @@ impl Convenio {
     /// (no en Win64, que devuelve esas estructuras por memoria, ni en 32 bits).
     pub fn segundo(&self, ret: Ret) -> Reg {
         match (ret, self.flot, self.flotantes) {
+            (Ret::ParFlot, Some(_), _) if matches!(self.arq, Arq::Mips(_)) => Reg::v(2, false),
             (Ret::ParFlot, Some(f), [a, b, ..]) if f == *a && !self.comunes => *b,
             _ => self.seg,
         }
@@ -223,7 +263,7 @@ impl Convenio {
     }
     /// ¿Es un registro de uso general? Los de ARM64 y RISC-V comparten números con los YMM.
     pub fn es_general(&self, r: Reg) -> bool {
-        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0), Arq::Arm32 => (64..79).contains(&r.0) }
+        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0), Arq::Arm32 => (64..79).contains(&r.0), Arq::Mips(_) => (65..96).contains(&r.0) }
     }
 }
 
@@ -254,7 +294,7 @@ impl Instr {
                     _ => false,
                 },
             // Los valores no se confunden entre arquitecturas: los de una no existen en las otras.
-            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13 | 0xe1a0_0000 | 0xe320_f000 | NOP_THUMB, 4) | (1 | NOP_THUMB, 2)),
+            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13 | 0xe1a0_0000 | 0xe320_f000 | NOP_THUMB | 0, 4) | (1 | NOP_THUMB, 2)),
         }
     }
     /// ¿Es de las que usan la pila por definición (`push`, `call`...)?
@@ -319,6 +359,11 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
             let ps = traducir(g, d, p, if arq == Arq::Riscv64 { Xlen::X64 } else { Xlen::X32 }).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
             Ok((ps, Instr::Fija(d, p, n)))
         }
+        Arq::Mips(m) => {
+            let n = crate::mips::largo(cod, m).ok_or_else(|| NoEsCodigo(format!("instrucción inválida en 0x{d:x}")))?;
+            let ps = crate::mips::traducir(g, d, cod, m).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
+            Ok((ps, Instr::Fija(d, crate::mips::palabra(cod, 0, m).unwrap_or(0), n)))
+        }
         Arq::Arm32 => {
             use crate::arm32::{largo, traducir};
             let n = largo(d, cod).ok_or_else(|| NoEsCodigo(format!("instrucción inválida en 0x{d:x}")))?;
@@ -376,7 +421,7 @@ mod pruebas {
     }
     #[test]
     fn volatiles_y_guardados_no_se_cruzan() {
-        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE].into_iter().enumerate() {
+        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE].into_iter().chain(&MIPS32).chain(&MIPS64).enumerate() {
             let v = Regs::de(c.volatiles);
             let mut vistos = Regs::default();
             for r in c.volatiles {

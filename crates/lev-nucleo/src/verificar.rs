@@ -1026,7 +1026,7 @@ impl<'c, 'a> Original<'c, 'a> {
         // CMOVcc y SETcc, CSEL y su familia, y FCSEL.
         let elige = match &i {
             Instr::X86(i) => i.condition_code() != ConditionCode::None && !i.is_jcc_short_or_near() && !i.is_loop() && !i.is_loopcc(),
-            Instr::Fija(_, w, _) => match self.cx.conv.arq {
+            Instr::Fija(_, w, n) => match self.cx.conv.arq {
                 Arq::Arm64 => w >> 21 & 0xff == 0xd4 || w >> 24 & 0x7f == 0x1e && w >> 21 & 1 == 1 && w >> 10 & 3 == 3,
                 // SLT y SLTU, con registro o inmediato; comparaciones y extremos reales, y extremos atómicos.
                 Arq::Riscv64 | Arq::Riscv32 => match w & 0x7f {
@@ -1039,6 +1039,13 @@ impl<'c, 'a> Original<'c, 'a> {
                 // Toda instrucción condicional que no salta, los bloques IT, SEL y VSEL.
                 Arq::Arm32 if d & 1 == 0 => *w >> 28 < 14 && w >> 25 & 7 != 5 || w & 0x0ff0_00f0 == 0x0680_00b0 || w >> 23 == 0x1fc && w >> 9 & 7 == 5,
                 Arq::Arm32 => *w >> 8 == 0xbf || w & 0xfff0_f0f0 == 0xfaa0_f080 || w >> 23 == 0x1fc && w >> 9 & 7 == 5,
+                // SLT y sus variantes, MOVZ, MOVN, MOVF y MOVT, y las comparaciones reales; también en la ranura de un salto.
+                Arq::Mips(m) => [Some(*w), p.codigo(d).filter(|_| *n == 8).and_then(|c| crate::mips::palabra(c, 4, m))].into_iter().flatten().any(|w| match w >> 26 {
+                    0 => matches!(w & 63, 1 | 0x0a | 0x0b | 0x2a | 0x2b),
+                    0x0a | 0x0b => true,
+                    0x11 => w >> 21 & 31 >= 16 && matches!(w & 63, 17..=19 | 48..),
+                    _ => false,
+                }),
                 _ => false,
             },
         };
@@ -2396,6 +2403,13 @@ fn constantes(i: &Instr, arq: Arq) -> Vec<u64> {
                 let i = w >> 15 & 0x800 | w >> 4 & 0x700 | w & 0xff;
                 pon(if w >> 25 & 1 == 1 { if w >> 22 & 1 == 1 { (w >> 4 & 0xf000 | i) as u64 } else { i as u64 } } else { crate::arm32::expande(i) as u64 });
             }
+            _ => {}
+        },
+        // Inmediatos de las operaciones enteras y LUI.
+        Instr::Fija(_, w, _) if matches!(arq, Arq::Mips(_)) => match w >> 26 {
+            8..=11 | 0x18 | 0x19 => pon(*w as i16 as u64),
+            12..=14 => pon((w & 0xffff) as u64),
+            15 => pon((w << 16) as i32 as u64),
             _ => {}
         },
         Instr::Fija(_, w, 4) if arq == Arq::Arm64 => {
