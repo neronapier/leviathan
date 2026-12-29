@@ -47,12 +47,13 @@ struct Mapa {
 static MAPA64: Mapa = Mapa { importadas: 0x7e00_0000_0000, pila: 0x7ffd_0000_1000, monton: 0x5100_0000_0000, hilo: 0x7100_0000_0000, w: 64, techo: PILA_ARGS };
 /// Go: los argumentos y resultados de la pila son de quien llama, y lo que se escriba en ellos se compara.
 static MAPA_GO: Mapa = Mapa { importadas: 0x7e00_0000_0000, pila: 0x7ffd_0000_1000, monton: 0x5100_0000_0000, hilo: 0x7100_0000_0000, w: 64, techo: 8 };
-/// En m68k la pila se alinea a 4: así el primer argumento no comparte palabra con la dirección de retorno, y se puede seguir.
-static MAPA_M68K: Mapa = Mapa { importadas: 0xe000_0000, pila: 0xbf00_1004, monton: 0x5100_0000, hilo: 0x7100_0000, w: 32, techo: PILA_ARGS };
+/// Con la dirección de retorno en la pila, los argumentos empiezan detrás, alineados a 16 como pide el convenio de x86: así
+/// el primero no comparte palabra con ella y se puede seguir de dónde sale cada valor.
+static MAPA32_RETORNO: Mapa = Mapa { importadas: 0xe000_0000, pila: 0xbf00_100c, monton: 0x5100_0000, hilo: 0x7100_0000, w: 32, techo: PILA_ARGS };
 static MAPA32: Mapa = Mapa { importadas: 0xe000_0000, pila: 0xbf00_1000, monton: 0x5100_0000, hilo: 0x7100_0000, w: 32, techo: PILA_ARGS };
 impl Mapa {
     fn de(conv: &Convenio) -> &'static Mapa {
-        if conv.arq == Arq::M68k { &MAPA_M68K } else if conv.ptr == 32 { &MAPA32 } else { &MAPA64 }
+        if conv.ptr == 32 && conv.ret_pila > 0 { &MAPA32_RETORNO } else if conv.ptr == 32 { &MAPA32 } else { &MAPA64 }
     }
     /// Ranura de la que sale una dirección de importación.
     fn ranura(&self, d: u64) -> u64 {
@@ -108,6 +109,16 @@ enum Celda {
 struct Entrada {
     s: u64,
     fijas: Vec<(Celda, u64)>,
+}
+/// La misma entrada con todo lo que puede ser un puntero de 32 bits en la mitad alta de la memoria: ahí se nota si el C lo
+/// extiende con signo o sin él.
+fn voltea(e: &Entrada, celdas: &[(Celda, u64, u8)]) -> Option<Entrada> {
+    let sube = |v: u64| if (0x1_0000..1 << 31).contains(&v) { v | 1 << 31 } else { v };
+    let nuevas: Vec<_> = celdas.iter().filter(|c| c.2 == 0).filter_map(|(c, v, _)| {
+        let x = if matches!(c, Celda::Mem(_)) { sube(v & masc(32)) | sube(v >> 32) << 32 } else { sube(*v) };
+        (x != *v).then_some((*c, x))
+    }).collect();
+    (!nuevas.is_empty()).then(|| e.con(&nuevas))
 }
 impl Entrada {
     fn con(&self, nuevas: &[(Celda, u64)]) -> Entrada {
@@ -2376,8 +2387,8 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         if r.validas as u64 >= bastante && (r.trabajo >= casos * 250 || r.validas as u64 >= casos * 5) || corridas >= casos * 10 || r.trabajo >= esf.trabajo {
             break;
         }
-        corridas += 1;
         let en = busca.siguiente(&o.sitios);
+        corridas += !busca.aparte as u64;
         let ini = iniciales(&en, f, conv, &ps);
         let fijas = en.memoria();
         let nueva = || Mem { cx: &cx, en: &en, fijas: &fijas, pal: FxHashMap::default(), huella: 0, relleno: 0 };
@@ -2398,6 +2409,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         // ningún programa los cambia.
         let guardados = [p.canario_global().and(canario), match p.canario_global() { Some(Canario::Ranura(r)) => Some(r), _ => None }];
         let valida = valida && guardados.into_iter().flatten().all(|d| m1.lee(d, conv.ptr / 8) == nueva().lee(d, conv.ptr / 8));
+        if !valida && busca.aparte { continue }
         if !valida {
             busca.aprender(&en, &mut o, fin1, false);
             continue;
@@ -2471,6 +2483,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
             r.dif = Some(format!("{x}; {donde} (entrada {corridas}, rdi={:x} rsi={:x} rdx={:x}; fijadas {:x?})", ini[7], ini[6], ini[2], en.fijas.iter().take(8).collect::<Vec<_>>()));
             break;
         }
+        if busca.aparte { continue }
         // Si no devuelve intactos los registros que debe, se ha pisado su propia pila: no prueba nada.
         if fin1 == Fin1::Vuelve && conserva.iter().any(|k| regs[*k] != ini[*k]) {
             busca.aprender(&en, &mut o, fin1, false);
@@ -2616,6 +2629,9 @@ struct Busca {
     hechas: FxHashSet<u64>,
     /// Entradas válidas y las celdas que leyó cada una.
     buenas: Vec<Vec<(Entrada, Vec<(Celda, u64, u8)>)>>,
+    /// Entradas con los punteros en la otra mitad de la memoria, una por camino. Van aparte: ni cuentan ni se aprende de ellas.
+    volteadas: VecDeque<Entrada>,
+    aparte: bool,
     /// Camino recorrido (qué decisiones y en qué sentido) y su sitio en `buenas`.
     caminos: FxHashMap<u64, usize>,
     dic: Vec<u64>,
@@ -2631,7 +2647,7 @@ impl Busca {
         dic.dedup();
         dic.truncate(256);
         dic.extend([0, 1, u64::MAX, 0x7fff_ffff, 0x8000_0000, 1 << 63, 0xffff_ffff]);
-        Busca { mapa, semilla, n: 0, pend: Default::default(), solapes: Default::default(), solapadas: 0, vecinas: 0, cuenta: FxHashMap::default(), hechas: FxHashSet::default(), buenas: vec![], caminos: FxHashMap::default(), dic, azar: Azar(mez(f.dir ^ semilla << 32)) }
+        Busca { mapa, semilla, n: 0, pend: Default::default(), solapes: Default::default(), solapadas: 0, vecinas: 0, cuenta: FxHashMap::default(), hechas: FxHashSet::default(), buenas: vec![], volteadas: Default::default(), aparte: false, caminos: FxHashMap::default(), dic, azar: Azar(mez(f.dir ^ semilla << 32)) }
     }
     fn cabe(&self, m: Meta, max: u8) -> bool {
         self.cuenta.get(&m).is_none_or(|c| c.0 < 3 && c.0 + c.1 < max)
@@ -2659,6 +2675,9 @@ impl Busca {
         None
     }
     fn siguiente(&mut self, sitios: &[Sitio]) -> Entrada {
+        let volteada = self.volteadas.pop_front();
+        self.aparte = volteada.is_some();
+        if let Some(e) = volteada { return e }
         self.n += 1;
         if self.n > 6 && self.n % 4 == 1 && let Some(e) = self.solapes.iter_mut().find_map(|c| c.pop_front()) {
             self.solapadas += 1;
@@ -3105,6 +3124,7 @@ impl Busca {
         }
         if self.buenas[k].len() < 8 {
             let c: Vec<_> = o.or.orden.iter().filter(|c| c.0 != Celda::Mem(o.or.canario) && !ajeno(&c.0)).take(64).map(|(c, v)| (*c, *v, o.or.flot.get(c).copied().unwrap_or(0))).collect();
+            if self.mapa.w == 32 && self.buenas[k].is_empty() && k < 64 { self.volteadas.extend(voltea(e, &c)) }
             self.buenas[k].push((e.clone(), c));
         }
     }
@@ -3170,4 +3190,19 @@ fn constantes(i: &Instr, arq: Arq) -> Vec<u64> {
         _ => {}
     }
     v
+}
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::convenio::*;
+    /// Lo que se deduce de una palabra de 8 bytes vale para toda ella: ninguna puede tener a la vez un argumento y la
+    /// dirección de retorno, que no se elige.
+    #[test]
+    fn el_primer_argumento_no_comparte_palabra_con_la_direccion_de_retorno() {
+        for c in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE, &PPC32, &PPC64LE, &PPC64, &SPARC32, &SPARC64, &M68K] {
+            assert_eq!((Mapa::de(c).pila + c.ret_pila as u64) % 8, 0, "{:?}", c.arq);
+        }
+        // Al llamar, x86 alinea la pila a 16 antes de guardar la dirección de retorno.
+        assert_eq!((Mapa::de(&X86).pila + 4) % 16, 0);
+    }
 }
