@@ -309,10 +309,13 @@ pub fn esqueleto(p: &Paquete, b: &[u8]) -> Option<Vec<Hueso>> {
         })
     })
 }
-/// Nanite guarda la malla entera en páginas propias, que empiezan por «NF» y van en una lista de bytes; lo demás es una reserva sencilla.
-pub fn nanite(b: &[u8]) -> bool {
-    // Detrás va una cuenta: con un cero sería un número más de una lista de índices.
-    memchr::memmem::find_iter(b, b"NF").any(|i| i >= 4 && b.get(i + 2..i + 4).is_some_and(|x| x != [0, 0]) && le32(b, i - 4).is_ok_and(|n| (4096..=b.len() - i).contains(&(n as usize))))
+/// Nanite guarda la malla entera en páginas propias, en una lista de bytes que empieza por «NF»; lo demás es una reserva sencilla.
+/// Va detrás de todos los niveles. Se descarta lo que pueda ser un índice de una malla de `n` vértices.
+pub fn nanite(b: &[u8], n: usize) -> bool {
+    let hay = |desde: usize| memchr::memmem::find_iter(&b[desde..], b"NF").map(|i| i + desde).any(|i| {
+        i >= desde + 4 && le32(b, i).is_ok_and(|x| x >> 16 != 0 && x as usize >= n) && le32(b, i - 4).is_ok_and(|k| (4096..=b.len() - i).contains(&(k as usize)))
+    });
+    hay(0) && hay(candidatos(b).filter_map(|i| vertices(b, i).ok()).map(|x| x.1).max().unwrap_or(0))
 }
 fn es_material(p: &Paquete, r: i32) -> bool {
     r != 0 && p.vale(r) && p.clase_de(r).contains("Material")
