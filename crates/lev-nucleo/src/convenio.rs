@@ -295,7 +295,7 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
                 return Ok((vec![p], Instr::X86(i)));
             }
             #[cfg(feature = "ampliado")]
-            let ps = crate::x86::traducir_ampliado(g, &i);
+            let ps = crate::x86::traducir_seguido(g, &i, cod);
             #[cfg(not(feature = "ampliado"))]
             let ps = crate::x86::traducir(g, &i);
             let ps = ps.map_err(|x| {
