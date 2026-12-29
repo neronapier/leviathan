@@ -71,6 +71,11 @@ pub fn sin_prototipo(a: &Dest, r: Option<&(String, Ty)>, r2: Option<&String>, re
         None => false,
     }
 }
+/// ¿Se guarda en 64 bits un resultado de 32? El original deja a cero la mitad alta, y C extendería el signo de un `int`:
+/// se escribe pasándolo antes a natural.
+pub fn sin_signo(a: &Dest, r: Option<&(String, Ty)>, ret: Ret) -> bool {
+    !matches!(a, Dest::Puntero(_)) && ret == Ret::Entero(32) && matches!(r, Some((_, Ty::I(64) | Ty::N(64))))
+}
 /// El tipo de una variable: el de su declaración. Las mitades de `par64`, `par_doble` y `partes80` lo tienen fijo.
 fn declarada(n: &str, t: Ty) -> Ty {
     if n.ends_with(".p.se") { Ty::N(16) } else if n.ends_with("d.a") || n.ends_with("d.b") { Ty::F(64) } else if n.contains('.') { Ty::N(64) } else { t }
@@ -433,6 +438,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                                 Dest::Puntero(_) if args.iter().any(|x| flota(crate::c::tipo(x))) => *t,
                                 Dest::Puntero(_) => Ty::N(64),
                                 _ if libre => if flota(*t) { Ty::F(64) } else { Ty::N(64) },
+                                _ if sin_signo(a, r.as_ref(), *ret) => Ty::N(32),
                                 _ => tipo_ret(*ret),
                             };
                             self.guarda(n, if flota(de) { fl } else { en } & masc(de.bits()), de, *t)?;

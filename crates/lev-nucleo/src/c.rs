@@ -529,7 +529,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                     Dest::Puntero(e) => format!("(*(funcion *)({}))", esc(e, 0)),
                 };
                 let con_tipo = f.starts_with("((") && f.contains("_t");
-                let a: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
+                let vs: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
                     // La conversión de la propia llamada borra su prototipo, o da otro con enteros.
                     _ if con_tipo => esc(x, 0),
                     _ if f.starts_with('(') => suelto_o_dato(x),
@@ -538,8 +538,9 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                     Param::Puntero(t) => a_puntero(x, &t),
                 }).collect();
                 let pt = r.as_ref().filter(|_| r2.is_none()).and_then(|r| cx.puntero(&r.0)).map_or(String::new(), |t| format!("({t})"));
+                let pt = if r2.is_none() && !otro && crate::maquina::sin_signo(a, r.as_ref(), *ret) { pt + "(unsigned)" } else { pt };
                 let r = r.as_ref().map(|r| &r.0).or(r2.as_ref()).map_or(String::new(), |n| format!("{} = ", if r2.is_some() { n.split('.').next().unwrap().to_string() + if largo { ".x" } else { "" } } else { n.clone() }));
-                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", a.join(", "), if !otro && matches!(ret, crate::func::Ret::Par | crate::func::Ret::ParFlot) && r2.is_none() && !r.is_empty() { ".a" } else { "" });
+                let _ = writeln!(s, "{sg}{r}{pt}{f}({}){};", vs.join(", "), if !otro && matches!(ret, crate::func::Ret::Par | crate::func::Ret::ParFlot) && r2.is_none() && !r.is_empty() { ".a" } else { "" });
             }
             S::Si(c, a, b) => {
                 let _ = writeln!(s, "{sg}if ({}) {{", esc(c, 0));

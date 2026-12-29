@@ -5,14 +5,14 @@ use lev_nucleo::{c::*, convenio::*, func::*, generar::*, ir::{B, U}, verificar::
 
 const BASE: u64 = 0x40_0000;
 const RANURA: u64 = 0x40_4000;
-/// El código y la firma de la función importada.
-struct Prog(Vec<u8>, Vec<(Lugar, u8)>);
+/// El código, los parámetros de la función importada y si es variádica.
+struct Prog(Vec<u8>, Vec<(Lugar, u8)>, bool);
 impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> { self.0.get(d.checked_sub(BASE)? as usize..).filter(|c| !c.is_empty()) }
     fn es_funcion(&self, d: u64) -> bool { d == BASE }
     fn firma(&self, _: u64) -> Option<Firma> { None }
     fn importada(&self, d: u64) -> Option<Firma> {
-        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0 })
+        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: self.2, no_vuelve: false, modifica: None, limpia: 0 })
     }
     fn constante(&self, _: u64, _: u8) -> Option<u64> { None }
     fn convenio(&self) -> &'static Convenio { &SYSV }
@@ -28,7 +28,7 @@ impl Nombres for Prog {
 fn monta(params: Vec<(Lugar, u8)>, f: impl FnOnce(&mut CodeAssembler)) -> (Prog, Func, FuncionC) {
     let mut a = CodeAssembler::new(64).unwrap();
     f(&mut a);
-    let p = Prog(a.assemble(BASE).unwrap(), params);
+    let p = Prog(a.assemble(BASE).unwrap(), params, false);
     let f = construir(&p, BASE).unwrap();
     let c = generar(&f, &p).unwrap();
     (p, f, c)
@@ -157,4 +157,49 @@ fn un_par_de_double_se_compara_por_sus_dos_mitades() {
     assert!(r.dif.is_none() && lev_nucleo::c::incoherencias(&c).is_empty(), "{r:?} {}", c.escribir());
     c.cuerpo = vec![S::RetornaPar(suma, *v(1))];
     assert!(comparar(&p, BASE, &f, &c, 200).dif.is_some(), "{}", c.escribir());
+}
+/// El signo de un `double` mirado como entero: la ayuda da un natural, así que la comparación necesita la conversión.
+#[test]
+fn el_signo_de_los_bits_de_un_double() {
+    let (p, f, c) = monta(vec![], |a| {
+        a.movq(rcx, xmm0).unwrap();
+        a.mov(eax, 7).unwrap();
+        a.mov(edx, 9).unwrap();
+        a.test(rcx, rcx).unwrap();
+        a.cmovs(eax, edx).unwrap();
+        a.ret().unwrap();
+    });
+    let r = comparar(&p, BASE, &f, &c, 200);
+    assert!(r.dif.is_none(), "{:?}\n{}", r.dif, c.escribir());
+}
+/// Una función variádica se declara sin parámetros: un 5 llegaría como `int` a un parámetro de 64 bits.
+#[test]
+fn una_constante_para_una_variadica_se_ensancha() {
+    let mut p = Prog(vec![], vec![(Lugar::Entero(0), 64)], true);
+    let mut a = CodeAssembler::new(64).unwrap();
+    a.sub(rsp, 8).unwrap();
+    a.mov(edi, 5).unwrap();
+    a.xor(eax, eax).unwrap();
+    a.call(qword_ptr(RANURA)).unwrap();
+    a.add(rsp, 8).unwrap();
+    a.ret().unwrap();
+    p.0 = a.assemble(BASE).unwrap();
+    let f = construir(&p, BASE).unwrap();
+    let c = generar(&f, &p).unwrap();
+    assert!(c.escribir().contains("guarda((uint64_t)5"), "{}", c.escribir());
+    assert!(comparar(&p, BASE, &f, &c, 200).dif.is_none(), "{}", c.escribir());
+}
+/// `int` guardado en 64 bits: el original deja ceros encima y C extendería el signo.
+#[test]
+fn un_int_devuelto_y_guardado_en_64_bits() {
+    let (p, f, c) = monta(vec![], |a| {
+        a.push(rbx).unwrap();
+        a.mov(rbx, rdi).unwrap();
+        a.call(qword_ptr(RANURA)).unwrap();
+        a.mov(qword_ptr(rbx), rax).unwrap();
+        a.pop(rbx).unwrap();
+        a.ret().unwrap();
+    });
+    let r = comparar(&p, BASE, &f, &c, 200);
+    assert!(r.dif.is_none(), "{:?}\n{}", r.dif, c.escribir());
 }
