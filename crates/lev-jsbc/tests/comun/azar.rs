@@ -45,7 +45,8 @@ impl G {
             0..=6 => { let o = ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "+", "-", "**"][self.a.n(14) as usize]; let (a, b) = (self.ex(d), self.ex(d)); format!("({a} {o} {b})").replace("(-1 **", "((-1) **").replace("(-0 **", "((-0) **") }
             7..=10 => { let o = ["<", ">", "<=", ">=", "==", "!=", "===", "!=="][self.a.n(8) as usize]; let (a, b) = (self.ex(d), self.ex(d)); format!("({a} {o} {b})") }
             11..=13 => { let o = ["&&", "||"][self.a.n(2) as usize]; let (a, b) = (self.ex(d), self.ex(d)); format!("({a} {o} {b})") }
-            14 => { let (a, b) = (self.ex(d), self.ex(d)); format!("({a} ?? {b})") }
+            // Como condición, todos los compiladores de Hermes traducen mal `(x || 3) ?? y`: lo dejan en `x != null`.
+            14 => { let (a, b) = (self.ex(d), self.ex(d)); if a.contains("||") || a.contains("&&") { format!("(n({a}) ?? {b})") } else { format!("({a} ?? {b})") } }
             15 | 16 => { let (a, b, c) = (self.ex(d), self.ex(d), self.ex(d)); format!("({a} ? {b} : {c})") }
             17 => { let a = self.ex(d); let o = ["!", "-", "~", "+", "typeof ", "!!"][self.a.n(6) as usize]; if o == "-" || o == "+" { format!("({o}n({a}))") } else { format!("({o}{a})") } }
             18 | 19 => { let v = self.var(); ["++", "--"][self.a.n(2) as usize].to_string() + &v }

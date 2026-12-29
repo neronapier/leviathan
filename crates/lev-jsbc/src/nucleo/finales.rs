@@ -137,7 +137,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     if !arg.is_empty() || prop(&k, "iterator").is_none() { return mal!()  }
     for x in &reg { for o in &b[*x as usize].ops { if let Op::Haz(Ex::Asigna(a, _)) = o && let Ex::Casilla(a, k) = **a && propias.contains(&(a, k)) && matches!(d.valor(&Ex::Casilla(a, k)), Ex::LlamaCon(..) | Ex::Prop(..)) { return mal!() } } }
     for y in otras {
-        let mut p = Par { b, exc: Var::MAX, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default() };
+        let mut p = Par { b, exc: Var::MAX, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default(), mismas: FxHashSet::default() };
         if !p.casa((sale, 0), (y, 0)) { return mal!() }
     }
     let man = b[s].man.clone();
@@ -285,6 +285,8 @@ struct Par<'a> {
     copia: FxHashSet<u32>,
     fin: Option<Pos>,
     vistos: FxHashSet<(Pos, Pos)>,
+    /// Variables a las que la copia y el manejador dan el mismo valor.
+    mismas: FxHashSet<Var>,
 }
 
 impl Par<'_> {
@@ -328,7 +330,7 @@ impl Par<'_> {
                         if v != w {
                             self.var.insert(*w, *v);
                             self.extra.push((f, *w, Extra::Destino));
-                        }
+                        } else { self.mismas.insert(*v); }
                     }
                     (Some(Op::Haz(e)), Some(Op::Pon(w, g))) if self.pasa(g) == *e => self.extra.push((f, *w, Extra::Resultado)),
                     (Some(Op::Haz(e)), Some(Op::Haz(g))) if self.pasa(g) == *e => {}
@@ -440,9 +442,13 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
     let viva = vivas(b, &tras);
     let mut cont: Vec<(u32, Pos)> = vec![];
     let mut extras: FxHashMap<(Pos, Var), (usize, Extra)> = FxHashMap::default();
+    // Lo que el manejador escribe para sí. Si hace falta después de la copia, esta no lo tocaba: necesita otro nombre.
+    let propias: FxHashSet<Var> = cuerpo.iter().flat_map(|x| &b[*x as usize].ops).filter_map(|o| match o { Op::Pon(v, _) if *v != exc => Some(*v), _ => None }).collect();
+    let mut choca: Vec<Var> = vec![];
+    let mut comunes: FxHashSet<Var> = FxHashSet::default();
     let mut por_salida: Vec<(Vec<(Pos, Var, Extra)>, Pos)> = vec![];
     for &y in &sal {
-        let mut p = Par { b, exc, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default() };
+        let mut p = Par { b, exc, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default(), mismas: FxHashSet::default() };
         if !p.casa((h, 1), (y, 0)) { return false }
         let Some(k) = p.fin else { return false };
         // Solo importan las asignaciones que se leen después de la copia.
@@ -455,6 +461,7 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
             for o in kb.ops[k.1..].iter().rev() { match o { Op::Pon(w, e) => { v.remove(w); lee(e, &mut v) } Op::Haz(e) | Op::Ambito(_, e) => lee(e, &mut v), Op::Depura => {} } }
             if let Some(&m) = kb.man.first() { v.extend(viva[m as usize].iter().copied()) }
         }
+        for w in &propias { if v.contains(w) { if p.mismas.contains(w) { comunes.insert(*w); } else if !choca.contains(w) { choca.push(*w) } } }
         let ex: Vec<_> = p.extra.into_iter().filter(|e| v.contains(&e.1)).collect();
         por_salida.push((ex.clone(), k));
         for (q, w, e) in ex { let n = extras.len(); if extras.entry((q, w)).or_insert_with(|| (n, e.clone())).1 != e { return false } }
@@ -477,6 +484,8 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
         }
     }
     let def: FxHashSet<Var> = cuerpo.iter().flat_map(|x| &b[*x as usize].ops).filter_map(|o| match o { Op::Pon(v, _) => Some(*v), _ => None }).chain(extras.keys().map(|k| k.1)).collect();
+    choca.sort_unstable();
+    for v in &choca { if comunes.contains(v) || extras.keys().any(|k| k.1 == *v) || fuera.iter().any(|m| viva[*m as usize].contains(v)) { return false } }
     // Todo casa: se escribe.
     let b = &mut c.bloques;
     let mut ins: Vec<((Pos, Var), (usize, Extra))> = extras.into_iter().collect();
@@ -496,6 +505,16 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
     }
     for &x in &cuerpo { if matches!(&b[x as usize].fin, Fin::Lanza(Ex::Var(v)) if *v == exc) { b[x as usize].fin = Fin::FinFinal(h) } }
     b[h as usize].ops.remove(0);
+    for v in choca {
+        let t = c.nvars;
+        c.nvars += 1;
+        for &x in &cuerpo {
+            let q = &mut b[x as usize];
+            q.cambia(&mut |e| if *e == Ex::Var(v) { *e = Ex::Var(t) });
+            for o in &mut q.ops { if let Op::Pon(w, _) = o && *w == v { *w = t } }
+        }
+        b[h as usize].ops.insert(0, Op::Pon(t, Ex::Var(v)));
+    }
     for &x in &ext { let mut m = vec![h]; m.extend(&fuera); b[x as usize].man = m }
     let mut nuevo: FxHashMap<u32, u32> = FxHashMap::default();
     for (y, k) in cont {

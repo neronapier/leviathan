@@ -20,7 +20,13 @@ pub fn reconocer(b: &[u8]) -> Option<&'static str> {
 pub fn decompilar(b: &[u8]) -> Result<Salida, String> {
     if hermes::formato::es(b) {
         let (texto, notas) = HILOS.ejecutar(|| hermes::decompilar(b))??;
-        return Ok(Salida { lenguaje: HERMES, archivos: vec![Archivo { ruta: "programa.js".into(), texto }], notas });
+        return Ok(Salida { lenguaje: "JavaScript", archivos: vec![Archivo { ruta: "programa.js".into(), texto }], notas });
     }
     Err(if v8::es(b) { v8::explicar(b) } else { "no es bytecode de JavaScript reconocido".into() })
+}
+
+/// Compilador y versión de un bytecode reconocido y, si no se decompila, por qué.
+pub fn describir(b: &[u8]) -> Option<(String, Option<String>)> {
+    if hermes::formato::es(b) { return Some(hermes::formato::describir(b)) }
+    v8::es(b).then(|| (v8::nombre(b), Some(v8::explicar(b))))
 }

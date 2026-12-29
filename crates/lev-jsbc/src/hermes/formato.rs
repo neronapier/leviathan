@@ -60,13 +60,24 @@ impl<'a> Cursor<'a> {
 /// También la forma «delta», que guarda las diferencias con otro archivo y lleva la magia negada.
 pub fn es(b: &[u8]) -> bool { u64e(b, 0).is_some_and(|m| m == MAGIA || m == !MAGIA) }
 
-pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
+pub fn describir(b: &[u8]) -> (String, Option<String>) {
+    let falta = admite(b).err();
+    (match u32e(b, 8) { Some(v) if u64e(b, 0) == Some(MAGIA) => format!("Hermes (bytecode versión {v})"), _ => "Hermes".into() }, falta)
+}
+
+/// Versión, si es una de las contrastadas.
+fn admite(b: &[u8]) -> Result<u32, String> {
     if u64e(b, 0) == Some(!MAGIA) { return Err("bytecode de Hermes en forma «delta»: solo guarda diferencias con otro archivo, sin el cual no se puede leer".into()) }
     if u64e(b, 0) != Some(MAGIA) { return Err("no es bytecode de Hermes".into()) }
     let version = u32e(b, 8).ok_or("bytecode de Hermes cortado en la cabecera")?;
     if !CONTRASTADAS.contains(&version) {
         return Err(format!("bytecode de Hermes versión {version}: no se ha contrastado y no se decompila, para no inventar código (admitidas: {})", CONTRASTADAS.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")));
     }
+    Ok(version)
+}
+
+pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
+    let version = admite(b)?;
     if b.len() < 128 { return Err("bytecode de Hermes cortado en la cabecera".into()) }
     let mut p = 32;
     let mut sig = || { let v = u32e(b, p).unwrap_or(0); p += 4; v };

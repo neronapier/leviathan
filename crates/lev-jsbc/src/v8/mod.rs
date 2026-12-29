@@ -76,6 +76,12 @@ pub fn es(b: &[u8]) -> bool {
     instantanea(b).is_some() || cache(b).is_some_and(|c| c.datos.is_some() || !versiones(c.hash_version).is_empty())
 }
 
+/// «V8» y su versión, si se sabe con certeza.
+pub fn nombre(b: &[u8]) -> String {
+    if let Some(v) = instantanea(b) { return format!("V8 {v}") }
+    match cache(b).map(|c| versiones(c.hash_version)).as_deref() { Some([v]) => format!("V8 {}", v.map(|x| x.to_string()).join(".")), _ => "V8".into() }
+}
+
 /// Lo que se sabe del archivo, y por qué no se decompila.
 pub fn explicar(b: &[u8]) -> String {
     if let Some(v) = instantanea(b) {
