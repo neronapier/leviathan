@@ -217,7 +217,7 @@ impl<'a> Vista<'a> {
             return false;
         }
         // Calculada a partir de otra, o leída de un puntero que no cambia.
-        self.d.citadas.contains(&c) || self.d.absoluto || self.p.bin.base >= 0x10000 && (r.is_some() || self.p.es_funcion(c))
+        self.d.citadas.contains(&c) || self.p.bin.base >= 0x10000 && (r.is_some() || self.p.es_funcion(c))
             || r.is_some_and(|r| self.rip.range(c.saturating_sub(1 << 16).max(r.dir)..c.saturating_add(1 << 16).min(r.fin())).next().is_some()
                 || self.d.citadas.range(c.saturating_sub(4096).max(r.dir)..=c).next_back().is_some_and(|a| self.rip.contains(a)))
     }
