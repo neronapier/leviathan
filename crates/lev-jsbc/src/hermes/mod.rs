@@ -186,7 +186,12 @@ fn recuperar(ar: &formato::Archivo, t: &Tabla, f: &formato::Funcion, ins: &[Inst
     #[cfg(feature = "traza")]
     fin::vuelca(&cuerpo.bloques);
     let mut deja = (false, false);
-    if cede { fin::delegar(&mut cuerpo)?; }
+    if cede {
+        // Quitadas las copias muertas, algunos registros compartidos vuelven a ser variables distintas.
+        ir::separar(&mut cuerpo);
+        ir::propagar(&mut cuerpo);
+        fin::delegar(&mut cuerpo)?;
+    }
     if propios { ir::manejadores_propios(&mut cuerpo.bloques) }
     if finales && fin::finales(&mut cuerpo) { ir::propagar(&mut cuerpo) }
     if cede { deja = fin::abandonos(&mut cuerpo); ir::poda(&mut cuerpo.bloques); ir::propagar(&mut cuerpo) }

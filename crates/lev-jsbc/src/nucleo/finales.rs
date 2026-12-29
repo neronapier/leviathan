@@ -51,6 +51,12 @@ impl Defs {
     }
 }
 
+macro_rules! mal { () => {{
+    #[cfg(feature = "traza")]
+    eprintln!("yield* sin reconocer, línea {}", line!());
+    Err("`yield*` con forma desconocida".into())
+}} }
+
 /// Recompone cada `yield*`.
 pub fn delegar(c: &mut Cuerpo) -> Result<(), String> {
     let hay = |c: &Cuerpo| { let mut h = false; for x in &c.bloques { for o in &x.ops { h |= matches!(o, Op::Pon(_, Ex::Yield(y)) if matches!(**y, Ex::Expande(_))) } } h };
@@ -61,10 +67,10 @@ pub fn delegar(c: &mut Cuerpo) -> Result<(), String> {
         let Some((s, i)) = c.bloques.iter().enumerate().find_map(|(s, x)| x.ops.iter().position(es).map(|i| (s, i))) else { break };
         una(c, s, i)?;
         poda(&mut c.bloques);
-        if c.bloques.iter().flat_map(|x| &x.ops).filter(|o| es(o)).count() >= antes { return Err("`yield*` con forma desconocida".into()) }
+        if c.bloques.iter().flat_map(|x| &x.ops).filter(|o| es(o)).count() >= antes { return mal!() }
     }
     poda(&mut c.bloques);
-    if hay(c) { return Err("`yield*` con forma desconocida".into()) }
+    if hay(c) { return mal!() }
     propagar(c);
     Ok(())
 }
@@ -77,7 +83,6 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     let b = &c.bloques;
     let (Op::Pon(_, Ex::Ayuda(_, a)) | Op::Haz(Ex::Ayuda(_, a))) = &b[s].ops[i] else { return Ok(())  };
     let it = d.origen(&a[0]);
-    let mal = || "`yield*` con forma desconocida".to_string();
     // Llamada al iterador que decide cada bloque: `si resultado.done`.
     let hecho = |x: &Bloque| -> Option<(Ex, u32)> {
         let Fin::Si(e, a, z) = &x.fin else { return None };
@@ -127,13 +132,13 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     let (Some(sale), Some(vuelve)) = (sale, vuelve) else { return Ok(())  };
     if !reg.iter().any(|x| b[*x as usize].ops.iter().any(|o| matches!(o, Op::Pon(_, Ex::Yield(y)) if matches!(**y, Ex::Expande(_))))) { return Ok(())  }
     // `x[Symbol.iterator]()`.
-    let (Ex::Var(iv), Ex::LlamaCon(f, x, arg)) = (&it, d.valor(&it)) else { return Err(mal())  };
-    let k = match d.valor(&f) { Ex::Prop(o, k) if d.origen(&o) == d.origen(&x) => d.valor(&k), _ => return Err(mal())  };
-    if !arg.is_empty() || prop(&k, "iterator").is_none() { return Err(mal())  }
-    for x in &reg { for o in &b[*x as usize].ops { if let Op::Haz(Ex::Asigna(a, _)) = o && let Ex::Casilla(a, k) = **a && propias.contains(&(a, k)) && matches!(d.valor(&Ex::Casilla(a, k)), Ex::LlamaCon(..) | Ex::Prop(..)) { return Err(mal()) } } }
+    let (Ex::Var(iv), Ex::LlamaCon(f, x, arg)) = (&it, d.valor(&it)) else { return mal!()  };
+    let k = match d.valor(&f) { Ex::Prop(o, k) if d.origen(&o) == d.origen(&x) => d.valor(&k), _ => return mal!()  };
+    if !arg.is_empty() || prop(&k, "iterator").is_none() { return mal!()  }
+    for x in &reg { for o in &b[*x as usize].ops { if let Op::Haz(Ex::Asigna(a, _)) = o && let Ex::Casilla(a, k) = **a && propias.contains(&(a, k)) && matches!(d.valor(&Ex::Casilla(a, k)), Ex::LlamaCon(..) | Ex::Prop(..)) { return mal!() } } }
     for y in otras {
         let mut p = Par { b, exc: Var::MAX, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default() };
-        if !p.casa((sale, 0), (y, 0)) { return Err(mal()) }
+        if !p.casa((sale, 0), (y, 0)) { return mal!() }
     }
     let man = b[s].man.clone();
     let t = c.nvars;
@@ -189,7 +194,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     // Todo lo que preparaba el bucle desaparece; el iterable se evalúa donde se pedía el iterador.
     let mut puesto = false;
     for x in b.iter_mut() { for o in &mut x.ops { if let Op::Pon(v, e) = o && v == iv { *e = (*x_de(&x_clon(&d, &it))?).clone(); puesto = true } } }
-    if !puesto { return Err(mal())  }
+    if !puesto { return mal!()  }
     // La lectura de `x[Symbol.iterator]` también la hace `yield*`.
     if let Ex::Var(f) = d.origen(&f) { for x in b.iter_mut() { x.ops.retain(|o| !matches!(o, Op::Pon(v, Ex::Prop(..)) if *v == f)) } }
     if let Ex::Prop(_, k) = d.valor(&f) && let Ex::Var(k) = d.origen(&k) {
@@ -198,7 +203,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
         if usos == 0 { for x in b.iter_mut() { x.ops.retain(|o| !matches!(o, Op::Pon(v, _) if *v == k)) } }
     }
     let q = &mut b[s];
-    let Some(i) = q.ops.iter().position(|o| matches!(o, Op::Pon(_, Ex::Ayuda(Ay::ObjetoEs, a)) | Op::Haz(Ex::Ayuda(Ay::ObjetoEs, a)) if a.len() == 2 && lit(&a[1], "iterator is not an object") && d.origen(&a[0]) == it)) else { return Err(mal())  };
+    let Some(i) = q.ops.iter().position(|o| matches!(o, Op::Pon(_, Ex::Ayuda(Ay::ObjetoEs, a)) | Op::Haz(Ex::Ayuda(Ay::ObjetoEs, a)) if a.len() == 2 && lit(&a[1], "iterator is not an object") && d.origen(&a[0]) == it)) else { return mal!()  };
     // Detrás solo pueden quedar lecturas de constantes que usaba el bucle y la primera petición.
     let resto = q.ops.split_off(i);
     let de_it = |e: &Ex| { let mut si = e.constante() || matches!(e, Ex::Ayuda(Ay::ObjetoEs, _) | Ex::Casilla(..)) || prop(e, "next").is_some() || prop(e, "done").is_some() || matches!(e, Ex::LlamaCon(_, t, _) if d.origen(t) == it); si |= puro(e); si };
@@ -206,7 +211,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
         Op::Pon(v, e) if e.constante() || puro(&e) => q.ops.push(Op::Pon(v, e)),
         Op::Pon(_, e) | Op::Haz(e) if de_it(&e) => {}
         Op::Haz(Ex::Asigna(a, e)) if matches!(*a, Ex::Casilla(..)) => if !interna(&e) { q.ops.push(Op::Haz(Ex::Asigna(a, e))) },
-        _ => return Err(mal()) ,
+        _ => return mal!() ,
     } }
     let nuevo = b.len() as u32;
     b.push(Bloque { ops: vec![Op::Pon(t, Ex::YieldDe(it.clone().b()))], fin: Fin::Cede(sale, vuelve), man, pos: b[s].pos });
@@ -219,7 +224,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
 pub fn vuelca(b: &[Bloque]) { for (i, b) in b.iter().enumerate() { eprintln!("B{i} man={:?}", b.man); for o in &b.ops { eprintln!("   {o:?}") } eprintln!("   => {:?}", b.fin) } }
 
 fn x_clon(d: &Defs, it: &Ex) -> Ex { d.valor(it) }
-fn x_de(e: &Ex) -> Result<&Ex, String> { match e { Ex::LlamaCon(_, x, _) => Ok(x), _ => Err("`yield*` con forma desconocida".into()) } }
+fn x_de(e: &Ex) -> Result<&Ex, String> { match e { Ex::LlamaCon(_, x, _) => Ok(x), _ => mal!() } }
 
 /// Adónde se va tras cada `finally` ya formado, según por dónde se entró.
 fn tras_final(b: &[Bloque]) -> FxHashMap<u32, Vec<u32>> {
