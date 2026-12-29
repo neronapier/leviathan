@@ -346,3 +346,14 @@ fn media_palabra_de_f0_es_un_float() {
     let (f, c) = texto(&palabras(&[&[0x46206006, 0x44800000, 0x03e00008, 0]], None, conv), 0);
     assert_eq!(f.ret, Ret::Flotante(64), "{c}");
 }
+/// Con `-fPIC`, en PowerPC de 32 bits precede a cada función la distancia a `.got2`. Tras una llamada que no vuelve es un dato.
+#[test]
+fn el_dato_tras_una_llamada_que_no_vuelve_en_powerpc() {
+    // cmpwi r3, 0; beq 1f; blr; 1: bl f1; .long 0x63468. Y f1: b f1.
+    let p = Prog {
+        cod: [0x2c030000u32, 0x41820008, 0x4e800020, 0x48000009, 0x00063468, 0x48000000].into_iter().flat_map(u32::to_be_bytes).collect(),
+        dirs: vec![BASE, BASE + 20], firmas: Default::default(), exigidos: Default::default(), conv: &PPC32, exportada: None,
+    };
+    let f = construir(&p, BASE).unwrap();
+    assert_eq!(f.instrucciones.len(), 4);
+}

@@ -584,6 +584,9 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
             if m.x64 && p == 0xe841_0018 {
                 return Ok((vec![Paso { efectos: vec![], regs: vec![], fin: Fin::Sigue(Destino(d.wrapping_add(4), 0)) }], Instr::Fija(d, p, 4)));
             }
+            // El código de operación 0 no existe: tras una llamada que no vuelve suele estar el dato que precede a la función
+            // siguiente (la distancia a `.got2`, con `-fPIC`).
+            if p >> 26 == 0 { return Err(NoEsCodigo(format!("instrucción inválida en 0x{d:x}"))) }
             let mut ps = crate::ppc::traducir(g, d, p, m).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
             for q in &mut ps {
                 destino_ppc(e, g, d, q, m);
