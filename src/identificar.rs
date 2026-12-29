@@ -89,7 +89,7 @@ fn nativo(b: &[u8]) -> Option<Tipo> {
                 40 if e.little_endian => "ARM de 32 bits".into(),
                 40 => "ARM de 32 bits, big endian".into(),
                 243 => if e.is_64 { "RISC-V de 64 bits".into() } else { "RISC-V de 32 bits".into() },
-                8 => "MIPS".into(),
+                8 => format!("MIPS de {} bits{}", if e.is_64 { 64 } else { 32 }, if e.little_endian { "" } else { ", big endian" }),
                 20 => "PowerPC".into(),
                 21 => "PowerPC de 64 bits".into(),
                 2 | 18 => "SPARC".into(),

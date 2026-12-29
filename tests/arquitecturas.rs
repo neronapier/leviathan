@@ -4,17 +4,17 @@ use leviathan::{analisis::Control, bruto::{envolver, Bruto, Maquina}, ficha, ide
 
 const FUENTE: &str = include_str!("../crates/lev-nucleo/tests/comun/propio.c");
 
-/// Funciones y las que llegan a N2 o más; ninguna puede ser incorrecta.
-fn contar(que: &str, b: &[u8]) -> (Vec<String>, usize) {
+/// Funciones y las que no llegan a N2; ninguna puede ser incorrecta.
+fn contar(que: &str, b: &[u8]) -> (Vec<String>, Vec<String>) {
     let (_, inf, _) = decompilar(b, "p", &Opciones::default(), &Control::default()).unwrap_or_else(|e| panic!("{que}: {e}"));
     let mal: Vec<_> = inf.iter().filter(|i| i.diverge).map(|i| (&i.nombre, &i.contraejemplo)).collect();
     assert!(mal.is_empty(), "{que}: {mal:?}");
-    let n2 = inf.iter().filter(|i| !matches!(i.nivel, Nivel::N0 | Nivel::N1)).count();
+    let faltan: Vec<String> = inf.iter().filter(|i| matches!(i.nivel, Nivel::N0 | Nivel::N1)).map(|i| i.nombre.clone()).collect();
     for i in inf.iter().filter(|i| matches!(i.nivel, Nivel::N0 | Nivel::N1)) {
         println!("  {que} {}: {:?}", i.nombre, i.limitaciones);
     }
-    println!("{que}: {} funciones, {n2} en N2", inf.len());
-    (inf.into_iter().map(|i| i.nombre).collect(), n2)
+    println!("{que}: {} funciones, {} en N2", inf.len(), inf.len() - faltan.len());
+    (inf.into_iter().map(|i| i.nombre).collect(), faltan)
 }
 
 fn compilar(destino: &[&str], extra: &[&str]) -> Vec<u8> {
@@ -26,6 +26,10 @@ fn compilar(destino: &[&str], extra: &[&str]) -> Vec<u8> {
     std::fs::read(d.path().join("p")).unwrap()
 }
 
+/// En x86-64 LLVM desenrolla `copia` y `hash`, con más fronteras que no se notan; y el verificador deja en N1 lo que recibe
+/// un real por la pila, como `muchosf`.
+const X64: [&str; 3] = ["copia", "hash", "muchosf"];
+
 fn comprueba(maquina: Maquina, destino: &[&str]) {
     let b = compilar(destino, &[]);
     let que = maquina.clave();
@@ -34,11 +38,14 @@ fn comprueba(maquina: Maquina, destino: &[&str]) {
     let f = ficha::analizar(&b);
     assert!(f.arquitectura.starts_with("ARM de 32") && maquina == Maquina::Thumb || f.arquitectura == maquina.nombre(), "{que}: {}", f.arquitectura);
     assert!(f.decompilable.starts_with("Sí, a C"), "{que}: {}", f.decompilable);
-    let (nombres, n2) = contar(que, &b);
+    let (nombres, faltan) = contar(que, &b);
     for n in ["suma", "elige", "divide", "marco", "copia", "muchos"] {
         assert!(nombres.iter().any(|x| x == n), "{que}: falta {n} en {nombres:?}");
     }
-    assert!(nombres.len() >= 21 && n2 >= 18, "{que}: {n2} de {}", nombres.len());
+    // `llama` va a un puntero cualquiera, `_start` no termina, y la frontera de los bucles de `fact` y `fbucle` no se nota: una
+    // vuelta más multiplica por 1, o no acaba. Todas las demás tienen que llegar a N2.
+    let sobran: Vec<_> = faltan.iter().filter(|n| !["llama", "_start", "fact", "fbucle"].contains(&n.as_str()) && !(maquina == Maquina::X86_64 && X64.contains(&n.as_str()))).collect();
+    assert!(nombres.len() >= 21 && sobran.is_empty(), "{que}: no llegan a N2 {sobran:?}");
 
     // La imagen de memoria, como en un volcado. Todo en ella se puede escribir, así que una tabla de saltos no se da por
     // constante: el `switch` va aquí con comparaciones.
@@ -53,8 +60,9 @@ fn comprueba(maquina: Maquina, destino: &[&str]) {
     }
     let entrada = bin.funciones.iter().find(|f| f.nombre.as_deref() == Some("_start")).unwrap().dir & if maquina == Maquina::Thumb { !1 } else { !0 };
     let e = envolver(&imagen, Bruto { maquina, base, entrada }).unwrap();
-    let (nombres, n2) = contar(&format!("{que} sin formato"), &e);
+    let (nombres, faltan) = contar(&format!("{que} sin formato"), &e);
     // Sin símbolos solo están las que `_start` alcanza, que son todas.
+    let n2 = nombres.len() - faltan.len();
     assert!(nombres.len() >= 20 && n2 >= 14, "{que} sin formato: {n2} de {}", nombres.len());
 }
 
@@ -68,3 +76,13 @@ fn riscv32() { comprueba(Maquina::Riscv32, &["--target=riscv32-linux-gnu", "-mar
 fn arm32() { comprueba(Maquina::Arm32, &["--target=armv7a-linux-gnueabi", "-mcpu=cortex-a15", "-marm", "-mfloat-abi=softfp"]) }
 #[test]
 fn thumb() { comprueba(Maquina::Thumb, &["--target=armv7a-linux-gnueabi", "-mcpu=cortex-a15", "-mthumb", "-mfloat-abi=softfp"]) }
+/// En MIPS las tablas de saltos y las direcciones pasan por la GOT, que un volcado no tiene.
+const SIN_GOT: [&str; 4] = ["-mno-abicalls", "-fno-pic", "-fno-pie", "-Wl,-no-pie"];
+#[test]
+fn mips32el() { comprueba(Maquina::Mips32el, &[&["--target=mipsel-linux-gnu", "-march=mips32r2"], &SIN_GOT[..]].concat()) }
+#[test]
+fn mips32() { comprueba(Maquina::Mips32, &[&["--target=mips-linux-gnu", "-march=mips32r2"], &SIN_GOT[..]].concat()) }
+#[test]
+fn mips64el() { comprueba(Maquina::Mips64el, &[&["--target=mips64el-linux-gnuabi64", "-march=mips64r2"], &SIN_GOT[..]].concat()) }
+#[test]
+fn mips64() { comprueba(Maquina::Mips64, &[&["--target=mips64-linux-gnuabi64", "-march=mips64r2"], &SIN_GOT[..]].concat()) }

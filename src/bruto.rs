@@ -11,9 +11,13 @@ pub enum Maquina {
     Riscv32,
     Arm32,
     Thumb,
+    Mips32,
+    Mips32el,
+    Mips64,
+    Mips64el,
 }
 impl Maquina {
-    pub const TODAS: [Maquina; 7] = [Maquina::X86_64, Maquina::X86, Maquina::Arm64, Maquina::Riscv64, Maquina::Riscv32, Maquina::Arm32, Maquina::Thumb];
+    pub const TODAS: [Maquina; 11] = [Maquina::X86_64, Maquina::X86, Maquina::Arm64, Maquina::Riscv64, Maquina::Riscv32, Maquina::Arm32, Maquina::Thumb, Maquina::Mips32, Maquina::Mips32el, Maquina::Mips64, Maquina::Mips64el];
     pub fn nombre(self) -> &'static str {
         match self {
             Maquina::X86_64 => "x86-64",
@@ -23,6 +27,10 @@ impl Maquina {
             Maquina::Riscv32 => "RISC-V de 32 bits",
             Maquina::Arm32 => "ARM de 32 bits",
             Maquina::Thumb => "ARM de 32 bits (Thumb)",
+            Maquina::Mips32 => "MIPS de 32 bits, big endian",
+            Maquina::Mips32el => "MIPS de 32 bits",
+            Maquina::Mips64 => "MIPS de 64 bits, big endian",
+            Maquina::Mips64el => "MIPS de 64 bits",
         }
     }
     /// Nombre corto para la línea de órdenes.
@@ -35,6 +43,10 @@ impl Maquina {
             Maquina::Riscv32 => "riscv32",
             Maquina::Arm32 => "arm32",
             Maquina::Thumb => "thumb",
+            Maquina::Mips32 => "mips32",
+            Maquina::Mips32el => "mips32el",
+            Maquina::Mips64 => "mips64",
+            Maquina::Mips64el => "mips64el",
         }
     }
     /// Número de máquina y marcas de la cabecera ELF.
@@ -47,16 +59,23 @@ impl Maquina {
             Maquina::Riscv64 | Maquina::Riscv32 => (243, 5),
             // EABI 5 con los reales en registros enteros, como en los microcontroladores.
             Maquina::Arm32 | Maquina::Thumb => (40, 0x0500_0200),
+            // Versión 2 del conjunto, y en 32 bits el convenio o32.
+            Maquina::Mips32 | Maquina::Mips32el => (8, 0x7000_1000),
+            Maquina::Mips64 | Maquina::Mips64el => (8, 0x8000_0000),
         }
     }
     fn es64(self) -> bool {
-        !matches!(self, Maquina::X86 | Maquina::Riscv32 | Maquina::Arm32 | Maquina::Thumb)
+        !matches!(self, Maquina::X86 | Maquina::Riscv32 | Maquina::Arm32 | Maquina::Thumb | Maquina::Mips32 | Maquina::Mips32el)
+    }
+    /// ¿Va primero en memoria el byte de más peso?
+    fn mayor(self) -> bool {
+        matches!(self, Maquina::Mips32 | Maquina::Mips64)
     }
     /// Múltiplo en el que empieza toda instrucción.
     fn alineacion(self) -> u64 {
         match self {
             Maquina::X86_64 | Maquina::X86 => 1,
-            Maquina::Arm64 | Maquina::Arm32 => 4,
+            Maquina::Arm64 | Maquina::Arm32 | Maquina::Mips32 | Maquina::Mips32el | Maquina::Mips64 | Maquina::Mips64el => 4,
             Maquina::Riscv64 | Maquina::Riscv32 | Maquina::Thumb => 2,
         }
     }
@@ -97,24 +116,22 @@ pub fn envolver(b: &[u8], x: Bruto) -> Result<Vec<u8>> {
     let inicio = 0x1000 + x.base % 0x1000;
     let n = b.len() as u64;
     let mut v = b"\x7fELF".to_vec();
-    let c16 = |v: &mut Vec<u8>, xs: &[u16]| xs.iter().for_each(|x| v.extend(x.to_le_bytes()));
+    let (es64, mayor) = (x.maquina.es64(), x.maquina.mayor());
+    v.extend([1 + u8::from(es64), 1 + u8::from(mayor), 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let mut pon = |bytes: usize, xs: &[u64]| for x in xs {
+        if mayor { v.extend(&x.to_be_bytes()[8 - bytes..]) } else { v.extend(&x.to_le_bytes()[..bytes]) }
+    };
     let (maquina, marcas) = x.maquina.cabecera();
-    if !x.maquina.es64() {
-        v.extend([1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        c16(&mut v, &[2, maquina]);
-        [1, entrada as u32, 52, 0, marcas].iter().for_each(|x| v.extend(x.to_le_bytes()));
-        c16(&mut v, &[52, 32, 1, 0, 0, 0]);
-        [1, inicio as u32, x.base as u32, x.base as u32, n as u32, n as u32, 7, 0x1000].iter().for_each(|x| v.extend(x.to_le_bytes()));
-    } else {
-        v.extend([2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        c16(&mut v, &[2, maquina]);
-        v.extend(1u32.to_le_bytes());
-        [x.entrada, 64, 0].iter().for_each(|x| v.extend(x.to_le_bytes()));
-        v.extend(marcas.to_le_bytes());
-        c16(&mut v, &[64, 56, 1, 0, 0, 0]);
-        [1u32, 7].iter().for_each(|x| v.extend(x.to_le_bytes()));
-        [inicio, x.base, x.base, n, n, 0x1000].iter().for_each(|x| v.extend(x.to_le_bytes()));
-    }
+    let p = if es64 { 8 } else { 4 };
+    pon(2, &[2, maquina.into()]);
+    pon(4, &[1]);
+    pon(p, &[entrada, if es64 { 64 } else { 52 }, 0]);
+    pon(4, &[marcas.into()]);
+    pon(2, if es64 { &[64, 56, 1, 0, 0, 0] } else { &[52, 32, 1, 0, 0, 0] });
+    if es64 { pon(4, &[1, 7]) } else { pon(4, &[1]) }
+    pon(p, &[inicio, x.base, x.base, n, n]);
+    if !es64 { pon(4, &[7]) }
+    pon(p, &[0x1000]);
     v.resize(inicio as usize, 0);
     v.extend(b);
     Ok(v)
@@ -127,7 +144,7 @@ mod pruebas {
     #[test]
     fn se_carga_donde_se_pide() {
         // Cada función devuelve su argumento más uno; la segunda la llama la primera en x86-64.
-        let casos: [(Maquina, &[u8]); 7] = [
+        let casos: [(Maquina, &[u8]); 11] = [
             (Maquina::X86_64, &[0x8d, 0x47, 0x01, 0xc3]),
             (Maquina::X86, &[0x8b, 0x44, 0x24, 0x04, 0x40, 0xc3]),
             (Maquina::Arm64, &[0x00, 0x04, 0x00, 0x11, 0xc0, 0x03, 0x5f, 0xd6]),
@@ -135,6 +152,10 @@ mod pruebas {
             (Maquina::Riscv32, &[0x05, 0x05, 0x82, 0x80]),
             (Maquina::Arm32, &[0x01, 0x00, 0x80, 0xe2, 0x1e, 0xff, 0x2f, 0xe1]),
             (Maquina::Thumb, &[0x40, 0x1c, 0x70, 0x47]),
+            (Maquina::Mips32, &[0x03, 0xe0, 0x00, 0x08, 0x24, 0x82, 0x00, 0x01]),
+            (Maquina::Mips32el, &[0x08, 0x00, 0xe0, 0x03, 0x01, 0x00, 0x82, 0x24]),
+            (Maquina::Mips64, &[0x03, 0xe0, 0x00, 0x08, 0x24, 0x82, 0x00, 0x01]),
+            (Maquina::Mips64el, &[0x08, 0x00, 0xe0, 0x03, 0x01, 0x00, 0x82, 0x24]),
         ];
         for (maquina, b) in casos {
             for base in [0x1000, 0x7c00, 0x8000_0010] {

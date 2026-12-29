@@ -244,7 +244,11 @@ impl Entorno for Prog {
         if n == 0 || n > 8 || !self.fija(d) || !self.fija(d.checked_add(n - 1)?) {
             return None;
         }
-        self.bin.leer::<8>(d).map(|b| u64::from_le_bytes(b) & masc(w)).or_else(|| (0..n).rev().try_fold(0, |a, i| Some(a << 8 | self.bin.leer::<1>(d + i)?[0] as u64)))
+        let mayor = self.convenio().mayor();
+        if let (Some(b), false) = (self.bin.leer::<8>(d), mayor) {
+            return Some(u64::from_le_bytes(b) & masc(w));
+        }
+        (0..n).try_fold(0, |a, i| Some(a << 8 | self.bin.leer::<1>(d + if mayor { i } else { n - 1 - i })?[0] as u64))
     }
     fn convenio(&self) -> &'static Convenio {
         convenio(self.bin.abi)
@@ -608,7 +612,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     let b = &p.bin;
     let programa = Programa {
         formato: match b.formato { Formato::Elf => "ELF", Formato::Pe => "PE", Formato::MachO => "Mach-O", Formato::Coff => "COFF" }.into(),
-        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Mips32 | Arquitectura::Mips64 => if b.arquitectura == Arquitectura::Mips64 { "MIPS de 64 bits" } else { "MIPS de 32 bits" } }.into(),
+        lenguaje: match b.arquitectura { Arquitectura::X86_64 => "x86-64", Arquitectura::X86 => "x86", Arquitectura::Arm64 => "ARM64", Arquitectura::Riscv64 => "RISC-V de 64 bits", Arquitectura::Riscv32 => "RISC-V de 32 bits", Arquitectura::Arm32 => "ARM de 32 bits", Arquitectura::Mips32 | Arquitectura::Mips64 => match (b.arquitectura == Arquitectura::Mips64, b.mayor) { (true, false) => "MIPS de 64 bits", (true, true) => "MIPS de 64 bits, big endian", (false, false) => "MIPS de 32 bits", (false, true) => "MIPS de 32 bits, big endian" } }.into(),
         bloques: b.regiones.iter().map(|r| Bloque { nombre: r.nombre.clone(), x: r.x, w: r.w, inicio: r.dir, tam: r.tam }).collect(),
         externas: b.importaciones.iter().zip(&p.importadas).map(|(i, n)| Simbolo { nombre: n.clone(), dir: i.trampolin.or(i.ranura).unwrap_or(0) }).collect(),
         cadenas: b.cadenas.iter().map(|c| Cadena { dir: c.dir, texto: c.texto.clone(), usos: usos.remove(&c.dir).unwrap_or_default() }).collect(),

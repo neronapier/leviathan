@@ -87,7 +87,8 @@ impl Datos {
             for r in bin.regiones.iter().filter(|r| de_datos(r)) {
                 let ini = (8 - r.dir % 8) % 8;
                 for (k, w) in r.datos.get(ini as usize..).unwrap_or_default().chunks_exact(8).enumerate() {
-                    let v = u64::from_le_bytes(w.try_into().unwrap_or_default());
+                    let w = w.try_into().unwrap_or_default();
+                    let v = if bin.mayor { u64::from_be_bytes(w) } else { u64::from_le_bytes(w) };
                     if v >= 0x10000 && (p.es_funcion(v) || bin.region(v).is_some_and(de_datos)) {
                         punteros.entry(r.dir + ini + 8 * k as u64).or_insert(Apunta::A(v));
                     }
