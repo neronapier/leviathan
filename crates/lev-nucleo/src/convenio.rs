@@ -461,7 +461,7 @@ fn destino_ppc(e: &dyn Entorno, g: &mut Grafo, d: u64, q: &mut Paso, m: crate::p
     let propio = |x: u64| {
         let y = global(x);
         // Volver al principio de la función en curso no es llamarla.
-        y == x || y <= d && (d - y > 0x4_0000 || !(1..=(d - y) / 4).any(|k| e.es_funcion(y + 4 * k)))
+        y == x || y <= d && d - y <= 0x4_0000 && !(1..=(d - y) / 4).any(|k| e.es_funcion(y + 4 * k))
     };
     let salta = |x: &mut Destino| if x.0 != d.wrapping_add(4) && !propio(x.0) { x.0 = global(x.0) };
     let ranura = |x: u64| crate::ppc::ranura_plt(|k| en(x.wrapping_add(4 * k)), m);
@@ -477,7 +477,12 @@ fn destino_ppc(e: &dyn Entorno, g: &mut Grafo, d: u64, q: &mut Paso, m: crate::p
     };
     match &mut q.fin {
         Fin::Llama { a, .. } => if let Some(x) = g.constante(*a) {
-            let n = match ranura(x) { Some(s) => leida(g, q, s), None => g.k(global(x), 64) };
+            let n = match ranura(x) {
+                // Si no vuelve hay que saberlo ya, y la ranura aún depende de lo que valga r30: basta el propio trozo.
+                Some(_) if e.firma(x).is_some_and(|f| f.no_vuelve) => g.k(x, 64),
+                Some(s) => leida(g, q, s),
+                None => g.k(global(x), 64),
+            };
             if let Fin::Llama { a, .. } = &mut q.fin { *a = n }
         },
         Fin::Sigue(x) if x.0 != d.wrapping_add(4) => match ranura(x.0) {
