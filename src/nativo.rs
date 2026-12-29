@@ -264,6 +264,46 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
     let limpia = if limpia && !p.variadica { pila - conv.pila0 } else { 0 };
     Some(Firma { nombre: p.nombre.into(), params, ret, variadica: p.variadica, no_vuelve: p.no_retorna, modifica: None, limpia, sucia: conv.ptr == 64 && conv.corto != Corto::Signo && ret == Ret::Entero(32) })
 }
+/// Las que llama el compilador para operar con reales de 128 bits, que ninguna cabecera declara. En SPARC V9 reciben la
+/// dirección de cada uno; en RISC-V de 64 bits, sus dos mitades en registros enteros. En ARM64 van en un registro
+/// vectorial entero, que aún no se sabe expresar.
+fn ayudante(n: &str, conv: &Convenio) -> Option<Firma> {
+    use Lugar::{Entero as E, Flotante as F};
+    let (params, ret) = if std::ptr::eq(conv, &SPARC64) {
+        match n.strip_prefix("_Qp_")? {
+            "add" | "sub" | "mul" | "div" => (vec![(E(0), 64), (E(1), 64), (E(2), 64)], Ret::Nada),
+            "sqrt" => (vec![(E(0), 64), (E(1), 64)], Ret::Nada),
+            "cmp" | "cmpe" | "feq" | "fne" | "flt" | "fle" | "fgt" | "fge" => (vec![(E(0), 64), (E(1), 64)], Ret::Entero(32)),
+            "dtoq" => (vec![(E(0), 64), (F(1), 64)], Ret::Nada),
+            "stoq" => (vec![(E(0), 64), (F(1), 32)], Ret::Nada),
+            "itoq" | "uitoq" => (vec![(E(0), 64), (E(1), 32)], Ret::Nada),
+            "xtoq" | "uxtoq" => (vec![(E(0), 64), (E(1), 64)], Ret::Nada),
+            "qtod" => (vec![(E(0), 64)], Ret::Flotante(64)),
+            "qtos" => (vec![(E(0), 64)], Ret::Flotante(32)),
+            "qtoi" | "qtoui" => (vec![(E(0), 64)], Ret::Entero(32)),
+            "qtox" | "qtoux" => (vec![(E(0), 64)], Ret::Entero(64)),
+            _ => return None,
+        }
+    } else if std::ptr::eq(conv, &LP64D) {
+        let q = |k: u8| (0..2 * k).map(|r| (E(r), 64)).collect();
+        match n {
+            "__addtf3" | "__subtf3" | "__multf3" | "__divtf3" => (q(2), Ret::Par),
+            "__eqtf2" | "__netf2" | "__lttf2" | "__letf2" | "__gttf2" | "__getf2" | "__unordtf2" => (q(2), Ret::Entero(64)),
+            "__extenddftf2" => (vec![(F(0), 64)], Ret::Par),
+            "__extendsftf2" => (vec![(F(0), 32)], Ret::Par),
+            "__trunctfdf2" => (q(1), Ret::Flotante(64)),
+            "__trunctfsf2" => (q(1), Ret::Flotante(32)),
+            "__floatsitf" | "__floatunsitf" => (vec![(E(0), 32)], Ret::Par),
+            "__floatditf" | "__floatunditf" => (vec![(E(0), 64)], Ret::Par),
+            "__fixtfsi" | "__fixunstfsi" => (q(1), Ret::Entero(32)),
+            "__fixtfdi" | "__fixunstfdi" => (q(1), Ret::Entero(64)),
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    Some(Firma { nombre: n.into(), params, ret, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
+}
 /// En Windows de 32 bits las bibliotecas del sistema usan stdcall y las de C, cdecl.
 fn es_stdcall(bin: &Binario, i: &lev_binario::Importacion) -> bool {
     let b = i.biblioteca.to_ascii_lowercase();
@@ -287,7 +327,7 @@ impl Comun {
         let importadas: Vec<String> = bin.importaciones.iter().map(|i| sanear(&i.nombre)).collect();
         let protos = bin.importaciones.iter().map(|i| {
             let n = lev_binario::nombres::sin_adorno(&i.original, bin.formato, bin.arquitectura);
-            let mut f = prototipos::buscar(n, plataforma).and_then(|p| firma(&p, conv, es_stdcall(&bin, i)));
+            let mut f = prototipos::buscar(n, plataforma).and_then(|p| firma(&p, conv, es_stdcall(&bin, i))).or_else(|| ayudante(n, conv));
             if f.is_none() && prototipos::no_retorna(&i.original, plataforma) {
                 f = Some(Firma { nombre: n.into(), params: vec![], ret: Ret::Nada, variadica: false, no_vuelve: true, modifica: None, limpia: 0, sucia: false });
             }
