@@ -277,7 +277,9 @@ pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path, nom
         if varias { obra.sumar(suya) } else { obra = suya }
     }
     if t.archivos == 0 {
-        bail!("no se recuperó código: {}", fallos.first().map_or("el archivo no contiene código", |f| f));
+        // Con un solo archivo, su nombre ya está a la vista.
+        let uno = |f: &'_ String| if let [(n, _)] = unidades { f.strip_prefix(&format!("{n}: ")).unwrap_or(f).to_string() } else { f.clone() };
+        bail!("no se recuperó código: {}", fallos.first().map_or("el archivo no contiene código".into(), uno));
     }
     t.notas.extend(fallos);
     if suyo.is_none() && !pedidos.is_empty() {

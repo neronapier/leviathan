@@ -10,6 +10,7 @@ pub enum Lengua {
     Python,
     JavaScript,
     GDScript,
+    Lua,
     Texto,
 }
 
@@ -33,6 +34,7 @@ const CLAVES_PY: &[&str] = &[
     "def", "class", "if", "elif", "else", "while", "for", "in", "return", "import", "from", "as", "try", "except", "finally", "raise", "with", "pass",
     "break", "continue", "lambda", "yield", "not", "and", "or", "is", "None", "True", "False", "self", "global", "async", "await", "del",
 ];
+const CLAVES_LUA: &[&str] = &["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "self", "then", "true", "until", "while"];
 const TIPOS: &[&str] = &[
     "void", "int", "char", "short", "long", "float", "double", "bool", "boolean", "byte", "uint", "ulong", "ushort", "uchar", "longlong", "ulonglong",
     "unsigned", "signed", "size_t", "code", "word", "dword", "qword", "string", "String", "object", "decimal", "sbyte", "wchar_t",
@@ -72,7 +74,9 @@ pub fn colorear(l: &str, leng: Lengua, en_comentario: bool, q: &Paleta) -> Layou
         return job;
     }
     let mut r = l;
-    if en_comentario {
+    // Solo estas lenguas tienen comentarios de bloque como los de C.
+    let bloque = !almohadilla && leng != Lengua::Lua;
+    if en_comentario && bloque {
         let fin = l.find("*/").map_or(l.len(), |i| i + 2);
         pon(&l[..fin], q.comentario);
         r = &l[fin..];
@@ -82,14 +86,15 @@ pub fn colorear(l: &str, leng: Lengua, en_comentario: bool, q: &Paleta) -> Layou
         Lengua::Python => CLAVES_PY,
         Lengua::JavaScript => CLAVES_JS,
         Lengua::GDScript => CLAVES_GD,
+        Lengua::Lua => CLAVES_LUA,
         _ => CLAVES_OO,
     };
     while let Some(c) = r.chars().next() {
         let hasta = |f: &dyn Fn(char) -> bool| r.find(|c| !f(c)).unwrap_or(r.len());
-        let linea = if almohadilla { "#" } else { "//" };
+        let linea = if almohadilla { "#" } else if leng == Lengua::Lua { "--" } else { "//" };
         let (n, color) = if r.starts_with(linea) {
             (r.len(), q.comentario)
-        } else if !almohadilla && r.starts_with("/*") {
+        } else if bloque && r.starts_with("/*") {
             (r.find("*/").map_or(r.len(), |i| i + 2), q.comentario)
         } else if c == '"' || c == '\'' {
             (fin_literal(r), q.cadena)
@@ -109,7 +114,7 @@ pub fn colorear(l: &str, leng: Lengua, en_comentario: bool, q: &Paleta) -> Layou
             };
             (n, color)
         } else {
-            (hasta(&|x| !es_ident(x) && x != '"' && x != '\'' && x != '/' && x != '#').max(c.len_utf8()), q.tenue)
+            (hasta(&|x| !es_ident(x) && x != '"' && x != '\'' && x != '/' && x != '#' && x != '-').max(c.len_utf8()), q.tenue)
         };
         pon(&r[..n], color);
         r = &r[n..];
@@ -160,7 +165,7 @@ pub struct Aspecto {
 
 /// Lista de filas de código. `ir` centra una fila concreta.
 pub fn filas(
-    ui: &mut egui::Ui, id: &str, n: usize, menu: bool, ir: Option<usize>, ancho: f32, aspecto: impl Fn(usize) -> Aspecto, fila: impl Fn(usize) -> LayoutJob,
+    ui: &mut egui::Ui, id: &str, n: usize, menu: &[(Accion, &str, &str)], ir: Option<usize>, ancho: f32, aspecto: impl Fn(usize) -> Aspecto, fila: impl Fn(usize) -> LayoutJob,
 ) -> Evento {
     let q = tema::p(ui);
     let alto = 19.0;
@@ -173,7 +178,8 @@ pub fn filas(
     area.show_rows(ui, alto, n, |ui, rango| {
         let w = ancho.max(ui.available_width());
         for i in rango {
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, alto), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, alto), Sense::CLICK);
+            // Al código se llega con las flechas: cada línea no es una parada del tabulador.
             let a = aspecto(i);
             if let Some(f) = a.fondo {
                 ui.painter().rect_filled(r, 0.0, f);
@@ -184,6 +190,7 @@ pub fn filas(
                 ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, q.borde));
             }
             let g = ui.painter().layout_job(fila(i));
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Label, true, a.fondo.is_some(), g.text()));
             let o = egui::pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0);
             if resp.clicked() || resp.double_clicked() || resp.secondary_clicked() {
                 ev.clic = Some(i);
@@ -193,11 +200,11 @@ pub fn filas(
                 }
             }
             ui.painter().galley(o, g, q.texto);
-            if menu {
+            if !menu.is_empty() {
                 resp.context_menu(|ui| {
-                    for (a, t, k) in [(Accion::Ir, "Ir a la función", "Doble clic"), (Accion::Renombrar, "Renombrar…", "L"), (Accion::Firma, "Cambiar firma…", "Y"), (Accion::Comentar, "Comentar…", ";")] {
-                        if ui.add(egui::Button::new(t).shortcut_text(k)).clicked() {
-                            ev.accion = Some(a);
+                    for (a, t, k) in menu {
+                        if ui.add(egui::Button::new(*t).shortcut_text(*k)).clicked() {
+                            ev.accion = Some(*a);
                         }
                     }
                 });
@@ -243,7 +250,7 @@ mod tests {
     #[test]
     fn el_coloreado_conserva_el_texto() {
         for l in ["  return \"a\\\"b\" + 'c'; // fin", "/* x */ int ñ = 0x1f;", "'", "\"sin cerrar", "a/b", "# x"] {
-            for g in [Lengua::C, Lengua::Java, Lengua::Python, Lengua::JavaScript, Lengua::GDScript, Lengua::Texto] {
+            for g in [Lengua::C, Lengua::Lua, Lengua::Java, Lengua::Python, Lengua::JavaScript, Lengua::GDScript, Lengua::Texto] {
                 assert_eq!(colorear(l, g, false, &tema::OSCURO).text, l);
             }
         }

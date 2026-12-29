@@ -132,16 +132,21 @@ fn situar(notas: &Notas, por_dir: &HashMap<u64, usize>, p: &Programa) -> BTreeMa
     }).collect()
 }
 
+/// Lo que se lee de un archivo para mostrarlo.
+const MAXIMO: u64 = 32 << 20;
 /// Contenido de un archivo recuperado, o qué es si no es texto.
 pub fn leer_texto(p: &Path) -> String {
-    let b = match std::fs::read(p) {
-        Ok(b) => b,
+    use std::io::Read;
+    let mut b = vec![];
+    let n = match std::fs::File::open(p).and_then(|f| { let n = f.metadata()?.len(); f.take(MAXIMO).read_to_end(&mut b)?; Ok(n) }) {
+        Ok(n) => n,
         Err(e) => return format!("No se pudo leer el archivo: {e}"),
     };
     if b[..b.len().min(4096)].contains(&0) {
-        return format!("Archivo binario de {} bytes: {}", b.len(), lev_recursos::reconocer(&b).unwrap_or("formato no reconocido"));
+        return format!("Archivo binario de {n} bytes: {}", lev_recursos::reconocer(&b).unwrap_or("formato no reconocido"));
     }
-    String::from_utf8_lossy(&b).into_owned()
+    let t = String::from_utf8_lossy(&b).into_owned();
+    if n > MAXIMO { format!("{t}\n… se muestran los primeros {} MB de {}; el archivo entero está en {}", MAXIMO >> 20, n >> 20, p.display()) } else { t }
 }
 
 fn listar(d: &Path, v: &mut Vec<PathBuf>) {
@@ -196,6 +201,14 @@ impl Vista {
     pub fn proyecto(&self) -> Option<&Proyecto> {
         match &self.doc.contenido {
             Contenido::Proyecto { proyecto, .. } => Some(proyecto),
+            _ => None,
+        }
+    }
+    /// Lo que se exporta como carpeta, y con qué nombre: el proyecto o el código de un programa que no es nativo.
+    pub fn carpeta_exportable(&self) -> Option<(PathBuf, String)> {
+        match &self.doc.contenido {
+            Contenido::Proyecto { .. } => Some((self.doc.dir.clone(), "proyecto".into())),
+            Contenido::Fuentes(_) => Some((self.doc.dir.join("fuentes"), self.doc.nombre.chars().map(|c| if c.is_alphanumeric() || "-_ .".contains(c) { c } else { '_' }).take(60).collect::<String>() + "-fuentes")),
             _ => None,
         }
     }

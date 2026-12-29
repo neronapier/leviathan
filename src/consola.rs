@@ -132,12 +132,13 @@ pub enum Orden {
         #[command(flatten)]
         pregunta: consultar::Pregunta,
     },
-    /// Guarda un programa con las correcciones y comentarios que tenga: .c, .json, .csv o .dot según la extensión. Con
-    /// «--proyecto», copia el proyecto reconstruido a una carpeta. El grafo se guarda con «consultar --exportar».
+    /// Guarda un programa con las correcciones y comentarios que tenga: si es nativo, en un archivo .c, .json, .csv o .dot
+    /// según la extensión; si no, su código en una carpeta. Con «--proyecto», copia el proyecto reconstruido a una carpeta.
+    /// El grafo se guarda con «consultar --exportar».
     Exportar {
         #[command(flatten)]
         que: Que,
-        /// Archivo que se escribe, o carpeta con «--proyecto».
+        /// Archivo que se escribe, o carpeta donde se copia.
         destino: PathBuf,
         /// El proyecto reconstruido, no un programa suelto.
         #[arg(long, conflicts_with = "programa")]
@@ -329,15 +330,20 @@ fn hacer(o: Orden) -> Result<Dicho, Fin> {
             if proyecto {
                 let v = vs.iter().find(|v| v.proyecto().is_some()).ok_or_else(|| no_esta("No se pudo reconstruir ningún proyecto."))?;
                 std::fs::create_dir_all(&destino)?;
-                let d = crate::gui::copiar_nueva(&v.doc.dir, &destino).map_err(|e| Fin { codigo: 1, mensaje: format!("no se pudo exportar a {}: {e}", destino.display()) })?;
+                let d = crate::gui::copiar_nueva(&v.doc.dir, &destino, "proyecto").map_err(|e| Fin { codigo: 1, mensaje: format!("no se pudo exportar a {}: {e}", destino.display()) })?;
                 return dicho(format!("Proyecto exportado a {}\n", d.display()), json!({ "exportado": d }));
             }
-            let ns: Vec<&Vista> = vs.iter().filter(|v| v.programa().is_some()).collect();
+            let ns: Vec<&Vista> = vs.iter().filter(|v| v.programa().is_some() || matches!(v.doc.contenido, Contenido::Fuentes(_))).collect();
             let v = match ns[..] {
                 [v] => v,
-                [] => return Err(no_esta("No hay ningún programa nativo. El código de los demás se exporta con «--proyecto».")),
+                [] => return Err(no_esta("No hay ningún programa con código que exportar.")),
                 _ => return Err(no_esta(format!("Hay varios programas; di cuál con «--programa»: {}.", ns.iter().map(|v| &v.doc.nombre[..]).collect::<Vec<_>>().join(", ")))),
             };
+            if let Some((de, nombre)) = v.carpeta_exportable() {
+                std::fs::create_dir_all(&destino)?;
+                let d = crate::gui::copiar_nueva(&de, &destino, &nombre).map_err(|e| Fin { codigo: 1, mensaje: format!("no se pudo exportar a {}: {e}", destino.display()) })?;
+                return dicho(format!("{} exportado a {}\n", v.doc.nombre, d.display()), json!({ "exportado": d }));
+            }
             let ext = destino.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
             if ext != "c" && !exportar::FORMATOS.iter().any(|f| f.0 == ext) { return Err(no_esta("La extensión del archivo dice el formato: .c, .json, .csv o .dot.")) }
             persistencia::escribir_entero(&destino, v.exportar_como(&ext).as_bytes())?;
@@ -363,7 +369,7 @@ fn identificar_(archivos: &[PathBuf]) -> Result<Dicho, Fin> {
     let (mut t, mut v, mut mal) = (String::new(), vec![], 0);
     for a in archivos {
         let _ = writeln!(t, "{}", a.display());
-        let r = if a.is_dir() { Err("es una carpeta: se abre entera con «decompilar»".to_string()) } else { std::fs::read(a).map_err(|e| format!("no se pudo leer: {e}")) };
+        let r = if a.is_dir() { Err("es una carpeta: se abre entera con «decompilar»".to_string()) } else { persistencia::admite(a).map_err(|e| format!("{e:#}")).and_then(|()| std::fs::read(a).map_err(|e| format!("no se pudo leer: {e}"))) };
         match r.and_then(|b| std::panic::catch_unwind(|| (ficha::analizar(&b), identificar::identificar_bytes(&b).clase, b.len())).map_err(|_| "fallo interno al identificarlo".into())) {
             Ok((f, clase, n)) => {
                 let _ = writeln!(t, "{f}\n");

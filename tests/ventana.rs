@@ -411,3 +411,207 @@ fn renombrar_en_un_programa_gestionado() {
     esperar(&mut h);
     for t in texto(&base) { assert!(t.contains("ordenadas(") && !t.contains("por_nombre"), "{t}") }
 }
+
+/// Todo se alcanza sin ratón: la lista, el código, un nombre, lo que lo define, los paneles y el cierre.
+#[test]
+fn sin_raton() {
+    use eframe::egui::{Key, Modifiers as M};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let lua = d.path().join("tienda.luac");
+    std::fs::copy(capturable("tests/bytecode/inventario-5.4.luac"), &lua).unwrap();
+    let mut h = ventana(d.path().join("datos"), [960.0, 600.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(lua, &ctx);
+    esperar(&mut h);
+    let elegida = |h: &Harness<App>| h.state().elegido();
+    // Abajo hasta la línea de `ordenadas(a.cosas)`, y a la derecha hasta ese nombre.
+    for _ in 0..80 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(1);
+        if elegida(&h).0.contains("in ordenadas(") { break }
+    }
+    for _ in 0..12 {
+        h.key_press(Key::ArrowRight);
+        h.run_steps(1);
+        if elegida(&h).1.as_deref() == Some("ordenadas") { break }
+    }
+    assert_eq!(elegida(&h).1.as_deref(), Some("ordenadas"));
+    capturar(&mut h, "teclado_nombre");
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert!(elegida(&h).0.contains("function ordenadas("), "{:?}", elegida(&h));
+    h.key_press_modifiers(M::ALT, Key::ArrowLeft);
+    h.run_steps(3);
+    assert!(elegida(&h).0.contains("in ordenadas("), "{:?}", elegida(&h));
+    // Por su nombre, y si no existe se dice.
+    for (n, dice) in [("ordenadas", None), ("no_existe", Some("No hay nada que se llame no_existe"))] {
+        h.key_press(Key::G);
+        h.run_steps(3);
+        escribir(&mut h, n);
+        h.run_steps(2);
+        if let Some(t) = dice { h.get_by_label_contains(t); }
+    }
+    assert!(elegida(&h).0.contains("function ordenadas("));
+    // El proyecto es otro programa: sus archivos se recorren con las flechas desde la lista.
+    h.key_press_modifiers(M::COMMAND, Key::PageDown);
+    h.run_steps(3);
+    let antes = elegida(&h);
+    h.key_press_modifiers(M::COMMAND, Key::F);
+    h.run_steps(3);
+    h.key_press(Key::Tab);
+    h.run_steps(3);
+    capturar(&mut h, "teclado_lista");
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    let uno = elegida(&h).2;
+    assert_ne!(uno, antes.2, "la lista se recorre con el teclado");
+    h.key_press(Key::Escape);
+    h.key_press_modifiers(M::COMMAND, Key::Num3);
+    h.run_steps(3);
+    escribir(&mut h, "tornillo");
+    h.run_steps(3);
+    h.get_by_label_contains("resultado");
+    h.key_press(Key::Escape);
+    h.key_press(Key::F1);
+    h.run_steps(3);
+    capturar(&mut h, "atajos");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    for _ in 0..2 { h.key_press_modifiers(M::COMMAND, Key::W); h.run_steps(2); }
+    h.get_by_label("Abrir programa");
+}
+
+/// Un archivo de cada familia: se abre, se ve su código, se busca en él, se mira el grafo, se cierra y se reabre. Y los que
+/// no se pueden abrir lo dicen, sin repetir el nombre y sin dejar la ventana a medias.
+#[test]
+fn cada_familia() {
+    use eframe::egui::{Key, Modifiers as M};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let lee = |r: &str| std::fs::read(capturable(r)).unwrap();
+    let exe = d.path().join("nativo");
+    assert!(std::process::Command::new("gcc").args(["-O1", "-w", "-o"]).arg(&exe).arg(capturable("tests/programas/bits.c")).arg("-lm").status().expect("hace falta gcc").success());
+    let elf = std::fs::read(&exe).unwrap();
+    // Un módulo con una función exportada, `suma`.
+    let wasm = b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\x07\x08\x01\x04suma\0\0\x0a\x09\x01\x07\0\x20\0\x20\x01\x6a\x0b".to_vec();
+    let lua = lee("tests/bytecode/inventario-5.4.luac");
+    let hbc = lee("crates/lev-jsbc/tests/datos/hbc/96-O/cierres.hbc");
+    // Nombre, contenido y algo que tiene que verse en el código.
+    let buenos: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("nativo.elf", elf.clone(), "return"),
+        ("movil.dex", lee("tests/bytecode/saludo.dex"), "Hola"),
+        ("inventario.luac", lua.clone(), "tornillo"),
+        ("paquete.asar", lee("crates/lev-jsbc/tests/datos/v8/e14.6.asar"), "Cuenta"),
+        ("hermes.hbc", hbc.clone(), "function"),
+        ("modulo.wasm", wasm.clone(), "suma"),
+        ("fuego.js", "const saludo = 'ok';\nfunction saluda(a) { return saludo + a }\nconsole.log(saluda(1));\n".into(), "saluda"),
+    ];
+    for tam in [[1280.0, 800.0], [960.0, 600.0]] {
+        let base = d.path().join(format!("datos{}", tam[0]));
+        let mut h = ventana(base, tam);
+        h.run_steps(4);
+        let ctx = h.ctx.clone();
+        for (n, b, t) in &buenos {
+            let r = d.path().join(n);
+            std::fs::write(&r, b).unwrap();
+            for vez in 0..2 {
+                h.state_mut().analizar(r.clone(), &ctx);
+                esperar(&mut h);
+                assert_eq!(h.state().error(), None, "{n}, vez {vez}");
+                h.key_press_modifiers(M::COMMAND, Key::Num3);
+                h.run_steps(3);
+                h.key_press_modifiers(M::COMMAND, Key::A);
+                escribir(&mut h, t);
+                h.run_steps(2);
+                assert!(h.query_by_label_contains("resultado").is_some() && h.query_by_label("Sin resultados").is_none(), "{n}: no se encuentra «{t}»");
+                capturar(&mut h, &format!("familia_{}_{}", tam[0], n.split('.').next().unwrap()));
+                h.key_press(Key::Escape);
+                h.run_steps(2);
+                h.key_press(Key::Space);
+                h.run_steps(3);
+                h.key_press(Key::Space);
+                h.run_steps(2);
+                // Se cierra todo lo que abrió: se vuelve al inicio.
+                for _ in 0..8 {
+                    if h.query_by_label("Abrir programa").is_some() { break }
+                    h.key_press_modifiers(M::COMMAND, Key::W);
+                    h.run_steps(2);
+                }
+                h.get_by_label("Abrir programa");
+            }
+        }
+    }
+    let azar: Vec<u8> = (0..5000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    let enorme = d.path().join("enorme.bin");
+    std::fs::File::create(&enorme).unwrap().set_len(5 << 30).unwrap();
+    let malos: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("vacio", vec![], "No se pudo abrir vacio: el archivo está vacío."),
+        ("desconocido.bin", azar, "No se pudo abrir desconocido.bin: el contenido no corresponde"),
+        ("nota.txt", b"hola, soy texto\n".to_vec(), "No se pudo abrir nota.txt: es un archivo de texto, no un programa compilado."),
+        ("cortado", elf[..9000].to_vec(), "No se pudo abrir cortado: empieza como un programa ELF, pero está cortado o dañado"),
+        ("cortado.exe", [&b"MZ"[..], &[0; 58], &[0x80, 0, 0, 0], &[0; 64], b"PE\0\0\x64\x86"].concat(), "No se pudo abrir cortado.exe: empieza como un programa de Windows, pero está cortado o dañado"),
+        ("cortado.zip", b"PK\x03\x04\x14\0\0\0\x08\0aaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_vec(), "No se pudo abrir cortado.zip: ZIP cortado: falta el directorio central"),
+        ("enorme.bin", vec![], "No se pudo abrir enorme.bin: ocupa 5.0 GB y el máximo es de 4 GB."),
+        ("no_esta", vec![], "No se pudo abrir no_esta: no existe"),
+        // Estos sí se reconocen: el programa se abre y dice qué le pasa.
+        ("cortado.luac", lua[..400].to_vec(), "No se pudo decompilar: tamaño imposible: archivo cortado o dañado."),
+        ("cortado.hbc", hbc[..600].to_vec(), "No se pudo decompilar:"),
+    ];
+    let mut h = ventana(d.path().join("malos"), [960.0, 600.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    for (n, b, dice) in malos {
+        let r = d.path().join(n);
+        if n != "enorme.bin" && n != "no_esta" { std::fs::write(&r, b).unwrap() }
+        h.state_mut().analizar(r, &ctx);
+        esperar(&mut h);
+        let v: Vec<String> = h.query_all_by_label_contains("No se pudo").filter_map(|x| x.accesskit_node().label().or_else(|| x.accesskit_node().value())).collect();
+        assert!(v.iter().any(|x| x.starts_with(dice)), "{n}: {v:?}, y no «{dice}»");
+        capturar(&mut h, &format!("malo_{}", n.replace('.', "_")));
+    }
+}
+
+/// Un nombre larguísimo y una línea de un mega no rompen la ventana más pequeña, y se puede cancelar.
+#[test]
+fn nombres_largos_y_cancelar() {
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let largo = "a_very_long_".repeat(16);
+    let r = d.path().join(format!("{largo}.js"));
+    let n = "nombre_que_no_se_acaba_nunca_".repeat(12);
+    std::fs::write(&r, format!("function {n}({n}a) {{ return {n}a }}\nvar datos = \"{}\";\n{}", "x".repeat(1 << 20), format!("{n}(1);\n").repeat(3))).unwrap();
+    let mut h = ventana(d.path().join("datos"), [960.0, 600.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(r.clone(), &ctx);
+    h.run_steps(2);
+    // «Cancelar» no se sale por la derecha.
+    if let Some(b) = h.query_by_label("Cancelar") {
+        assert!(b.rect().right() <= 960.0, "{:?}", b.rect());
+        capturar(&mut h, "largo_analizando");
+        h.get_by_label("Cancelar").click();
+    }
+    esperar(&mut h);
+    h.state_mut().analizar(r, &ctx);
+    esperar(&mut h);
+    let t = std::time::Instant::now();
+    h.run_steps(20);
+    assert!(t.elapsed().as_secs() < 10, "la línea larga frena la ventana: {:?}", t.elapsed());
+    capturar(&mut h, "largo");
+    h.state_mut().elegir(&n);
+    h.run_steps(3);
+    h.key_press(eframe::egui::Key::L);
+    h.run_steps(3);
+    let b = h.get_by_role_and_label(eframe::egui::accesskit::Role::Button, "Renombrar").rect();
+    assert!(b.right() <= 960.0 && b.bottom() <= 600.0, "{b:?}");
+    capturar(&mut h, "largo_renombrar");
+    h.key_press(eframe::egui::Key::Escape);
+    h.run_steps(2);
+    h.key_press(eframe::egui::Key::X);
+    h.run_steps(3);
+    capturar(&mut h, "largo_referencias");
+    h.key_press(eframe::egui::Key::Space);
+    h.run_steps(4);
+    capturar(&mut h, "largo_grafo");
+}

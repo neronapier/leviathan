@@ -101,6 +101,26 @@ fn de_postcard<T: DeserializeOwned>(b: &[u8]) -> Option<T> {
 
 // ---- Clave ----
 
+/// Un archivo se lee entero en memoria: uno que no cabe se dice, no se intenta.
+const MAXIMO: u64 = 4 << 30;
+/// Comprueba que el archivo se puede abrir, antes de leerlo.
+pub fn admite(ruta: &Path) -> Result<()> {
+    let m = std::fs::metadata(ruta).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => anyhow::anyhow!("no existe {}", ruta.display()),
+        std::io::ErrorKind::PermissionDenied => anyhow::anyhow!("no hay permiso para leer {}", ruta.display()),
+        _ => anyhow::anyhow!("no se pudo leer {}: {e}", ruta.display()),
+    })?;
+    // Una tubería o un dispositivo no acabarían nunca.
+    if !m.is_dir() && !m.is_file() { anyhow::bail!("{} no es un archivo ni una carpeta", ruta.display()) }
+    if m.is_file() && m.len() > MAXIMO { anyhow::bail!("ocupa {:.1} GB y el máximo es de {} GB. Si es de un juego o de un paquete, extráelo y abre su carpeta", m.len() as f64 / (1u64 << 30) as f64, MAXIMO >> 30) }
+    Ok(())
+}
+/// Huella de un archivo, sin tenerlo entero en memoria.
+pub fn huella(ruta: &Path) -> Result<String> {
+    admite(ruta)?;
+    let h = huella_de(ruta).with_context(|| format!("no se pudo leer {}", ruta.display()))?;
+    Ok(h.iter().map(|b| format!("{b:02x}")).collect())
+}
 fn huella_de(p: &Path) -> std::io::Result<Clave> {
     let mut f = std::fs::File::open(p)?;
     let (mut h, mut b) = (Sha256::new(), vec![0; 1 << 20]);
@@ -262,6 +282,7 @@ impl Abierto {
 
 /// Abre un programa: del disco si lo guardado vale, y si no, analizándolo. Con `repetir` no se usa nada de lo guardado.
 pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Control) -> Result<Abierto> {
+    admite(ruta)?;
     ctl.fijar("Comprobando si ya se analizó", 0)?;
     let clave = clave(ruta, op)?;
     let (cor, aviso) = Correcciones::cargar(salida);

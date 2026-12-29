@@ -36,17 +36,17 @@ const fn c(x: u32) -> Color32 {
 // para lo único que debe destacar, el nivel de evidencia.
 pub static OSCURO: Paleta = Paleta {
     panel: c(0x1b2a2e), hoja: c(0x142024), campo: c(0x101a1d), borde: c(0x2f4348), sobre: c(0x26393e),
-    texto: c(0xdbe5e4), tenue: c(0x93a9aa), acento: c(0x5fc3cf), sobre_acento: c(0x0c1a1d),
-    seleccion: c(0x28505a), enlace: c(0x1f383d),
-    n2: c(0x85cc92), n1: c(0xe2b65c), n0: c(0x93a9aa), mal: c(0xf58a76),
-    clave: c(0x86b9ea), tipo: c(0x74cdbb), numero: c(0xe6b98c), cadena: c(0xbfd18a), comentario: c(0x7f9798), funcion: c(0xeadba6),
+    texto: c(0xdbe5e4), tenue: c(0xa0b3b4), acento: c(0x5fc3cf), sobre_acento: c(0x0c1a1d),
+    seleccion: c(0x224850), enlace: c(0x1f383d),
+    n2: c(0x85cc92), n1: c(0xe2b65c), n0: c(0xa0b3b4), mal: c(0xf69684),
+    clave: c(0x86b9ea), tipo: c(0x74cdbb), numero: c(0xe6b98c), cadena: c(0xbfd18a), comentario: c(0xa2b3b4), funcion: c(0xeadba6),
 };
 pub static CLARO: Paleta = Paleta {
     panel: c(0xe6eded), hoja: c(0xfbfdfd), campo: c(0xffffff), borde: c(0xc0cdce), sobre: c(0xd6e1e2),
     texto: c(0x172a2e), tenue: c(0x4c6265), acento: c(0x0b6a78), sobre_acento: c(0xffffff),
-    seleccion: c(0xb5dbe1), enlace: c(0xe0f0f2),
-    n2: c(0x1f7035), n1: c(0x865500), n0: c(0x4c6265), mal: c(0xb5321c),
-    clave: c(0x1c56a0), tipo: c(0x0a6c5c), numero: c(0x90500f), cadena: c(0x4f6a08), comentario: c(0x5a7072), funcion: c(0x6b5200),
+    seleccion: c(0xc3e3e8), enlace: c(0xe0f0f2),
+    n2: c(0x1f6f34), n1: c(0x865500), n0: c(0x4c6265), mal: c(0xb3321c),
+    clave: c(0x1c56a0), tipo: c(0x0a6c5c), numero: c(0x90500f), cadena: c(0x4f6a08), comentario: c(0x516567), funcion: c(0x6b5200),
 };
 
 pub fn p(ui: &egui::Ui) -> &'static Paleta {
@@ -242,4 +242,36 @@ pub fn icono() -> egui::IconData {
         }
     }
     egui::IconData { rgba, width: N as u32, height: N as u32 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn luz(c: Color32) -> f32 {
+        let f = |x: u8| { let x = x as f32 / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    }
+    fn contraste(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (luz(a), luz(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+    /// WCAG AA: 4,5 en el texto y 3 en lo que delimita un control o el foco.
+    #[test]
+    fn todo_se_lee() {
+        let mut mal = vec![];
+        for (n, q) in [("oscuro", &OSCURO), ("claro", &CLARO)] {
+            let textos = [("texto", q.texto), ("tenue", q.tenue), ("acento", q.acento), ("n2", q.n2), ("n1", q.n1), ("n0", q.n0), ("mal", q.mal), ("clave", q.clave), ("tipo", q.tipo), ("numero", q.numero), ("cadena", q.cadena), ("comentario", q.comentario), ("funcion", q.funcion)];
+            for (f, fondo) in [("panel", q.panel), ("hoja", q.hoja), ("campo", q.campo), ("sobre", q.sobre), ("seleccion", q.seleccion), ("enlace", q.enlace)] {
+                for (t, c) in textos {
+                    // Los niveles y el acento no se escriben sobre lo elegido.
+                    let r = contraste(c, fondo);
+                    if r < 4.5 { mal.push(format!("{n}: {t} sobre {f} {r:.2}")) }
+                }
+                let r = contraste(q.acento, fondo);
+                if r < 3.0 { mal.push(format!("{n}: foco sobre {f} {r:.2}")) }
+            }
+            if contraste(q.sobre_acento, q.acento) < 4.5 { mal.push(format!("{n}: botón principal")) }
+        }
+        assert!(mal.is_empty(), "{mal:#?}");
+    }
 }

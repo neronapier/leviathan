@@ -3,7 +3,7 @@ use super::datos::{clave, Vista};
 use super::tema::{self, media, mono, Paleta};
 use super::{App, Detalle, Donde, Lista, Lugar};
 use crate::analisis::Contenido;
-use eframe::egui::{self, text::LayoutJob, Align, Color32, FontId, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, text::LayoutJob, Align, Color32, FontId, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, Ui, Vec2};
 use egui_phosphor::regular as ic;
 use lev_comun::grafo::{exportar, Arista, Certeza, Clase, Formato, Grafo, Relacion, Uso, Vecindad, NADA};
 use rustc_hash::FxHashMap;
@@ -324,17 +324,14 @@ impl App {
                     super::paneles::vacio(ui, nada);
                     continue;
                 }
-                ScrollArea::vertical().id_salt(titulo).auto_shrink(false).show_rows(ui, 23.0, l.len(), |ui, rango| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    for u in &l[rango] {
-                        if self.fila_uso(ui, f.proyecto, g, u, titulo == "Lo usan").clicked() { ir = Some(u.quien) }
-                    }
+                super::paneles::lista(ui, titulo, l.len(), None, None, |ui, k, r| {
+                    if self.fila_uso(ui, r, f.proyecto, g, &l[k], titulo == "Lo usan").clicked() { ir = Some(l[k].quien) }
                 });
             }
         });
         if let Some(n) = ir { self.ir_a_nodo(n) }
     }
-    fn fila_uso(&self, ui: &mut Ui, proyecto: usize, g: &Grafo, u: &Uso, llega: bool) -> egui::Response {
+    fn fila_uso(&self, ui: &mut Ui, resp: egui::Response, proyecto: usize, g: &Grafo, u: &Uso, llega: bool) -> egui::Response {
         let q = tema::p(ui);
         let x = &g.nodos[u.quien as usize];
         let nombre = self.nombre_de(proyecto, g, u.quien);
@@ -342,10 +339,9 @@ impl App {
         if let Some(p) = u.por { dato += &format!(" {}", corto(&g.nodos[p as usize].nombre).rsplit('.').next().unwrap_or_default()) }
         if u.veces > 1 { dato += &format!(" ×{}", u.veces) }
         let dudosa = u.certeza == Certeza::Deducida;
-        let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 23.0), Sense::click());
+        let r = resp.rect;
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{nombre}, {dato}{}", if dudosa { ", deducida" } else { "" })));
         if resp.hovered() { ui.painter().rect_filled(r, 0.0, q.sobre); }
-        if resp.has_focus() { ui.painter().rect_stroke(r.shrink(1.0), 0.0, Stroke::new(1.0, q.acento), egui::StrokeKind::Inside); }
         let en = |x: f32, g: &std::sync::Arc<egui::Galley>| Pos2::new(x, r.center().y - g.size().y / 2.0);
         // De una función decompilada, cuánto se puede confiar en ella, como en la lista.
         let nivel = (x.clase == Clase::Funcion).then(|| { let v = self.vista_de(proyecto, x.programa)?; Some(v.cat(*v.por_dir.get(&x.dir()?)?)) }).flatten();
