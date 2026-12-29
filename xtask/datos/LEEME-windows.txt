@@ -1,0 +1,13 @@
+Leviathan @VERSION@ para Windows de 64 bits
+Commit @COMMIT@
+
+leviathan.exe    abre la ventana
+leviathan.com    es el mismo programa para la consola; basta con escribir «leviathan --help»
+
+La versión portátil no necesita instalación, pero los análisis, las preferencias y los plugins se guardan en
+%LOCALAPPDATA%\leviathan, igual que con la instalada.
+
+La ventana necesita OpenGL 2.0 o posterior, que da el controlador de la tarjeta gráfica. En una máquina virtual o en un
+escritorio remoto sin él puede no abrirse; la consola funciona igual.
+
+El programa no está firmado: Windows puede avisar de que no conoce a su autor. Comprueba antes la suma SHA-256.

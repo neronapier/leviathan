@@ -135,7 +135,7 @@ const LARGO: usize = 4000;
 const NATIVO: &[(Accion, &str, &str)] = &[(Accion::Ir, "Ir a la función", "Intro"), (Accion::Renombrar, "Renombrar…", "L"), (Accion::Firma, "Cambiar firma…", "Y"), (Accion::Comentar, "Comentar…", ";")];
 const GESTIONADO: &[(Accion, &str, &str)] = &[(Accion::Ir, "Ir a donde se define", "Intro"), (Accion::Renombrar, "Renombrar…", "L")];
 
-fn cuantos(n: usize, uno: &str, varios: &str) -> String {
+pub(super) fn cuantos(n: usize, uno: &str, varios: &str) -> String {
     format!("{n} {}", if n == 1 { uno } else { varios })
 }
 
@@ -150,11 +150,7 @@ fn origen(v: &Vista, m: usize) -> &'static str {
 }
 
 pub(super) fn vacio(ui: &mut Ui, t: &str) {
-    ui.add_space(8.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(10.0);
-        ui.label(RichText::new(t).color(tema::p(ui).tenue));
-    });
+    Frame::NONE.inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| ui.add(egui::Label::new(RichText::new(t).color(tema::p(ui).tenue)).wrap()));
 }
 
 fn hoja(ui: &Ui) -> Frame {
@@ -230,6 +226,10 @@ impl App {
                     }
                     if op(ui, "Comentar…", ";", nativo) {
                         self.pedir_comentario();
+                    }
+                    ui.separator();
+                    if op(ui, "Pedir propuestas a la IA", "P", nativo) {
+                        self.pedir_propuestas(false, &ctx);
                     }
                 });
                 ui.menu_button("Navegar", |ui| {
@@ -819,15 +819,17 @@ impl App {
     fn abajo(&mut self, ui: &mut Ui) {
         let nativo = self.vista().is_some_and(|v| v.programa().is_some());
         let proyecto = self.vista().is_some_and(|v| v.proyecto().is_some());
-        if !nativo && !proyecto && self.detalle == Detalle::Evidencia {
+        if !nativo && (self.detalle == Detalle::Propuestas || !proyecto && self.detalle == Detalle::Evidencia) {
             self.detalle = Detalle::Consola;
         }
         Frame::NONE.fill(tema::p(ui).panel).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                for (d, t, solo) in [(Detalle::Evidencia, "Evidencia", true), (Detalle::Referencias, "Referencias", false), (Detalle::Buscar, "Buscar", false), (Detalle::Consola, "Consola", false)] {
+                for (d, t, solo) in [(Detalle::Evidencia, "Evidencia", true), (Detalle::Referencias, "Referencias", false), (Detalle::Buscar, "Buscar", false), (Detalle::Consola, "Consola", false), (Detalle::Propuestas, "Propuestas de la IA", true)] {
                     let t = if proyecto && d == Detalle::Evidencia { "Conclusiones" } else { t };
+                    let esperan = if d == Detalle::Propuestas && nativo { self.propuestas() } else { 0 };
+                    let t = if esperan > 0 { format!("{t} ({esperan})") } else { t.into() };
                     if (nativo || !solo || proyecto && d == Detalle::Evidencia) && ui.selectable_label(self.detalle == d, t).clicked() {
                         self.detalle = d;
                     }
@@ -839,6 +841,7 @@ impl App {
             Detalle::Evidencia => self.evidencia(ui),
             Detalle::Referencias => self.cruces(ui),
             Detalle::Buscar => self.panel_buscar(ui),
+            Detalle::Propuestas => self.panel_propuestas(ui),
             Detalle::Consola => {
                 let q = tema::p(ui);
                 ScrollArea::both().id_salt("consola").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
@@ -1054,7 +1057,7 @@ impl App {
         let mut seguir = true;
         let m = egui::Modal::new(egui::Id::unique("dialogo")).frame(Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| {
             // Un prototipo es largo: que se vea entero casi siempre.
-            ui.set_width(match d { Dialogo::Atajos => 860.0, Dialogo::Firma { .. } | Dialogo::Estructura { .. } => 640.0, _ => 400.0 });
+            ui.set_width(match d { Dialogo::Atajos => 860.0, Dialogo::Modelos(_) | Dialogo::Firma { .. } | Dialogo::Estructura { .. } => 640.0, _ => 400.0 });
             let titulo = |ui: &mut Ui, t: &str| {
                 ui.label(RichText::new(t).font(media(16.0)));
                 ui.add_space(4.0);
@@ -1205,6 +1208,28 @@ impl App {
                     }
                     seguir &= !no;
                 }
+                Dialogo::Modelos(v) => {
+                    let q = tema::p(ui);
+                    titulo(ui, "Descargar un modelo");
+                    ui.add(egui::Label::new(RichText::new("Se baja de donde lo publica su autor y se comprueba su suma. Del programa que analizas no se envía nada.").color(q.tenue)).wrap());
+                    for m in v.iter() {
+                        ui.add_space(12.0);
+                        ui.label(RichText::new(&m.nombre).font(media(13.5)));
+                        ui.label(RichText::new(format!("{:.1} GB, de {}, licencia {}", m.bytes as f64 / 1e9, m.autor, m.licencia)).color(q.tenue));
+                        ui.horizontal(|ui| {
+                            let b = ui.button("Descargar en…");
+                            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Descargar {} en…", m.nombre)));
+                            if b.clicked() {
+                                let id = m.id.clone();
+                                self.pedir_ruta(ctx, super::Pedido::CarpetaModelo, |p| super::Aviso::Descargar(id, p));
+                                seguir = false;
+                            }
+                            ui.add(egui::Label::new(RichText::new(&m.url).color(q.tenue)).truncate()).on_hover_text(&m.url);
+                        });
+                    }
+                    ui.add_space(12.0);
+                    if ui.button("Cancelar").clicked() { seguir = false }
+                }
                 Dialogo::Atajos => {
                     titulo(ui, "Atajos de teclado");
                     // En dos columnas caben en la ventana más pequeña.
@@ -1212,7 +1237,7 @@ impl App {
                             ("Ctrl+O", "Abrir programa"), ("Ctrl+W", "Cerrar programa"), ("Ctrl+E", "Exportar"), ("Esc", "Cancelar el análisis"), ("G", "Ir a una dirección o símbolo"),
                             ("L", "Renombrar lo seleccionado"), ("Y", "Cambiar la firma de la función o el tipo del dato"), ("T", "Definir o cambiar una estructura"), ("X", "Ver referencias"), ("Espacio", "Ver el grafo o el desensamblado"), (";", "Comentar"), ("Doble clic o Intro", "Ir a donde se define lo elegido"),
                             ("Alt+Izquierda / Derecha", "Atrás y adelante"), ("Ctrl+Arriba / Abajo", "Función o archivo anterior o siguiente"), ("Ctrl+Re Pág / Av Pág", "Programa anterior o siguiente"),
-                            ("Arriba / Abajo", "Línea anterior o siguiente"), ("Izquierda / Derecha", "Nombre anterior o siguiente de la línea"), ("Tabulador", "Pasar a los paneles; Esc vuelve al código"), ("Ctrl+1 a 4", "Evidencia, referencias, buscar y consola"), ("Ctrl+F", "Filtrar la lista"), ("Ctrl+Mayús+F", "Buscar en el código"),
+                            ("Arriba / Abajo", "Línea anterior o siguiente"), ("Izquierda / Derecha", "Nombre anterior o siguiente de la línea"), ("Tabulador", "Pasar a los paneles; Esc vuelve al código"), ("Ctrl+1 a 5", "Evidencia, referencias, buscar, consola y propuestas"), ("P", "Pedir propuestas a la IA para la función"), ("A / Supr", "En una propuesta, aceptarla o rechazarla"), ("Ctrl+F", "Filtrar la lista"), ("Ctrl+Mayús+F", "Buscar en el código"),
                     ];
                     ui.columns(2, |c| {
                         for (n, (ui, v)) in c.iter_mut().zip(todos.chunks(todos.len().div_ceil(2))).enumerate() {
