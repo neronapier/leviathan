@@ -31,6 +31,8 @@ pub struct Tipos {
     pub retornos: FxHashMap<u64, usize>,
     /// (dato, si se trata de lo que contiene y no de su dirección) -> estructura a la que apunta.
     pub globales: FxHashMap<(u64, bool), usize>,
+    /// (función, parámetro) -> elementos a los que apunta, dicho por el usuario. Manda sobre lo deducido.
+    pub elementos: FxHashMap<(u64, usize), Ty>,
 }
 const N64: Ty = Ty::N(64);
 
@@ -41,6 +43,9 @@ pub fn tipar(f: &FuncionC, dir: u64, ts: &Tipos, para: bool) -> Option<FuncionC>
     if !f.variadica {
         t.deduce(f, dir);
         t.escalares(f);
+        for (k, (n, _)) in f.params.iter().enumerate() {
+            if let Some(x) = ts.elementos.get(&(dir, k)) && matches!(t.var.get(n), Some(A::Otro)) { t.esc.insert(n.clone(), *x); t.hecho += 1 }
+        }
     }
     r.cuerpo.iter_mut().for_each(|s| t.sentencia(s));
     if para { t.hecho += bucles(&mut r.cuerpo) }
@@ -187,7 +192,7 @@ impl Tipador<'_> {
         });
         let apto = |n: &str, t: Ty| t == N64 && !n.contains('.');
         for (k, (n, t)) in f.params.iter().enumerate() {
-            self.var.insert(n.clone(), if apto(n, *t) { self.ts.params.get(&(dir, k)).map_or(A::Nada, |k| A::Est(*k)) } else { A::Otro });
+            self.var.insert(n.clone(), if apto(n, *t) && !self.ts.elementos.contains_key(&(dir, k)) { self.ts.params.get(&(dir, k)).map_or(A::Nada, |k| A::Est(*k)) } else { A::Otro });
         }
         for (n, t) in &f.vars { self.var.insert(n.clone(), if apto(n, *t) { A::Nada } else { A::Otro }); }
         for (n, _) in &f.registros { self.var.insert(n.clone(), A::Otro); }

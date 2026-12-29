@@ -14,12 +14,37 @@ pub fn construir_seguro(e: &dyn Entorno, d: u64) -> Result<Func, String> {
 /// y las últimas rondas rehacen muy pocas funciones.
 const RONDAS: u32 = 200;
 
+/// Lo que `estabilizar` necesita saber de una función ya construida. Solo depende de lo que la función consulta a su
+/// `Entorno`: con las mismas respuestas es siempre el mismo.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Resumen {
+    pub firma: Firma,
+    /// Funciones a las que llama.
+    pub llama: Vec<u64>,
+    pub retornos_usados: Vec<(u64, Ret)>,
+    pub fija_segundo: bool,
+    pub niega: Vec<(u8, Option<Vec<(u64, u8)>>)>,
+}
+/// `None` si no se puede construir.
+pub fn resumir(e: &dyn Entorno, d: u64, nombre: String) -> Option<Resumen> {
+    let f = construir_seguro(e, d).ok()?;
+    let llama = f.b.iter().flat_map(|b| &b.ef).filter_map(|x| match x.1 {
+        Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
+        _ => None,
+    }).collect();
+    Some(Resumen { firma: f.firma(nombre), llama, retornos_usados: f.retornos_usados, fija_segundo: f.fija_segundo, niega: f.niega })
+}
+
 /// Deduce las firmas de todas las funciones hasta que dejan de cambiar. Devuelve las rondas.
 ///
 /// Se parte de que ninguna función pide argumentos y se añaden los que se ven usar: así un registro
 /// que solo pasa de una función recursiva a otra no acaba pareciendo un parámetro.
 /// En cada ronda solo se rehacen las que dependen de algo que cambió.
 pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String + Sync, firmas: &RwLock<FxHashMap<u64, Firma>>, exigidos: &RwLock<FxHashMap<u64, Ret>>) -> u32 {
+    estabilizar_con(e, dirs, &nombre, firmas, exigidos, &|d| resumir(e, d, nombre(d)))
+}
+/// Lo mismo, con otra forma de obtener el resumen de una función (por ejemplo, recordarlo).
+pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> String + Sync), firmas: &RwLock<FxHashMap<u64, Firma>>, exigidos: &RwLock<FxHashMap<u64, Ret>>, resumen: &(dyn Fn(u64) -> Option<Resumen> + Sync)) -> u32 {
     firmas.write().unwrap().extend(dirs.iter().map(|d| {
         (*d, Firma { nombre: nombre(*d), params: vec![], ret: Ret::Desconocido, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
     }));
@@ -34,20 +59,13 @@ pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String
     let mut negados: FxHashSet<(u64, u8)> = FxHashSet::default();
     let mut pend: Vec<u64> = dirs.to_vec();
     for ronda in 1..=RONDAS {
-        let res: Vec<_> = pend.par_iter().map(|&d| {
-            let Ok(f) = construir_seguro(e, d) else { return (d, None) };
-            let llama: Vec<u64> = f.b.iter().flat_map(|b| &b.ef).filter_map(|x| match x.1 {
-                Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
-                _ => None,
-            }).collect();
-            (d, Some((f.firma(nombre(d)), llama, f.retornos_usados, f.fija_segundo, f.niega)))
-        }).collect();
+        let res: Vec<_> = pend.par_iter().map(|&d| (d, resumen(d))).collect();
         let mut sig: FxHashSet<u64> = FxHashSet::default();
         let mut rehacer: FxHashSet<u64> = FxHashSet::default();
         let mut cambian: Vec<u64> = vec![];
         let mut fs = firmas.write().unwrap();
         for (d, r) in res {
-            let nueva = r.map(|(mut f, llama, ret, segundo, no)| {
+            let nueva = r.map(|Resumen { firma: mut f, llama, retornos_usados: ret, fija_segundo: segundo, niega: no }| {
                 if no.is_empty() { niegan.remove(&d); } else { niegan.insert(d, no); }
                 if segundo { fijan.insert(d); } else { fijan.remove(&d); }
                 llama.into_iter().for_each(|x| { llamadores.entry(x).or_default().insert(d); });

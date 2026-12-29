@@ -10,7 +10,7 @@ pub struct F80 {
 pub const NAN: F80 = F80 { m: 0xc000_0000_0000_0000, se: 0xffff };
 
 /// Operaciones de la IR sobre valores de 80 bits.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum X {
     Suma, Resta, Mul, Div, Raiz,
     /// a * 2^trunc(b)

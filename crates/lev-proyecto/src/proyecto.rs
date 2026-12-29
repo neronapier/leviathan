@@ -1,7 +1,7 @@
 //! Salida: el proyecto reconstruido y las conclusiones que lo justifican.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Certeza {
     /// Está escrito en el archivo.
     Hecho,
@@ -21,7 +21,7 @@ impl Certeza {
 }
 
 /// Dato concreto que apoya una conclusión.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Evidencia {
     pub que: String,
     /// Dirección donde se ve.
@@ -37,13 +37,13 @@ impl Evidencia {
 }
 
 /// Función o dato de una unidad.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Ref {
     pub unidad: u32,
     pub dir: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Sujeto {
     Proyecto,
     Unidad(u32),
@@ -53,7 +53,7 @@ pub enum Sujeto {
     Dato(Ref),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Tema {
     Origen,
     Modulo,
@@ -65,7 +65,7 @@ pub enum Tema {
     Limite,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Conclusion {
     pub sujeto: Sujeto,
     pub tema: Tema,
@@ -75,7 +75,7 @@ pub struct Conclusion {
 }
 
 /// De quién es una función.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Origen {
     /// Sin indicios de que sea ajena: se trata como código del programa.
     #[default]
@@ -86,7 +86,7 @@ pub enum Origen {
     Compilador,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Modulo {
     pub unidad: u32,
     /// Único en el proyecto y válido como nombre de archivo.
@@ -101,7 +101,7 @@ pub struct Modulo {
     pub archivos: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum ClaseRelacion {
     Llama,
     /// Toma su dirección (retrollamada o tabla).
@@ -111,7 +111,7 @@ pub enum ClaseRelacion {
 }
 
 /// Arista del grafo, con las veces que se repite.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Relacion {
     pub clase: ClaseRelacion,
     pub de: Ref,
@@ -119,7 +119,7 @@ pub struct Relacion {
     pub veces: u32,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Relaciones {
     /// Entre funciones, ordenadas. En `Importa` los extremos son unidades (`dir` = 0 en el que importa).
     pub aristas: Vec<Relacion>,
@@ -132,7 +132,7 @@ pub struct Relaciones {
     pub archivos: Vec<(u32, u32, u32)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TipoCampo {
     Entero { con_signo: Option<bool> },
     Flotante,
@@ -140,7 +140,7 @@ pub enum TipoCampo {
     Puntero(Option<u32>),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Campo {
     pub desp: u64,
     pub ancho: u8,
@@ -156,7 +156,7 @@ pub struct Campo {
     pub otros_anchos: Vec<u8>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ClaseTipo {
     Estructura,
     /// Con tabla virtual.
@@ -165,7 +165,7 @@ pub enum ClaseTipo {
 }
 
 /// Lugar donde se ve el tipo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Papel {
     /// Puntero a este tipo en el parámetro n.
     Parametro(u16),
@@ -173,7 +173,7 @@ pub enum Papel {
     Retorno,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tipo {
     pub unidad: u32,
     pub nombre: String,
@@ -191,7 +191,7 @@ pub struct Tipo {
     pub certeza: Certeza,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Renombre {
     pub de: Ref,
     pub antes: String,
@@ -201,14 +201,14 @@ pub struct Renombre {
     pub aplicado: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Contenido {
     Texto(String),
     /// `Material::unidades[unidad].recursos[recurso]`, sin copiar.
     Recurso { unidad: u32, recurso: u32 },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ArchivoSalida {
     /// Relativa, con «/», sin «..» y sin choques ni en sistemas que ignoran las mayúsculas.
     pub ruta: String,
@@ -216,7 +216,7 @@ pub struct ArchivoSalida {
 }
 
 /// Dónde quedó escrita una función: bytes `ini..fin` de `archivos[archivo]`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Sitio {
     pub de: Ref,
     pub archivo: u32,
@@ -226,7 +226,7 @@ pub struct Sitio {
     pub comentada: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Proyecto {
     pub nombre: String,
     pub modulos: Vec<Modulo>,

@@ -4,11 +4,11 @@ use crate::identificar::{identificar_bytes, Clase};
 use crate::lenguaje;
 use goblin::{mach::Mach, Object};
 use memchr::memmem;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const BRUTO: &str = "Código máquina sin formato";
 
-#[derive(Serialize, Debug)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Ficha {
     pub formato: String,
     pub arquitectura: String,
