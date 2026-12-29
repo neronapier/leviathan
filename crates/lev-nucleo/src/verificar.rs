@@ -275,11 +275,14 @@ impl Origen {
         hay.into_iter().map(|h| h.2).collect()
     }
     fn acceso(&mut self, k: u32, d: u64, esc: bool) {
-        // Al canario no apunta ningún programa.
-        if self.seguidos.len() < 96 && d & !7 != self.canario & !7 { self.seguidos.push((k, d, esc)) }
         if k != 0 && self.accesos.len() < 16 && !self.accesos.iter().any(|a| a.1 == d) {
             self.accesos.push((k, d, esc));
         }
+    }
+    /// Anota un acceso para los solapes. Con el canario y con lo que el programa no cambia (tabla de importaciones,
+    /// constantes) no se propone ninguno: el C ya cuenta con que nadie lo escribe.
+    fn sigue(&mut self, k: u32, d: u64, esc: bool, cx: &Ctx) {
+        if self.seguidos.len() < 96 && d & !7 != self.canario & !7 && !cx.fija(d) { self.seguidos.push((k, d, esc)) }
     }
     /// Comparaciones cuyo resultado se nota fuera sin pasar por un salto propio (SETcc, máscaras, SIMD).
     fn sin_salto(&self) -> Vec<u32> {
@@ -872,6 +875,14 @@ impl<'a> Ctx<'a> {
     }
     fn promovida(&self, o: i64) -> bool {
         self.prom.get(o.wrapping_sub(self.prom0) as usize).copied().unwrap_or(false)
+    }
+    /// ¿Es de una constante o de la tabla de importaciones?
+    fn fija(&self, d: u64) -> bool {
+        match self.base(d & !7) {
+            Base::Fija(_) => true,
+            Base::Global(_, _, fija) => fija >> self.bit(d & 7, 1) & 0xff != 0,
+            Base::Libre => false,
+        }
     }
     /// ¿Se puede elegir el contenido inicial de esta palabra?
     fn elegible(&self, d: u64) -> bool {
@@ -1492,9 +1503,8 @@ impl<'c, 'a> Original<'c, 'a> {
                             Op::Fma(x, y, z) => {
                                 let (x, y, z) = (e(x), e(y), e(z));
                                 let v = emular::fma(x.1, y.1, z.1, w);
-                                // Para proponer entradas basta seguirla como un producto y una suma. En x86 y ARM64 cambiaría las
-                                // entradas que se prueban y con ellas los resultados ya medidos.
-                                if x.0 | y.0 | z.0 == 0 || matches!(conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) {
+                                // Para proponer entradas basta seguirla como un producto y una suma.
+                                if x.0 | y.0 | z.0 == 0 {
                                     (v, 0)
                                 } else {
                                     let p = emular::bin(B::FMul, x.1, y.1, w);
@@ -1511,13 +1521,13 @@ impl<'c, 'a> Original<'c, 'a> {
                         let x = val[dir as usize];
                         if ins.vigila { self.mira(x, w / 8) }
                         if sim[dir as usize] != 0 { tabla = (x, sim[dir as usize], w / 8) }
-                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, false) }
+                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, false); self.or.sigue(sim[dir as usize], x, false, self.cx) }
                         (val[a as usize], sim[a as usize]) = self.leer(m, x, w / 8);
                     }
                     Orden::Escribir { w, dir, val: y } => {
                         let x = val[dir as usize];
                         if ins.vigila { self.mira(x, w / 8) }
-                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, true) }
+                        if !self.cx.mapa.propia(x) { self.or.acceso(sim[dir as usize], x, true); self.or.sigue(sim[dir as usize], x, true, self.cx) }
                         // Escribir en datos de solo lectura detiene el programa.
                         let fin = x.wrapping_add(w as u64 / 8 - 1);
                         if [x, fin].iter().any(|d| matches!(self.cx.base(d & !7), Base::Fija(_))) {
@@ -2556,9 +2566,8 @@ impl Busca {
         }
         let mut veces: FxHashMap<u32, u32> = FxHashMap::default();
         let camino = std::mem::take(&mut o.camino);
-        // También la última vuelta de cada bucle: el último elemento de una tabla solo se ve ahí. En x86 y ARM64 cambiaría
-        // las entradas que se prueban y con ellas los resultados ya medidos.
-        let ultimas: FxHashMap<u32, usize> = if matches!(o.cx.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) { FxHashMap::default() } else { camino.iter().enumerate().map(|(i, p)| (p.sitio, i)).collect() };
+        // También la última vuelta de cada bucle: el último elemento de una tabla solo se ve ahí.
+        let ultimas: FxHashMap<u32, usize> = camino.iter().enumerate().map(|(i, p)| (p.sitio, i)).collect();
         for (i, p) in camino.iter().enumerate() {
             let n = veces.entry(p.sitio).or_default();
             *n += 1;
@@ -2715,26 +2724,23 @@ impl Busca {
                 self.fronteras(e, o, s, &[(k, op, a, b, n.wa)], &previas, valida);
             }
         }
-        // Dos igualdades a la vez, como el mínimo entre -1 en una división: al azar no coinciden nunca. En ARM64
-        // también hace falta, pero cambia las entradas que se prueban y con ellas los resultados ya medidos.
-        if !matches!(o.cx.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) {
-            let mut veces: FxHashMap<u32, u32> = FxHashMap::default();
-            for k in 1..o.or.n.len() {
-                let n = o.or.n[k];
-                let So::Bin(B::And, a, b) = n.op else { continue };
-                if n.w != 1 || ![a, b].iter().all(|x| matches!(o.or.n[x.0 as usize].op, So::Bin(B::Eq, ..)) && x.0 != 0) {
-                    continue;
-                }
-                let s = o.sitio(n.de.0, n.de.1, 9);
-                if valida && n.v == 1 {
-                    o.sitios[s as usize].visto |= 1;
-                }
-                let c = veces.entry(s).or_default();
-                *c += 1;
-                if *c <= 2 && o.sitios[s as usize].visto & 1 == 0 && self.cabe((s, 0), 12) {
-                    let x = o.or.alcanzar(k as u32, 1, &previas, &mut self.azar, 16);
-                    self.proponer(1, (s, 0), e, &x);
-                }
+        // Dos igualdades a la vez, como el mínimo entre -1 en una división: al azar no coinciden nunca.
+        let mut veces: FxHashMap<u32, u32> = FxHashMap::default();
+        for k in 1..o.or.n.len() {
+            let n = o.or.n[k];
+            let So::Bin(B::And, a, b) = n.op else { continue };
+            if n.w != 1 || ![a, b].iter().all(|x| matches!(o.or.n[x.0 as usize].op, So::Bin(B::Eq, ..)) && x.0 != 0) {
+                continue;
+            }
+            let s = o.sitio(n.de.0, n.de.1, 9);
+            if valida && n.v == 1 {
+                o.sitios[s as usize].visto |= 1;
+            }
+            let c = veces.entry(s).or_default();
+            *c += 1;
+            if *c <= 2 && o.sitios[s as usize].visto & 1 == 0 && self.cabe((s, 0), 12) {
+                let x = o.or.alcanzar(k as u32, 1, &previas, &mut self.azar, 16);
+                self.proponer(1, (s, 0), e, &x);
             }
         }
         // Divisiones por constante hechas multiplicando: dividendos en los que el cociente está a punto de cambiar.

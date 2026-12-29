@@ -918,3 +918,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     notas.dedup();
     Ok((programa, informes, notas))
 }
+
+#[cfg(test)]
+#[path = "mutantes.rs"]
+mod mutantes;
