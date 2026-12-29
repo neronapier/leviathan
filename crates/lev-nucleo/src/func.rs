@@ -3130,10 +3130,10 @@ impl Func {
         // RAX sirve también de borrador, XMM0 rara vez: con ambos, entero solo si RAX se fijó
         // a propósito (una constante) o sale de convertir el valor de XMM0.
         // Una página de datos o los bits altos de un real, que se cargan en el entero para llegar a otra cosa, dicen que es un borrador.
-        // Un solo bit no: puede ser el menor entero o una opción.
+        // Un solo bit no, si no pasa de los de un `int`: puede ser el menor entero o una opción. El 52 es el menor `double` normal.
         let borrador = rs.iter().any(|x| self.g.constante(x.0).is_some_and(|c| {
             let v = signo(c, if c <= u32::MAX as u64 { 32 } else { 64 }).unsigned_abs();
-            v >= 1 << 16 && v & 0xfff == 0 && v.count_ones() > 1
+            v >= 1 << 16 && v & 0xfff == 0 && (v.count_ones() > 1 || v > 1 << 32 && v < 1 << 63)
         }));
         let flotante = match exigido {
             // Alguna salida tiene que dejar algo en XMM0.

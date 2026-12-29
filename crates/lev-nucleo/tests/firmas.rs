@@ -424,6 +424,10 @@ fn la_constante_de_paso_de_un_real_no_es_un_entero_devuelto() {
     let p = arm64(&[&[0x1e202000, 0x54000086, 0x52a7f000, 0x1e200800, RET, 0x52aff800, 0x1e270000, RET]], None);
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    // Comparar con el menor `double` normal, de un solo bit: mov x0, 1 << 52; fmov d1, x0; fcmp d0, d1; b.vs 1f; fmul d0, d0, d0; ret; 1: fadd d0, d0, d0; ret
+    let p = arm64(&[&[0xd2e00200, 0x9e670001, 0x1e612000, 0x54000066, 0x1e600800, RET, 0x1e602800, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(64), "{c}");
     // Con un cero o un uno, en cambio, puede ser el resultado.
     let p = arm64(&[&[0x1e202000, 0x54000086, 0x52800000, 0x1e200800, RET, 0x52800020, 0x1e270000, RET]], None);
     let (f, c) = texto(&p, 0);
