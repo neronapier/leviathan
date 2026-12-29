@@ -456,8 +456,8 @@ fn palabra_ppc(cod: &[u8], m: crate::ppc::Modo) -> Option<u32> {
 /// al inicio de la función.
 fn destino_ppc(e: &dyn Entorno, g: &mut Grafo, d: u64, q: &mut Paso, m: crate::ppc::Modo) {
     let en = |x: u64| e.codigo(x).and_then(|c| palabra_ppc(c, m)).unwrap_or(0);
-    // `addis r2, r12, n; addi r2, r2, n`
-    let global = |x: u64| if m.x64 && en(x.wrapping_sub(8)) >> 16 == 0x3c4c && en(x.wrapping_sub(4)) >> 16 == 0x3842 { x.wrapping_sub(8) } else { x };
+    // `addis r2, r12, n` (o `lis r2, n` en un programa de direcciones fijas); `addi r2, r2, n`
+    let global = |x: u64| if m.x64 && matches!(en(x.wrapping_sub(8)) >> 16, 0x3c4c | 0x3c40) && en(x.wrapping_sub(4)) >> 16 == 0x3842 { x.wrapping_sub(8) } else { x };
     let propio = |x: u64| {
         let y = global(x);
         // Volver al principio de la función en curso no es llamarla.

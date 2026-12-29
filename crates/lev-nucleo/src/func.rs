@@ -1815,6 +1815,8 @@ impl Func {
         while let Some(i) = pend.pop() {
             if visto.insert(i) {
                 match pila(&self.g, i) {
+                    // En PowerPC todo marco empieza por la dirección del anterior, y ahí nunca hay un objeto.
+                    Some(0) if matches!(self.conv.arq, Arq::Ppc(_)) => {}
                     Some(d) => { escapes.insert(d); }
                     None => pend.extend(hijos(self.g.n(i))),
                 }
