@@ -146,7 +146,9 @@ fn una(p: &Paquete, b: &[u8], i: usize, (ficha, cocida, fondo): (bool, bool, boo
         if d.len() < t {
             continue;
         }
-        let v = decodificar(f, *x, *y, &d[..t]).map_err(Falla::Dicha)?;
+        let mut v = decodificar(f, *x, *y, &d[..t]).map_err(Falla::Dicha)?;
+        // Unreal solo usa este formato en los mapas de normales, y guarda dos de sus tres componentes.
+        if formato == "BC5" { normales(&mut v) }
         return png(*x, *y, &v).map_err(Falla::Dicha);
     }
     Err(Falla::Dicha("los píxeles no están en el juego o van en otro contenedor".into()))

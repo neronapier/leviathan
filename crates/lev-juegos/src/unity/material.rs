@@ -98,12 +98,6 @@ pub fn aspecto(usos: &HashMap<Uso, usize>, materiales: &HashMap<Clave, Material>
     })).collect();
     Aspecto { partes, otros }
 }
-/// Ruta de un archivo vista desde la carpeta de otro.
-fn relativa(desde: &str, a: &str) -> String {
-    let (d, v): (Vec<&str>, Vec<&str>) = (desde.split('/').collect(), a.split('/').collect());
-    let iguales = d[..d.len() - 1].iter().zip(&v[..v.len() - 1]).take_while(|(x, y)| x == y).count();
-    "../".repeat(d.len() - 1 - iguales) + &v[iguales..].join("/")
-}
 /// El `.mtl`. `imagen` da la ruta del PNG de una textura, o dónde está si no se ha extraído.
 pub fn mtl(ruta: &str, a: &Aspecto, materiales: &HashMap<Clave, Material>, imagen: &dyn Fn(&Clave, Ref) -> Result<String, String>) -> String {
     let mut s = String::from("# Materiales de Unity: solo el color y la textura principal\n");
