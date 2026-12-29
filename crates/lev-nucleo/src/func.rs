@@ -369,9 +369,12 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
                 f.restos_usados();
             }
             // Entre rutinas de ensamblador se pasan valores en los registros que quieren.
-            let raras: Vec<u64> = f.b.iter().flat_map(|b| &b.ef).filter_map(|x| match &x.1 { Ef::Llamar { a: Objetivo::Directo(d), go: Some(_), .. } => Some(*d), _ => None }).filter(|d| e.sin_convenio(*d)).collect();
+            let raras: Vec<(&LlamadaGo, (u8, u8))> = f.b.iter().flat_map(|b| &b.ef).filter_map(|x| match &x.1 { Ef::Llamar { a: Objetivo::Directo(d), go: Some(g), firma, .. } if e.sin_convenio(*d) => Some((&**g, firma.as_ref().map_or((0, 0), |f| f.ret.cuenta()))), _ => None }).collect();
             if !raras.is_empty() {
-                if f.usados().iter().any(|n| matches!(n, Nodo::Indef(_))) {
+                // Lo que deja en registros que no son de resultados se ha perdido.
+                let ne = |g: &LlamadaGo| g.conv.go.as_ref().map_or(0, |g| g.ent.len());
+                let perdidos: FxHashSet<u32> = raras.iter().flat_map(|(g, hay)| g.mas[..ne(g)].iter().skip(hay.0 as usize).chain(g.mas[ne(g)..].iter().skip(hay.1 as usize))).copied().collect();
+                if f.usados().iter().any(|n| match n { Nodo::Indef(_) => true, Nodo::Tmp(t) => perdidos.contains(t), _ => false }) {
                     return Err("Go: recoge valores de una rutina de ensamblador que no sigue ningún convenio conocido".into());
                 }
                 f.dudas.insert("Go: llama a una rutina que no sigue ningún convenio conocido".into());
@@ -1473,7 +1476,7 @@ impl Func {
                         pend.extend(&self.phis[&p].args);
                     }
                 }
-                Nodo::Reg(_) => {
+                Nodo::Reg(_) | Nodo::Indef(_) => {
                     hojas.insert(n);
                 }
                 _ => {}

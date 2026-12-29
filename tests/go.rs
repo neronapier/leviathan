@@ -86,3 +86,32 @@ fn motor() {
         c.tiene("main.muchos", &["ABIInternal"]);
     }
 }
+/// Un archivo dañado puede dar datos absurdos, pero no detener el programa ni entretenerlo.
+#[test]
+fn metadatos_mutados() {
+    if sin_go() { return }
+    let t = tempfile::tempdir().unwrap();
+    let mut bin = lev_binario::cargar(&compilar("motor", "amd64", false, &t.path().join("motor"))).unwrap();
+    let sano: Vec<Vec<u8>> = bin.regiones.iter().map(|r| r.datos.clone()).collect();
+    let largos: Vec<usize> = (0..sano.len()).filter(|k| !bin.regiones[*k].x && !sano[*k].is_empty()).collect();
+    let mut s = 0x9e37_79b9_7f4a_7c15u64;
+    let mut azar = |n: usize| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s % n as u64) as usize };
+    let ini = std::time::Instant::now();
+    let mut leidos = 0;
+    for _ in 0..150 {
+        for (r, d) in bin.regiones.iter_mut().zip(&sano) { r.datos.clone_from(d) }
+        for _ in 0..1 << azar(13) {
+            let k = largos[azar(largos.len())];
+            let p = azar(sano[k].len());
+            bin.regiones[k].datos[p] = [0, 0xff, 0x80, 19, 25][azar(5)] ^ azar(2) as u8;
+        }
+        if azar(4) == 0 {
+            let k = largos[azar(largos.len())];
+            let n = azar(sano[k].len());
+            bin.regiones[k].datos.truncate(n);
+        }
+        leidos += go_meta::leer(&bin).is_some() as u32;
+    }
+    assert!(leidos > 50, "solo {leidos} llegaron a leerse");
+    assert!(ini.elapsed().as_secs() < 60, "{:?}", ini.elapsed());
+}

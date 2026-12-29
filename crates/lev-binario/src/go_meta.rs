@@ -109,6 +109,8 @@ const INTERNAS_ARM64: &[&str] = &[
     "internal/bytealg.IndexString", "runtime.racefuncenter", "runtime.racefuncexit",
 ];
 
+/// Tipos que se recorren como mucho para repartir un valor: con más, no cabe en registros.
+const GAS: u32 = 200;
 /// Tamaño del descriptor de un mapa.
 const MAPA: usize = 136;
 
@@ -137,17 +139,17 @@ pub fn leer(bin: &Binario) -> Option<Go> {
     if menor == Some(27) && ancho == 8 {
         let datos = campo(43)?;
         for (d, x) in infos {
-            let n = match x { None => Some(0), Some(x) => bin.desde(datos + x as u64).and_then(componentes) };
+            let n = match x { None => Some(0), Some(x) => bin.desde(datos.checked_add(x as u64)?).and_then(componentes) };
             if let Some(f) = g.funciones.get_mut(&d) {
                 // La función genérica recibe antes un diccionario que la tabla no cuenta.
-                f.componentes = n.map(|n| n + f.nombre.contains('[') as u8);
+                f.componentes = n.map(|n| n.saturating_add(f.nombre.contains('[') as u8));
             }
         }
         let (ini, largo, fin) = (campo(37)?, campo(38)?, campo(39)?);
         if ini < fin && bin.region(ini).is_some() && largo <= fin - ini {
             let mut md = Modulo { bin, tipos: ini, texto: campo(22)?, cadenas: FxHashMap::default() };
-            md.recorre(ini + 8, ini + largo, &mut g);
-            md.itabs(ini + campo(40)?, campo(41)?, &mut g);
+            md.recorre(ini.saturating_add(8), ini + largo, &mut g);
+            md.itabs(ini.wrapping_add(campo(40)?), campo(41)?, &mut g);
             g.tipos = md.cadenas;
         }
     } else {
@@ -173,8 +175,9 @@ fn nombre_dep(dep: &Depuracion, t: Option<IdTipo>, prof: u32) -> String {
     }
 }
 /// Reparte un valor entre registros según el convenio interno. `None`: no se conoce el tipo; `Some(false)`: va en la pila.
-fn reparte_dep(dep: &Depuracion, t: Option<IdTipo>, r: &mut (usize, usize), prof: u32) -> Option<bool> {
-    if prof > 32 { return None }
+fn reparte_dep(dep: &Depuracion, t: Option<IdTipo>, r: &mut (usize, usize), gas: &mut u32) -> Option<bool> {
+    // Un tipo que se contiene a sí mismo solo aparece en un archivo dañado.
+    *gas = gas.checked_sub(1)?;
     match dep.tipos.get(t? as usize)? {
         Tipo::Base { tam, codificacion, .. } => match codificacion {
             Codificacion::Flotante => r.1 += 1,
@@ -183,15 +186,15 @@ fn reparte_dep(dep: &Depuracion, t: Option<IdTipo>, r: &mut (usize, usize), prof
             _ => return None,
         },
         Tipo::Puntero(_) | Tipo::Enumeracion { .. } | Tipo::Funcion { .. } => r.0 += 1,
-        Tipo::Alias { tipo, .. } | Tipo::Constante(tipo) | Tipo::Volatil(tipo) => return reparte_dep(dep, *tipo, r, prof + 1),
+        Tipo::Alias { tipo, .. } | Tipo::Constante(tipo) | Tipo::Volatil(tipo) => return reparte_dep(dep, *tipo, r, gas),
         Tipo::Agregado { miembros, declaracion: false, .. } => {
             for m in miembros {
-                if !reparte_dep(dep, m.tipo, r, prof + 1)? { return Some(false) }
+                if !reparte_dep(dep, m.tipo, r, gas)? { return Some(false) }
             }
         }
         Tipo::Arreglo { elemento, dimensiones } => match dimensiones[..] {
             [Some(0)] => {}
-            [Some(1)] => return reparte_dep(dep, *elemento, r, prof + 1),
+            [Some(1)] => return reparte_dep(dep, *elemento, r, gas),
             [Some(_)] => return Some(false),
             _ => return None,
         },
@@ -208,7 +211,7 @@ fn de_depuracion(bin: &Binario, dep: &Depuracion, g: &mut Go) {
             let (mut r, mut en_pila, mut donde) = ((0, 0), false, vec![]);
             for v in vs {
                 let antes = r;
-                if !reparte_dep(dep, v.tipo, &mut r, 0)? || r.0 > tope.0 || r.1 > tope.1 { (r, en_pila) = (antes, true) }
+                if !reparte_dep(dep, v.tipo, &mut r, &mut GAS.clone())? || r.0 > tope.0 || r.1 > tope.1 { (r, en_pila) = (antes, true) }
                 donde.push((r.0 > antes.0 && r.1 == antes.1).then_some((antes.0 as u8, (r.0 - antes.0) as u8)));
             }
             Some(((r.0 as u8, r.1 as u8), en_pila, donde))
@@ -233,8 +236,8 @@ fn componentes(b: &[u8]) -> Option<u8> {
             0xff => return Some(n),
             0xfe | 0xfd => p += 1,
             0xfc => return None,
-            0xfb => (p, n) = (p + 1, n + 1),
-            _ => (p, n) = (p + 2, n + 1),
+            0xfb => (p, n) = (p + 1, n.checked_add(1)?),
+            _ => (p, n) = (p + 2, n.checked_add(1)?),
         }
     }
 }
@@ -258,7 +261,7 @@ fn moduledata(bin: &Binario, tabla: u64, ancho: usize) -> Option<impl Fn(usize) 
     let aguja = &tabla.to_le_bytes()[..ancho];
     let dir = bin.regiones.iter().filter(|r| !r.x).find_map(|r| {
         r.datos.chunks_exact(ancho).enumerate().filter(|(_, x)| *x == aguja).map(|(i, _)| r.dir + (i * ancho) as u64).find(|d| {
-            let c = |k: usize| bin.puntero(d + (k * ancho) as u64);
+            let c = |k: usize| bin.puntero(d.wrapping_add((k * ancho) as u64));
             matches!((c(20), c(21), c(22), c(23)), (Some(a), Some(b), Some(t), Some(e)) if t <= a && a < b && b <= e && bin.es_codigo(a))
         })
     })?;
@@ -300,7 +303,7 @@ fn funciones(bin: &Binario, dir: u64, t: &[u8], ancho: usize, g: &mut Go) -> Opt
         // Dónde está la descripción de los argumentos: hace falta saber dónde empiezan los datos de función.
         if nuevo && !ensamblador {
             let (np, nd) = (u32(t, q + 28).unwrap_or(0) as usize, t.get(q + 43).copied().unwrap_or(0));
-            infos.push((d, if nd > 5 { u32(t, q + 44 + 4 * np + 20) } else { None }.filter(|x| *x != u32::MAX)));
+            infos.push((d, if nd > 5 { np.checked_mul(4).and_then(|x| u32(t, q + 64 + x)) } else { None }.filter(|x| *x != u32::MAX)));
         }
     }
     // Con qué convenio se llama a cada una.
@@ -340,13 +343,13 @@ fn funciones(bin: &Binario, dir: u64, t: &[u8], ancho: usize, g: &mut Go) -> Opt
 
 impl Modulo<'_> {
     fn nombre(&self, off: u32) -> Option<String> {
-        self.nombre_en(self.tipos + off as u64)
+        self.nombre_en(self.tipos.checked_add(off as u64)?)
     }
     fn nombre_en(&self, d: u64) -> Option<String> {
         let b = self.bin.desde(d)?;
         let mut p = 1;
         let n = crate::lectura::uleb(b, &mut p)? as usize;
-        String::from_utf8(b.get(p..p + n)?.to_vec()).ok()
+        String::from_utf8(b.get(p..p.checked_add(n)?)?.to_vec()).ok()
     }
     /// Tamaño de la parte propia de cada clase de tipo y de lo que la sigue.
     fn partes(&self, b: &[u8]) -> Option<(usize, usize)> {
@@ -354,10 +357,10 @@ impl Modulo<'_> {
             17 => (72, 0),
             18 => (64, 0),
             19 => (56, 8 * (u16(b, 48)? as usize + (u16(b, 50)? & 0x7fff) as usize)),
-            20 => (80, 8 * u64(b, 64)? as usize),
+            20 => (80, (u64(b, 64)? as usize).checked_mul(8)?),
             21 => (MAPA, 0),
             22 | 23 => (56, 0),
-            25 => (80, 24 * u64(b, 64)? as usize),
+            25 => (80, (u64(b, 64)? as usize).checked_mul(24)?),
             1..=16 | 24 | 26 => (48, 0),
             _ => return None,
         })
@@ -379,7 +382,7 @@ impl Modulo<'_> {
             18 | 19 | 21 | 26 => ClaseTipoGo::Palabra,
             20 => {
                 let (p, k) = (u64(b, 56)?, u64(b, 64)?);
-                let v = (0..k.min(4096)).filter_map(|i| { let m = self.bin.desde(p + 8 * i)?; Some((self.nombre(u32(m, 0)?)?, self.tipos + u32(m, 4)? as u64)) }).collect();
+                let v = (0..k.min(4096)).filter_map(|i| { let m = self.bin.desde(p.checked_add(8 * i)?)?; Some((self.nombre(u32(m, 0)?)?, self.tipos.wrapping_add(u32(m, 4)? as u64))) }).collect();
                 ClaseTipoGo::Interfaz(v)
             }
             22 => ClaseTipoGo::Puntero(u64(b, 48)?),
@@ -387,7 +390,7 @@ impl Modulo<'_> {
             24 => ClaseTipoGo::Cadena,
             25 => {
                 let (p, k) = (u64(b, 56)?, u64(b, 64)?);
-                ClaseTipoGo::Estructura((0..k.min(4096)).filter_map(|i| { let m = self.bin.desde(p + 24 * i)?; Some((self.nombre_en(u64(m, 0)?)?, u64(m, 8)?, u64(m, 16)?)) }).collect())
+                ClaseTipoGo::Estructura((0..k.min(4096)).filter_map(|i| { let m = self.bin.desde(p.checked_add(24 * i)?)?; Some((self.nombre_en(u64(m, 0)?)?, u64(m, 8)?, u64(m, 16)?)) }).collect())
             }
             _ => return None,
         };
@@ -396,9 +399,10 @@ impl Modulo<'_> {
         Some(t)
     }
     /// Reparte un valor entre registros. `false` si no cabe entero o lleva dentro un vector: entonces va en la pila.
-    fn reparte(&mut self, d: u64, r: &mut (usize, usize), prof: u32) -> bool {
+    fn reparte(&mut self, d: u64, r: &mut (usize, usize), gas: &mut u32) -> bool {
         let Some(t) = self.tipo(d) else { return false };
-        if prof > 32 { return false }
+        if *gas == 0 { return false }
+        *gas -= 1;
         match t.clase {
             ClaseTipoGo::Entero(_) | ClaseTipoGo::Puntero(_) | ClaseTipoGo::Palabra => r.0 += 1,
             ClaseTipoGo::Flotante(_) => r.1 += 1,
@@ -406,9 +410,9 @@ impl Modulo<'_> {
             ClaseTipoGo::Cadena | ClaseTipoGo::Interfaz(_) => r.0 += 2,
             ClaseTipoGo::Rebanada(_) => r.0 += 3,
             ClaseTipoGo::Vector(_, 0) => {}
-            ClaseTipoGo::Vector(e, 1) => return self.reparte(e, r, prof + 1),
+            ClaseTipoGo::Vector(e, 1) => return self.reparte(e, r, gas),
             ClaseTipoGo::Vector(..) => return false,
-            ClaseTipoGo::Estructura(c) => return c.iter().all(|c| self.reparte(c.1, r, prof + 1)),
+            ClaseTipoGo::Estructura(c) => return c.iter().all(|c| self.reparte(c.1, r, gas)),
         }
         true
     }
@@ -427,7 +431,7 @@ impl Modulo<'_> {
         let (mut r, mut en_pila) = ((0, 0), false);
         for t in &ts[ne..] {
             let antes = r;
-            if !self.reparte(*t, &mut r, 0) || r.0 > max_e || r.1 > max_f {
+            if !self.reparte(*t, &mut r, &mut GAS.clone()) || r.0 > max_e || r.1 > max_f {
                 // Un valor sin tamaño no ocupa nada; los demás pasan a la pila.
                 en_pila |= self.tipo(*t).is_none_or(|t| t.tam > 0);
                 r = antes;
@@ -440,39 +444,40 @@ impl Modulo<'_> {
     /// Recorre los descriptores, que van uno detrás de otro, y anota las firmas de los métodos.
     fn recorre(&mut self, mut d: u64, fin: u64, g: &mut Go) {
         while d < fin {
-            d = d.next_multiple_of(8);
+            let Some(x) = d.checked_next_multiple_of(8) else { break };
+            d = x;
             let Some(b) = self.bin.desde(d) else { break };
             let Some((propio, sigue)) = self.partes(b) else {
                 g.notas.push(format!("Go: descriptor de tipo que no se entiende en 0x{d:x}; se dejan de leer los siguientes"));
                 break;
             };
             let Some(t) = self.tipo(d) else { break };
-            let (mut tam, mut metodos) = (propio + sigue, 0);
+            let (mut tam, mut metodos) = (propio.saturating_add(sigue), 0);
             if b.get(20).is_some_and(|m| m & 1 == 1) {
                 let u = propio;
                 metodos = u16(b, u + 4).unwrap_or(0) as usize;
                 let off = u32(b, u + 8).unwrap_or(0) as usize;
-                tam += 16;
+                tam = tam.saturating_add(16);
                 for k in 0..metodos {
                     let m = u + off + 16 * k;
                     let (Some(n), Some(mt), Some(i), Some(f)) = (u32(b, m), u32(b, m + 4), u32(b, m + 8), u32(b, m + 12)) else { break };
                     // Los métodos que el enlazador descartó quedan a cero.
                     if mt == 0 || mt == u32::MAX { continue }
-                    let (Some(n), Some(s)) = (self.nombre(n), self.firma(self.tipos + mt as u64)) else { continue };
+                    let (Some(n), Some(s)) = (self.nombre(n), self.firma(self.tipos.wrapping_add(mt as u64))) else { continue };
                     for x in [i, f] {
                         if x == 0 || x == u32::MAX { continue }
-                        if let Some(f) = g.funciones.get_mut(&(self.texto + x as u64)) {
+                        if let Some(f) = g.funciones.get_mut(&self.texto.wrapping_add(x as u64)) {
                             f.firma.get_or_insert_with(|| FirmaGo { texto: format!("func ({}) {n}{}", t.nombre, s.texto), ..s.clone() });
                         }
                     }
                 }
             }
-            d += (tam + 16 * metodos) as u64;
+            d = d.saturating_add((tam as u64).saturating_add(16 * metodos as u64));
         }
     }
     fn itabs(&mut self, ini: u64, largo: u64, g: &mut Go) {
-        let mut d = ini;
-        while d + 24 < ini + largo {
+        let (mut d, fin) = (ini, ini.saturating_add(largo));
+        while d.saturating_add(24) < fin {
             let (Some(i), Some(t)) = (self.bin.u64(d), self.bin.u64(d + 8)) else { break };
             let (Some(TipoGo { clase: ClaseTipoGo::Interfaz(m), .. }), Some(_)) = (self.tipo(i), self.tipo(t)) else { break };
             let metodos: Vec<u64> = (0..m.len() as u64).filter_map(|k| self.bin.u64(d + 24 + 8 * k)).collect();
