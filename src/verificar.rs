@@ -45,10 +45,12 @@ pub struct Informe {
     pub entradas_validas: usize,
     /// Parte de las instrucciones del original que ejecutaron las entradas válidas.
     pub cobertura: f64,
+    /// Lo que ha puesto el usuario en esta función, y lo que no se ha podido aplicar.
+    pub correcciones: Vec<String>,
 }
 impl Informe {
     pub fn nuevo(nombre: String, dir: u64, r: Result<lev_nucleo::verificar::Resultado, String>, op: &Opciones) -> Self {
-        let mut i = Informe { nombre, direccion: format!("0x{dir:x}"), nivel: Nivel::N0, diverge: false, contraejemplo: None, limitaciones: vec![], entradas_validas: 0, cobertura: 0.0 };
+        let mut i = Informe { nombre, direccion: format!("0x{dir:x}"), nivel: Nivel::N0, diverge: false, contraejemplo: None, limitaciones: vec![], entradas_validas: 0, cobertura: 0.0, correcciones: vec![] };
         match r {
             Err(e) => i.limitaciones.push(e),
             Ok(r) => {

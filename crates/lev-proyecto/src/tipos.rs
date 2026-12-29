@@ -4,6 +4,7 @@
 //! de una función a otra o se guarda en un campo (análisis de Steensgaard, casi lineal). Dos nodos cuyos
 //! accesos se contradicen no se funden, y un parámetro que su función nunca mira no une a quienes la llaman:
 //! así `void *` no mezcla tipos ajenos.
+use crate::ancla::Ancla;
 use crate::grafo::Indice;
 use crate::material::*;
 use crate::proyecto::*;
@@ -182,6 +183,11 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
         }
         v
     }).collect();
+    // Lo que el usuario da por puntero a un tipo cuenta como mirado.
+    let cor = &i.u.correccion;
+    for (d, p, _) in &cor.apuntan {
+        if let (Some(k), Papel::Parametro(p)) = (i.pos.get(d), p) && let Some(x) = mira[*k as usize].get_mut(*p as usize) { *x = true }
+    }
     let mut pila: Vec<(u32, u16)> = mira.iter().enumerate().flat_map(|(k, v)| v.iter().enumerate().filter(|x| *x.1).map(move |x| (k as u32, x.0 as u16))).collect();
     // (función, parámetro) -> quién se lo pasa desde un parámetro propio.
     let mut pasa: FxHashMap<(u32, u16), Vec<(u32, u16)>> = FxHashMap::default();
@@ -227,6 +233,16 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
     };
     let nodo_tab: Vec<u32> = tab.iter().map(|_| u.nuevo()).collect();
 
+    // Primero lo que dice el usuario.
+    for (d, p, a) in &cor.apuntan {
+        let papel = |d: &u64, p: &Papel| i.pos.get(d).and_then(|k| match p { Papel::Parametro(p) => nod[*k as usize].param.get(*p as usize).copied(), Papel::Retorno => Some(nod[*k as usize].ret) });
+        let otro = match a {
+            Ancla::Uso(d, p) => papel(d, p),
+            Ancla::Global(d, c) => Some(*glob.entry((*d, *c)).or_insert_with(|| u.nuevo())),
+            Ancla::Tabla(d) => tab_n.get(d).map(|k| nodo_tab[*k as usize]),
+        };
+        if let (Some(x), Some(y)) = (papel(d, p), otro) { u.funde(x, y) }
+    }
     // De lo más seguro a lo menos: si dos uniones se contradicen, vale la primera.
     for (f, x) in i.f.iter().zip(&nod) {
         for (k, o) in f.valores.iter().enumerate() {
@@ -251,7 +267,7 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
     };
     // Entre funciones.
     let mut tam: Vec<(u32, u64)> = vec![];
-    let ret_visto: Vec<bool> = i.f.iter().map(|f| f.retornos.iter().any(|r| match r {
+    let mut ret_visto: Vec<bool> = i.f.iter().map(|f| f.retornos.iter().any(|r| match r {
         Valor::Local { v, desp: 0 } => match f.valores.get(*v as usize) {
             Some(OrigenValor::Carga { .. } | OrigenValor::CargaGlobal(_) | OrigenValor::DirGlobal(_)) => true,
             Some(_) => f.accesos.iter().any(|a| a.v == *v),
@@ -259,6 +275,7 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
         },
         _ => false,
     })).collect();
+    for (d, p, _) in &cor.apuntan { if let (Some(k), Papel::Retorno) = (i.pos.get(d), p) { ret_visto[*k as usize] = true } }
     for (k, f) in i.f.iter().enumerate() {
         for r in f.retornos.iter().filter(|_| ret_visto[k]) {
             if let Some(v) = valor(&mut u, &mut glob, &nod[k], r) { u.funde(v, nod[k].ret) }
@@ -371,26 +388,37 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
     ids.sort_unstable();
     let num: FxHashMap<u32, u32> = ids.iter().enumerate().map(|(k, x)| (x.1, k as u32)).collect();
     let mut nombres = Unicos::default();
-    let mut unico = |s: String| nombres.toma(&s, |_| true);
+    // El nombre del usuario es suyo: ningún otro tipo lo usa, venga antes o después.
+    let mut unico = |s: String, suyo: bool| nombres.toma(&s, |r| suyo || !cor.nombres.iter().any(|n| n.1 == r));
     let mut tipos: Vec<Tipo> = vec![];
     let mut de_tabla: FxHashMap<u32, u32> = FxHashMap::default();
     for (k, (_, r)) in ids.iter().enumerate() {
         let vacio = BTreeMap::new();
         let c = vis.get(r).unwrap_or(&vacio);
-        let (campos, tam_minimo) = campos(c, |d| u.n[*r as usize].apunta.get(&d).copied(), &u.padre, &num);
+        let (mut campos, tam_minimo) = campos(c, |d| u.n[*r as usize].apunta.get(&d).copied(), &u.padre, &num);
         let ts: Vec<u32> = clase.get(r).cloned().unwrap_or_default();
         // La más derivada da el nombre; si hay varias sin parentesco, ninguna.
         let jefe = ts.iter().copied().find(|t| ts.iter().all(|x| desciende(*t, *x)));
         ts.iter().for_each(|t| { de_tabla.insert(*t, k as u32); });
         let real = jefe.and_then(|t| tab[t as usize].nombre.as_deref());
-        let nombre = unico(real.map_or_else(|| if ts.is_empty() { format!("estructura_{}", k + 1) } else { format!("clase_{}", k + 1) }, |s| s.replace("::", "_")));
         let mut us = usos.remove(r).unwrap_or_default();
         us.sort_unstable();
         let mut gl = globales.remove(r).unwrap_or_default();
         gl.sort_unstable();
+        let tablas: Vec<u64> = ts.iter().map(|t| tab[*t as usize].dir).collect();
+        let es = |a: &Ancla| a.esta_en(&us, &gl, &tablas);
+        let puesto = cor.nombres.iter().find(|n| es(&n.0)).map(|n| n.1.clone());
+        let nombre = match &puesto {
+            Some(n) => unico(n.clone(), true),
+            None => unico(real.map_or_else(|| if ts.is_empty() { format!("estructura_{}", k + 1) } else { format!("clase_{}", k + 1) }, |s| s.replace("::", "_")), false),
+        };
+        for (_, d, n) in cor.campos.iter().filter(|c| es(&c.0)) {
+            if !campos.iter().any(|c| c.nombre == *n) && let Some(c) = campos.iter_mut().find(|c| c.desp == *d) { c.nombre = n.clone() }
+        }
         let mut func: BTreeMap<u32, u32> = BTreeMap::new();
         c.values().flat_map(|v| &v.func).for_each(|f| *func.entry(*f).or_default() += 1);
         let mut ev = vec![];
+        if puesto.is_some() { ev.push(Evidencia::de("su nombre lo ha puesto el usuario")) }
         if let Some(t) = jefe { ev.push(Evidencia::en(tab[t as usize].dir, match real { Some(s) => format!("tabla virtual con información de tipos «{s}»"), None => "tabla de punteros a función guardada al principio del objeto".into() })) }
         let mut fv: Vec<_> = func.iter().map(|x| (std::cmp::Reverse(*x.1), *x.0)).collect();
         fv.sort();
@@ -413,7 +441,7 @@ pub fn tipos(i: &Indice, propias: &[bool], conc: &mut Vec<Conclusion>) -> Vec<Ti
     es.sort();
     for (k, d, v, f) in es {
         let dueno = &tipos[k as usize].nombre;
-        let nombre = unico(format!("valores_{dueno}_{d:x}"));
+        let nombre = unico(format!("valores_{dueno}_{d:x}"), false);
         let id = tipos.len() as u32;
         conc.push(Conclusion { sujeto: Sujeto::Tipo(id), tema: Tema::Tipo, texto: format!("el campo +{d:#x} de {dueno} toma valores de una lista"), certeza: Certeza::Propuesto, evidencia: vec![Evidencia::en(f, format!("se compara con {} constantes", v.len()))] });
         tipos.push(Tipo { unidad: i.n, nombre, clase: ClaseTipo::Enumeracion { valores: v.into_iter().collect() }, campos: vec![], tam_minimo: 0, tam_reservado: None, usos: vec![], globales: vec![], metodos: vec![], base: None, certeza: Certeza::Propuesto });

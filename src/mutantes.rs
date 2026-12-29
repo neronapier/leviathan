@@ -3,10 +3,10 @@
 //! LEV_PROGRAMAS=a:b SALE=archivo [CADA=n] [PREVIAS=medida anterior] cargo test --release --lib mutantes -- --ignored
 #[path = "../crates/lev-nucleo/tests/comun/muta.rs"]
 mod muta;
-use super::Prog;
-use lev_nucleo::{func::Entorno, generar::{generar, Nombres}, programa::*, verificar::*};
+use super::{Comun, Prog};
+use lev_nucleo::{func::Entorno, generar::generar, programa::construir_seguro, verificar::*};
 use rayon::prelude::*;
-use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}};
+use std::{collections::HashSet, panic::{catch_unwind, AssertUnwindSafe}, sync::Arc};
 
 const POR_FUNCION: usize = 16;
 
@@ -21,10 +21,10 @@ fn mide() {
     let cada: usize = v("CADA").map_or(1, |c| c.parse().unwrap());
     let mut todo = vec![];
     for ruta in rutas.split(':') {
-        let p = Prog::nuevo(lev_binario::cargar(&std::fs::read(ruta).unwrap()).unwrap());
+        let p = Prog::con(Arc::new(Comun::nuevo(lev_binario::cargar(&std::fs::read(ruta).unwrap()).unwrap())), Default::default(), Default::default());
         let nom = ruta.rsplit('/').next().unwrap();
         let dirs: Vec<u64> = p.bin.funciones.iter().map(|f| f.dir).filter(|d| p.nombres.contains_key(d) && p.codigo(*d).is_some()).collect();
-        estabilizar(&p, &dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+        p.estabilizar(&dirs);
         let r: Vec<Vec<String>> = dirs.par_iter().step_by(cada).filter_map(|&d| {
             let mut f = construir_seguro(&p, d).ok()?;
             if let Some(x) = p.duda_de(d) { f.dudas.insert(x.into()); }

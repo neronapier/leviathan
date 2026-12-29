@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
-use leviathan::{analisis::*, bruto, exportar, ficha, verificar::*};
+use leviathan::{analisis::*, bruto, correcciones, exportar, ficha, persistencia, verificar::*};
 use std::path::{Path, PathBuf};
 
 /// Leviathan: decompilador multiplataforma con evidencia graduada de equivalencia.
@@ -21,34 +21,84 @@ enum Orden {
     /// Lista los motores de lenguaje disponibles.
     Motores,
     /// Decompila un programa o paquete con el motor adecuado; verifica las funciones nativas.
+    /// Si ya se hizo con las mismas opciones, lo reabre sin repetirlo.
     Decompilar {
-        archivo: PathBuf,
-        /// Carpeta de resultados.
-        #[arg(short = 'o', long, default_value = "resultados")]
-        salida: PathBuf,
-        /// Entradas de prueba por función.
-        #[arg(long, default_value_t = 200)]
-        entradas: usize,
-        /// Reescribir las divisiones por constante, las MBA y otros modismos del compilador (tarda más).
+        #[command(flatten)]
+        que: Que,
+        /// Hacerlo todo de nuevo, sin usar lo guardado.
         #[arg(long)]
-        modismos: bool,
-        /// No intentar demostrar cada función (nivel N3).
-        #[arg(long)]
-        sin_demostrar: bool,
+        repetir: bool,
         /// Escribir además, junto al C, las funciones en JSON, la evidencia en CSV y el grafo de llamadas en DOT.
         #[arg(long)]
         exportar: bool,
-        /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64, riscv32, arm32, thumb, mips32, mips32el,
-        /// mips64, mips64el, ppc32, ppc64 o ppc64le.
-        #[arg(long, value_name = "PROCESADOR")]
-        bruto: Option<bruto::Maquina>,
-        /// Dirección del primer byte, en hexadecimal.
-        #[arg(long, value_parser = bruto::direccion, default_value = "0", requires = "bruto")]
-        base: u64,
-        /// Dirección donde empieza la ejecución; si falta, la del primer byte.
-        #[arg(long, value_parser = bruto::direccion, requires = "bruto")]
-        entrada: Option<u64>,
     },
+    /// Corrige un nombre, una firma o un tipo y repite solo lo que depende de ello. Sin correcciones, muestra las que hay.
+    /// Se usan las mismas opciones con las que se decompiló.
+    Corregir {
+        #[command(flatten)]
+        que: Que,
+        /// Función, por su nombre o su dirección (0x401000).
+        #[arg(long, group = "objeto")]
+        funcion: Option<String>,
+        /// Dato, por su nombre o su dirección.
+        #[arg(long, group = "objeto")]
+        dato: Option<String>,
+        /// Estructura recuperada, por su nombre.
+        #[arg(long, group = "objeto")]
+        tipo: Option<String>,
+        /// Campo de la estructura, por su desplazamiento (0x10).
+        #[arg(long, requires = "tipo", value_parser = bruto::direccion)]
+        campo: Option<u64>,
+        /// Nombre nuevo; vacío, el que tenía.
+        #[arg(long, requires = "objeto")]
+        nombre: Option<String>,
+        /// Prototipo de C, como «int suma(struct cuenta *c, uint64_t n)»; vacío, el deducido.
+        #[arg(long, requires = "funcion")]
+        firma: Option<String>,
+    },
+}
+#[derive(clap::Args)]
+struct Que {
+    archivo: PathBuf,
+    /// Carpeta de resultados.
+    #[arg(short = 'o', long, default_value = "resultados")]
+    salida: PathBuf,
+    /// Entradas de prueba por función.
+    #[arg(long, default_value_t = 200)]
+    entradas: usize,
+    /// Reescribir las divisiones por constante, las MBA y otros modismos del compilador (tarda más).
+    #[arg(long)]
+    modismos: bool,
+    /// No intentar demostrar cada función (nivel N3).
+    #[arg(long)]
+    sin_demostrar: bool,
+    /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64, riscv32, arm32, thumb, mips32, mips32el,
+    /// mips64, mips64el, ppc32, ppc64 o ppc64le.
+    #[arg(long, value_name = "PROCESADOR")]
+    bruto: Option<bruto::Maquina>,
+    /// Dirección del primer byte, en hexadecimal.
+    #[arg(long, value_parser = bruto::direccion, default_value = "0", requires = "bruto")]
+    base: u64,
+    /// Dirección donde empieza la ejecución; si falta, la del primer byte.
+    #[arg(long, value_parser = bruto::direccion, requires = "bruto")]
+    entrada: Option<u64>,
+}
+impl Que {
+    fn opciones(&self) -> Opciones {
+        Opciones { entradas: self.entradas, saturar: self.modismos, demostrar: !self.sin_demostrar, bruto: self.bruto.map(|maquina| bruto::Bruto { maquina, base: self.base, entrada: self.entrada.unwrap_or(self.base) }), ..Default::default() }
+    }
+    fn abrir(&self, repetir: bool) -> Result<persistencia::Abierto> {
+        let ini = std::time::Instant::now();
+        let a = persistencia::abrir(&self.archivo, &self.salida, &self.opciones(), repetir, &Control::default())?;
+        a.avisos.iter().for_each(|x| eprintln!("aviso: {x}"));
+        let t = ini.elapsed().as_secs_f32();
+        if a.guardado {
+            println!("Análisis guardado, reabierto en {t:.2} s");
+        } else {
+            println!("Análisis terminado en {t:.2} s: {} funciones calculadas", a.calculadas);
+        }
+        Ok(a)
+    }
 }
 
 fn main() -> Result<()> {
@@ -80,11 +130,51 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Orden::Decompilar { archivo, salida, entradas, modismos, sin_demostrar, bruto, base, entrada, exportar }) => {
-            let op = Opciones { entradas, saturar: modismos, demostrar: !sin_demostrar, bruto: bruto.map(|maquina| bruto::Bruto { maquina, base, entrada: entrada.unwrap_or(base) }), ..Default::default() };
-            let (docs, proyecto) = analizar_con_proyecto(&archivo, &salida, &op, &Control::default())?;
-            let mut fallos = 0;
+        Some(Orden::Corregir { que, funcion, dato, tipo, campo, nombre, firma }) => {
+            let docs = que.abrir(false)?.docs;
+            let ps: Vec<_> = docs.iter().filter_map(|d| if let Contenido::Nativo { programa, .. } = &d.contenido { Some(&**programa) } else { None }).collect();
+            if nombre.is_none() && firma.is_none() {
+                let (c, aviso) = correcciones::Correcciones::cargar(&que.salida);
+                if let Some(a) = aviso { bail!(a) }
+                println!("{}", serde_json::to_string_pretty(&c.programas)?);
+                return Ok(());
+            }
+            let de_dato = |p: &leviathan::modelo::Programa, t: &str| {
+                let d = t.strip_prefix("0x").and_then(|h| u64::from_str_radix(h, 16).ok());
+                p.globales.iter().find(|g| d.map_or(g.nombre == t, |d| g.dir == d)).map(|g| g.dir)
+            };
+            let n = nombre.as_deref().map(str::trim);
+            persistencia::corregir(&que.salida, |c| {
+                if let Some(t) = &funcion {
+                    let (p, d) = ps.iter().find_map(|p| Some((*p, correcciones::buscar(p, t)?))).ok_or_else(|| format!("No hay ninguna función {t}."))?;
+                    if let Some(f) = &firma { c.firmar(p, d, f)? }
+                    n.map_or(Ok(()), |n| c.nombrar(p, d, n))
+                } else if let Some(t) = &dato {
+                    let (p, d) = ps.iter().find_map(|p| Some((*p, de_dato(p, t)?))).ok_or_else(|| format!("No hay ningún dato {t}."))?;
+                    c.nombrar_dato(p, d, n.unwrap_or_default())
+                } else {
+                    let t = tipo.as_deref().unwrap_or_default();
+                    let p = ps.iter().find(|p| p.tipos.iter().any(|x| x.nombre == t)).ok_or_else(|| format!("No hay ningún tipo que se llame {t}."))?;
+                    c.nombrar_tipo(p, t, campo, n.unwrap_or_default())
+                }
+            }).map_err(|e| anyhow::anyhow!(e))?;
+            let docs = que.abrir(false)?.docs;
             for d in &docs {
+                let Contenido::Nativo { programa, informes: Some(inf), .. } = &d.contenido else { continue };
+                resumir(Some(inf), None, &d.dir);
+                let suya = funcion.as_ref().and_then(|t| correcciones::buscar(programa, n.filter(|n| !n.is_empty()).unwrap_or(t)).or_else(|| correcciones::buscar(programa, t)));
+                if let Some(i) = suya.and_then(|d| programa.funciones.iter().position(|f| f.dir == d)) {
+                    println!("  {} ({:?}): {}", programa.funciones[i].id, inf[i].nivel, inf[i].correcciones.join("; "));
+                }
+            }
+            Ok(())
+        }
+        Some(Orden::Decompilar { que, repetir, exportar }) => {
+            let docs = que.abrir(repetir)?.docs;
+            let salida = &que.salida;
+            let programas = docs.iter().filter(|d| !matches!(d.contenido, Contenido::Proyecto { .. })).count();
+            let mut fallos = 0;
+            for d in docs.iter().filter(|d| !matches!(d.contenido, Contenido::Proyecto { .. })) {
                 println!("{}\n{}", d.nombre, d.ficha);
                 match &d.contenido {
                     Contenido::Nativo { informes, aviso, programa } => {
@@ -112,12 +202,12 @@ fn main() -> Result<()> {
                 }
                 println!();
             }
-            if let Some(p) = proyecto.as_ref().map(|r| &r.proyecto) {
+            if let Some(p) = docs.iter().find_map(|d| if let Contenido::Proyecto { proyecto, .. } = &d.contenido { Some(proyecto) } else { None }) {
                 println!("Proyecto reconstruido: {} módulos, {} archivos en {}", p.modulos.len(), p.archivos.len(), salida.join(PROYECTO).display());
                 notas(&p.notas);
             }
             if fallos > 0 {
-                bail!("{fallos} de {} programas no se pudieron decompilar", docs.len());
+                bail!("{fallos} de {programas} programas no se pudieron decompilar");
             }
             Ok(())
         }

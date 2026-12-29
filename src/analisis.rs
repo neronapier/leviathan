@@ -10,11 +10,19 @@ use lev_juegos::{Arbol, Carpeta, Memoria};
 use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
 use lev_proyecto::proyecto::Proyecto;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+
+/// Lo que se sabe de otros análisis del mismo archivo, y lo que ha corregido el usuario.
+#[derive(Default)]
+pub struct Sesion {
+    pub memoria: crate::memoria::Memoria,
+    pub correcciones: crate::correcciones::Correcciones,
+}
 
 /// Progreso y cancelación, visibles desde otro hilo.
 #[derive(Default)]
@@ -22,6 +30,7 @@ pub struct Control {
     pub cancelar: Arc<AtomicBool>,
     pub hechas: AtomicUsize,
     pub total: AtomicUsize,
+    sesion: RwLock<Arc<Sesion>>,
     etapa: Mutex<String>,
 }
 impl Control {
@@ -37,6 +46,12 @@ impl Control {
         }
         Ok(())
     }
+    pub fn sesion(&self) -> Arc<Sesion> {
+        self.sesion.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn poner_sesion(&self, s: Sesion) {
+        *self.sesion.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(s);
+    }
     pub fn comprobar(&self) -> Result<()> {
         if self.cancelar.load(Relaxed) {
             bail!("análisis cancelado");
@@ -45,11 +60,12 @@ impl Control {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum Contenido {
     /// Código máquina: C y un informe por función.
     Nativo { programa: Box<Programa>, informes: Option<Vec<Informe>>, aviso: Option<String> },
     /// Código de alto nivel recuperado de bytecode.
-    Fuentes(Salida),
+    Fuentes(#[serde(with = "motores::guardar")] Salida),
     /// Imágenes, audio, fuentes, bases de datos… que acompañan a los programas.
     Recursos(Vec<Recurso>),
     /// Todo lo anterior, relacionado. `programas` es la carpeta de cada unidad del proyecto.
@@ -57,6 +73,7 @@ pub enum Contenido {
     Fallo(String),
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Documento {
     pub nombre: String,
     pub origen: PathBuf,

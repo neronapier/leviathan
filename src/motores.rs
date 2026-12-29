@@ -261,3 +261,20 @@ pub(crate) fn escribir(destino: &Path, ruta: &str, datos: &[u8], usadas: &mut Ha
     std::fs::write(&d, datos).with_context(|| format!("no se pudo escribir {}", d.display()))?;
     Ok(d)
 }
+
+/// Cómo se guarda una `Salida`: sin la unidad, que ya la ha gastado el reconstructor.
+pub(crate) mod guardar {
+    use super::Salida;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer>(x: &Salida, s: S) -> Result<S::Ok, S::Error> {
+        (x.lenguaje, x.archivos, &x.notas).serialize(s)
+    }
+    pub fn deserialize<'d, D: Deserializer<'d>>(d: D) -> Result<Salida, D::Error> {
+        let (l, archivos, notas) = <(String, usize, Vec<String>)>::deserialize(d)?;
+        // Los nombres de los lenguajes son pocos y viven tanto como el programa.
+        static VISTOS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(vec![]);
+        let mut v = VISTOS.lock().unwrap_or_else(|e| e.into_inner());
+        let lenguaje = v.iter().find(|x| **x == l).copied().unwrap_or_else(|| { let l: &'static str = l.leak(); v.push(l); l });
+        Ok(Salida { lenguaje, archivos, notas, unidad: None })
+    }
+}

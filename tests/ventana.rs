@@ -146,6 +146,40 @@ fn codigo_sin_formato() {
     capturar(&mut h, "bruto_abierto");
 }
 
+#[test]
+fn corregir_una_firma() {
+    use eframe::egui::{Event, Key};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let exe = d.path().join("cuentas");
+    let s = std::process::Command::new("gcc").args(["-O2", "-w", "-o"]).arg(&exe).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/persistencia/cuentas.c")).status().expect("hace falta gcc");
+    assert!(s.success());
+    let mut h = ventana(d.path().join("datos"), [1280.0, 800.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(exe, &ctx);
+    esperar(&mut h);
+    let escribir = |h: &mut Harness<App>, tecla: Key, t: &str, foto: &str| {
+        h.key_press(tecla);
+        h.run_steps(3);
+        capturar(h, foto);
+        h.event(Event::Text(t.into()));
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(3);
+    };
+    escribir(&mut h, Key::G, "mezclar", "firma_ir");
+    escribir(&mut h, Key::Y, "int64_t mezclar(", "firma_dialogo");
+    // El error se queda en el diálogo, con lo escrito.
+    h.get_by_label("Cambiar firma");
+    capturar(&mut h, "firma_error");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    escribir(&mut h, Key::Y, "int mezclar(int64_t a, int64_t b)", "firma_otra_vez");
+    esperar(&mut h);
+    h.get_by_label("Lo que has corregido");
+    capturar(&mut h, "firma_aplicada");
+}
+
 /// LEVIATHAN_MUESTRAS: archivos separados por «:» que se abren uno a uno.
 #[test]
 #[ignore = "necesita muestras y motores"]
