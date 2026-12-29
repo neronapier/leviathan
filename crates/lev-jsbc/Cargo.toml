@@ -9,6 +9,10 @@ lev-comun = { path = "../lev-comun" }
 rayon = "1.12.0"
 rustc-hash = "2"
 
+[features]
+# Imprime los bloques en cada paso, para depurar el propio motor.
+traza = []
+
 [profile.dev]
 opt-level = 1
 

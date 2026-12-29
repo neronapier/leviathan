@@ -129,3 +129,17 @@ pub fn png(ancho: usize, alto: usize, rgba: &[u8]) -> Res<Vec<u8>> {
 pub fn csv(t: &str) -> String {
     if t.contains([',', '"', '\n', '\r']) { format!("\"{}\"", t.replace('"', "\"\"")) } else { t.into() }
 }
+/// Grupos de hasta 64 archivos que caben en memoria a la vez.
+pub fn lotes<T>(v: &[T], tam: impl Fn(&T) -> u64) -> Vec<&[T]> {
+    const JUNTOS: u64 = 512 << 20;
+    let (mut o, mut i, mut n) = (vec![], 0, 0u64);
+    for (k, x) in v.iter().enumerate() {
+        if k > i && (k - i == 64 || n.saturating_add(tam(x)) > JUNTOS) {
+            o.push(&v[i..k]);
+            (i, n) = (k, 0);
+        }
+        n = n.saturating_add(tam(x));
+    }
+    o.push(&v[i..]);
+    o
+}

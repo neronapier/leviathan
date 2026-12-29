@@ -1,13 +1,15 @@
 //! Ventana de Leviathan. Distribución de un desensamblador clásico: programa y símbolos a la
 //! izquierda, desensamblado al centro, código decompilado a la derecha y detalle abajo.
 mod codigo;
+mod correcciones;
 mod datos;
 mod paneles;
 pub mod tema;
 pub use codigo::reservada;
 
 use crate::bruto::{Bruto, Maquina};
-use crate::analisis::{analizar, sha256, Contenido, Control, Documento};
+use crate::analisis::{sha256, Contenido, Control};
+use crate::persistencia::{self, Abierto};
 use crate::verificar::Opciones;
 use anyhow::Result;
 use datos::{Abierta, Objetivo, Vista};
@@ -38,6 +40,7 @@ enum Detalle {
 enum Dialogo {
     IrA(String),
     Renombrar { objetivo: Objetivo, texto: String, error: Option<String> },
+    Firma { dir: u64, texto: String, error: Option<String> },
     Comentar { dir: u64, texto: String, error: Option<String> },
     Bruto { ruta: PathBuf, maquina: Maquina, base: String, error: Option<String> },
     Atajos,
@@ -47,12 +50,14 @@ enum Aviso {
     AbrirBruto(PathBuf),
     Exportar(PathBuf),
     ExportarProyecto(PathBuf),
-    Listo(PathBuf, Result<Vec<Documento>>),
+    Listo(correcciones::Origen, Result<Abierto>),
 }
 struct Tarea {
     ctl: Arc<Control>,
     inicio: Instant,
     nombre: String,
+    /// Función en la que se corrigió algo, si se repite por eso.
+    correccion: Option<u64>,
 }
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -92,7 +97,9 @@ pub struct App {
     tarea: Option<Tarea>,
     error: Option<String>,
     /// Programas a la espera de que termine el análisis actual.
-    cola: Vec<(PathBuf, Option<Bruto>)>,
+    cola: Vec<(PathBuf, Option<Bruto>, Option<u64>)>,
+    /// Por la carpeta de cada documento.
+    origenes: std::collections::HashMap<PathBuf, correcciones::Origen>,
     tx: Sender<Aviso>,
     rx: Receiver<Aviso>,
     base: PathBuf,
@@ -160,7 +167,7 @@ impl App {
         Self {
             vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
             ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
-            busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], tx, rx, base, pref,
+            busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], origenes: Default::default(), tx, rx, base, pref,
         }
     }
     pub fn ocupada(&self) -> bool {
@@ -177,15 +184,23 @@ impl App {
     }
     /// Con `bruto`, el archivo es código máquina sin formato.
     pub fn analizar_como(&mut self, ruta: PathBuf, bruto: Option<Bruto>, ctx: &egui::Context) {
+        self.repetir(ruta, bruto, None, ctx);
+    }
+    /// Con `correccion`, ya está abierto y se vuelve a la misma función.
+    fn repetir(&mut self, ruta: PathBuf, bruto: Option<Bruto>, correccion: Option<u64>, ctx: &egui::Context) {
         if self.tarea.is_some() {
-            self.cola.push((ruta, bruto));
+            // Una sola repetición recoge todas las correcciones que haya.
+            self.cola.retain(|x| correccion.is_none() || x.2.is_none() || (&x.0, x.1) != (&ruta, bruto));
+            self.cola.push((ruta, bruto, correccion));
             return;
         }
         self.error = None;
         let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let ctl = Arc::new(Control::default());
-        self.tarea = Some(Tarea { ctl: ctl.clone(), inicio: Instant::now(), nombre: nombre.clone() });
-        self.consola.push((false, format!("Analizando {}", ruta.display())));
+        self.tarea = Some(Tarea { ctl: ctl.clone(), inicio: Instant::now(), nombre: nombre.clone(), correccion });
+        if correccion.is_none() {
+            self.consola.push((false, format!("Analizando {}", ruta.display())));
+        }
         let (tx, ctx, base) = (self.tx.clone(), ctx.clone(), self.base.join("proyectos"));
         std::thread::spawn(move || {
             let huella = if ruta.is_dir() {
@@ -194,14 +209,15 @@ impl App {
             } else {
                 std::fs::read(&ruta).map(|b| sha256(&b)).map_err(anyhow::Error::from)
             };
+            let mut salida = PathBuf::new();
             let r = huella.and_then(|h| {
                 let limpio: String = nombre.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
-                let salida = base.join(format!("{limpio}-{}{}", &h[..12], bruto.map_or(String::new(), |x| format!("-{}-{:x}", x.maquina.nombre(), x.base))));
+                salida = base.join(format!("{limpio}-{}{}", &h[..12], bruto.map_or(String::new(), |x| format!("-{}-{:x}", x.maquina.nombre(), x.base))));
                 // Un fallo interno con un archivo raro se informa, no deja la ventana esperando.
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| analizar(&ruta, &salida, &Opciones { bruto, ..Default::default() }, &ctl)))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| persistencia::abrir(&ruta, &salida, &Opciones { bruto, ..Default::default() }, false, &ctl)))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("fallo interno al analizar {}", ruta.display())))
             });
-            let _ = tx.send(Aviso::Listo(ruta, r));
+            let _ = tx.send(Aviso::Listo(correcciones::Origen { ruta, bruto, salida }, r));
             ctx.request_repaint();
         });
     }
@@ -225,19 +241,29 @@ impl App {
                         Err(e) => self.error = Some(format!("No se pudo exportar a {}: {e}", p.display())),
                     }
                 }
-                Aviso::Listo(ruta, r) => {
+                Aviso::Listo(origen, r) => {
                     let Some(tarea) = self.tarea.take() else { continue };
                     let (t, cancelado) = (tarea.inicio.elapsed().as_secs_f32(), tarea.ctl.cancelar.load(Relaxed));
                     match r {
-                        Ok(docs) => {
-                            self.consola.push((false, format!("Análisis terminado en {t:.1} s: {} programa(s)", docs.len())));
-                            self.recordar(&ruta);
+                        Ok(Abierto { docs, guardado, calculadas, avisos, .. }) => {
+                            self.consola.push((false, match (tarea.correccion, guardado) {
+                                (Some(_), _) => format!("Corrección aplicada en {t:.1} s: {calculadas} funciones calculadas de nuevo"),
+                                (None, true) => format!("Análisis guardado, reabierto en {t:.1} s: {} programa(s)", docs.len()),
+                                _ => format!("Análisis terminado en {t:.1} s: {} programa(s)", docs.len()),
+                            }));
+                            self.consola.extend(avisos.into_iter().map(|a| (true, a)));
+                            self.recordar(&origen.ruta);
+                            let sitio = tarea.correccion.and_then(|_| self.sitio());
+                            let sigue = self.cola.iter().any(|x| x.2.is_some());
                             let mut primero = None;
                             for d in docs {
+                                self.origenes.insert(d.dir.clone(), origen.clone());
                                 // Reabrir un programa sustituye a la copia ya abierta.
                                 match self.vistas.iter().position(|v| v.doc.dir == d.dir) {
                                     Some(j) => {
-                                        self.vistas[j] = Vista::nueva(d);
+                                        let mut n = Vista::nueva(d);
+                                        correcciones::heredar(&mut n, &self.vistas[j], sigue);
+                                        self.vistas[j] = n;
                                         primero.get_or_insert(j);
                                     }
                                     None => {
@@ -246,7 +272,10 @@ impl App {
                                     }
                                 }
                             }
-                            if let Some(i) = primero {
+                            if let (Some(s), Some(de)) = (sitio, tarea.correccion) {
+                                self.volver(s);
+                                self.contar(de);
+                            } else if let Some(i) = primero {
                                 self.elegir_doc(i);
                             }
                         }
@@ -260,7 +289,7 @@ impl App {
                     if !self.cola.is_empty() {
                         let sig = self.cola.remove(0);
                         let error = self.error.take();
-                        self.analizar_como(sig.0, sig.1, ctx);
+                        self.repetir(sig.0, sig.1, sig.2, ctx);
                         self.error = error;
                     }
                 }
@@ -516,6 +545,9 @@ impl App {
         if k(M::NONE, Key::L) {
             self.pedir_renombrar();
         }
+        if k(M::NONE, Key::Y) {
+            self.pedir_firma();
+        }
         if k(M::NONE, Key::Semicolon) {
             self.pedir_comentario();
         }
@@ -589,6 +621,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analisis::Documento;
     use crate::modelo::Programa;
     use egui_kittest::Harness;
 
@@ -656,6 +689,89 @@ mod tests {
         a.busqueda = "RETURN".into();
         a.buscar();
         assert!(!a.hallazgos.as_ref().unwrap().is_empty());
+    }
+
+    fn esperar(a: &mut App, ctx: &egui::Context) {
+        let fin = Instant::now() + std::time::Duration::from_secs(300);
+        while a.ocupada() {
+            assert!(Instant::now() < fin, "el análisis no termina");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            a.recibir(ctx);
+        }
+    }
+    #[test]
+    fn corregir_repite_sin_mover_de_sitio() {
+        let d = tempfile::tempdir().unwrap();
+        let (exe, ctx) = (d.path().join("cuentas"), egui::Context::default());
+        let s = std::process::Command::new("gcc").args(["-O2", "-w", "-o"]).arg(&exe).arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/persistencia/cuentas.c")).status().expect("hace falta gcc");
+        assert!(s.success());
+        let mut a = App::nueva(d.path().join("datos"));
+        a.analizar(exe.clone(), &ctx);
+        esperar(&mut a, &ctx);
+        let nativo = a.vistas.iter().position(|v| v.programa().is_some()).unwrap();
+        a.elegir_doc(nativo);
+        assert!(a.ir_a_texto("mezclar"));
+        let (f, dir) = (a.funcion, a.vista().unwrap().programa().unwrap().funciones[a.funcion.unwrap()].dir);
+        a.marcar_linea(2);
+        let texto = |a: &App| a.abierta.as_ref().unwrap().lineas.join("\n");
+
+        // Una local con nombre propio lo conserva después de corregir.
+        let o = a.vista().unwrap().objetivo(f.unwrap(), "param_2").unwrap();
+        a.renombrar(&o, "segundo", &ctx).unwrap();
+        // El nombre se ve al momento y queda en el programa.
+        a.renombrar(&Objetivo::Simbolo(dir), "combinar", &ctx).unwrap();
+        a.refrescar();
+        assert!(a.ocupada() && texto(&a).contains("combinar("));
+        // Mientras se repite se puede seguir corrigiendo: se recoge todo.
+        a.firmar(dir, "uint64_t combinar(int64_t a, int64_t b)", &ctx).unwrap();
+        a.firmar(dir, "int64_t combinar(int64_t a, uint64_t b)", &ctx).unwrap();
+        assert_eq!(a.cola.len(), 1);
+        esperar(&mut a, &ctx);
+        assert!(a.error.is_none(), "{:?}", a.error);
+        assert_eq!((a.doc, a.funcion, a.linea), (nativo, f, Some(2)));
+        let v = a.vista().unwrap();
+        assert_eq!(v.programa().unwrap().funciones[f.unwrap()].id, "combinar");
+        assert!(v.notas.simbolos.is_empty(), "ya no es una anotación");
+        assert!(texto(&a).contains("combinar("), "{}", texto(&a));
+        assert!(!v.informe(f.unwrap()).unwrap().correcciones.is_empty());
+
+        // Lo que el código contradice se dice, y lo mal escrito no se guarda.
+        assert!(a.firmar(dir, "int64_t combinar(", &ctx).is_err() && !a.ocupada());
+        a.firmar(dir, "double combinar(void)", &ctx).unwrap();
+        esperar(&mut a, &ctx);
+        assert!(a.error.as_ref().is_some_and(|e| e.contains("no se aplica")), "{:?}", a.error);
+
+        // Otra ventana lo abre como estaba, sin repetirlo.
+        let mut b = App::nueva(d.path().join("datos"));
+        b.analizar(exe, &ctx);
+        esperar(&mut b, &ctx);
+        assert!(b.consola.iter().any(|c| c.1.starts_with("Análisis guardado")), "{:?}", b.consola);
+        assert!(b.vistas[nativo].programa().unwrap().funciones.iter().any(|f| f.id == "combinar"));
+    }
+    #[test]
+    fn las_locales_siguen_a_su_codigo() {
+        let d = tempfile::tempdir().unwrap();
+        let mut a = app(programa(), d.path());
+        // Una función con al menos dos locales que aparecen en instrucciones distintas.
+        let locales = |c: &str| c[c.find('{').unwrap()..].lines().skip(1).take_while(|l| !l.trim().is_empty()).filter_map(|l| l.trim_end_matches(';').rsplit([' ', '*']).next().map(String::from)).collect::<Vec<_>>();
+        let (f, v) = a.vistas[0].programa().unwrap().funciones.iter().enumerate().filter_map(|(k, f)| Some((k, locales(f.c.as_deref()?)))).find(|x| x.1.len() > 2).unwrap();
+        let o = a.vistas[0].objetivo(f, &v[0]).unwrap();
+        a.vistas[0].renombrar(&o, "acumulado").unwrap();
+        let antes = a.vistas[0].abrir(f).lineas.join("\n");
+        assert!(antes.contains("acumulado"));
+        // El mismo código con las locales numeradas de otra forma.
+        let mut p = programa();
+        let c = p.funciones[f].c.take().unwrap();
+        let c = c.split_inclusive(|x: char| !codigo::es_ident(x)).map(|w| {
+            let n = w.trim_end_matches(|x: char| !codigo::es_ident(x));
+            match v.iter().position(|x| x == n) { Some(k) => w.replacen(n, &v[(k + 1) % v.len()], 1), None => w.into() }
+        }).collect::<String>();
+        p.funciones[f].c = Some(c);
+        let b = app(p, d.path());
+        let quien = |a: &App, i: usize| a.vistas[0].abrir(f).lineas.iter().map(|l| l.contains("acumulado")).collect::<Vec<_>>()[i];
+        let n = antes.lines().count();
+        let mal = (0..n).filter(|i| antes.lines().nth(*i).unwrap().contains("acumulado") != quien(&b, *i)).count();
+        assert!(mal == 0, "el nombre ha ido a otra variable:\n{antes}\n---\n{}", b.vistas[0].abrir(f).lineas.join("\n"));
     }
 
     /// Un programa con decenas de miles de funciones debe seguir respondiendo al instante.

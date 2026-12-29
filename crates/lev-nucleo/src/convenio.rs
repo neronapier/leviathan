@@ -16,7 +16,7 @@ impl Arq {
 pub enum Corto { Ceros, Signo }
 
 /// Conjunto de registros.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Regs([u64; 4]);
 impl Regs {
     pub fn de(rs: &[Reg]) -> Self {

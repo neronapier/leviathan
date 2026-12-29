@@ -49,6 +49,9 @@ pub struct Unidad {
     /// El texto de las funciones usa los tipos de `tipos_de`: el preludio debe ir detrás de su declaración.
     #[serde(default)]
     pub usa_tipos: bool,
+    /// Lo que el usuario ha corregido de los tipos.
+    #[serde(default)]
+    pub correccion: crate::CorreccionTipos,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +63,8 @@ pub enum OrigenNombre {
     Real,
     /// Reconocido por la firma de una biblioteca.
     Firma,
+    /// Lo ha puesto el usuario.
+    Usuario,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

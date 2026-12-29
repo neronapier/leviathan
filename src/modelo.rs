@@ -1,6 +1,7 @@
 //! Programa nativo decompilado, tal como lo muestra la ventana.
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Programa {
     pub formato: String,
     pub lenguaje: String,
@@ -13,10 +14,20 @@ pub struct Programa {
     /// Contenido de los datos globales, en C. Va después de las funciones.
     pub datos: String,
     /// Lo que necesita el reconstructor de proyectos; lo retira quien lo usa.
+    #[serde(skip)]
     pub unidad: Option<Box<lev_proyecto::material::Unidad>>,
+    /// Huella del contenido del archivo.
+    pub huella: String,
+    /// Bits de `long` en este sistema.
+    pub largo: u8,
+    /// Por qué no se pueden corregir las firmas, si no se puede.
+    pub sin_firmas: Option<String>,
+    pub tipos: Vec<lev_proyecto::Tipo>,
+    /// Datos con nombre en el C.
+    pub globales: Vec<Simbolo>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Bloque {
     pub nombre: String,
     pub x: bool,
@@ -25,13 +36,13 @@ pub struct Bloque {
     pub tam: u64,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Simbolo {
     pub nombre: String,
     pub dir: u64,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Funcion {
     /// Nombre con el que aparece en el código C: único y válido.
     pub id: String,
@@ -47,7 +58,7 @@ pub struct Funcion {
     pub lineas: Vec<Linea>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Instruccion {
     pub dir: u64,
     pub bytes: String,
@@ -56,21 +67,21 @@ pub struct Instruccion {
     pub destino: Option<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Linea {
     /// Número de línea, desde 1.
     pub n: usize,
     pub dirs: Vec<String>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Cadena {
     pub dir: u64,
     pub texto: String,
     pub usos: Vec<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Ref {
     pub clase: String,
     pub nombre: String,

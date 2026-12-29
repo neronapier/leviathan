@@ -147,6 +147,7 @@ pub struct Evento {
 pub enum Accion {
     Ir,
     Renombrar,
+    Firma,
     Comentar,
 }
 
@@ -194,7 +195,7 @@ pub fn filas(
             ui.painter().galley(o, g, q.texto);
             if menu {
                 resp.context_menu(|ui| {
-                    for (a, t, k) in [(Accion::Ir, "Ir a la función", "Doble clic"), (Accion::Renombrar, "Renombrar…", "L"), (Accion::Comentar, "Comentar…", ";")] {
+                    for (a, t, k) in [(Accion::Ir, "Ir a la función", "Doble clic"), (Accion::Renombrar, "Renombrar…", "L"), (Accion::Firma, "Cambiar firma…", "Y"), (Accion::Comentar, "Comentar…", ";")] {
                         if ui.add(egui::Button::new(t).shortcut_text(k)).clicked() {
                             ev.accion = Some(a);
                         }

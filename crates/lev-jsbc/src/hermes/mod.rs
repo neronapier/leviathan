@@ -35,9 +35,11 @@ pub fn decompilar(b: &[u8]) -> Result<(String, Vec<String>), String> {
     for (f, _) in quitar { if let Ok(c) = &mut funs[f as usize].cuerpo { c.retain(|s| match s { St::Ex(Ex::Asigna(_, e)) => matches!(**e, Ex::Ayuda(Ay::Generador, _)), St::Ex(Ex::Llama(..) | Ex::LlamaCon(..)) => true, s => matches!(s, St::Ambito(_) | St::Ret(_)) }) } }
     asincronas(&mut funs);
     asinc_generadoras(&mut funs);
+    let limpio = |s: &str| s.split('/').filter(|x| !x.is_empty() && *x != ".").collect::<Vec<_>>().join("/");
+    let modulos: Vec<(String, u32)> = ar.modulos.iter().filter(|m| (m.1 as usize) < funs.len()).map(|&(n, f)| (if ar.modulos_resueltos { n.to_string() } else { ar.cadena(n).map(|c| limpio(&String::from_utf16_lossy(&c))).unwrap_or_else(|_| n.to_string()) }, f)).collect();
     let mut m = Modulo::nuevo(funs);
     m.enlazar();
-    let (texto, mas) = Escritor::nuevo(&m).programa(ar.global);
+    let (texto, mas) = Escritor::nuevo(&m, b.len().saturating_mul(64).clamp(16 << 20, 256 << 20)).programa(ar.global, &modulos);
     let malas = m.funs.iter().filter(|f| f.cuerpo.is_err()).count();
     if malas > 0 { notas.push(format!("{malas} funciones no recuperadas: se muestran como desensamblado")) }
     let mut vistas = rustc_hash::FxHashSet::default();
@@ -59,7 +61,12 @@ fn funcion(ar: &formato::Archivo, t: &Tabla, i: u32, de: Option<u32>) -> Fun {
     let ins = match instr::decodificar(t, &ar.b[f.ini..], f.ini, f.tam) { Ok(v) => v, Err(e) => { r.cuerpo = Err((e, String::new())); return r } };
     // Si juntar los `finally` no deja una forma escribible, se dejan sus copias.
     let global = i == ar.global;
-    let prueba = |finales, propios| recuperar(ar, t, f, &ins, global, de, finales, propios);
+    let prueba = |finales, propios| {
+        let r = recuperar(ar, t, f, &ins, global, de, finales, propios);
+        #[cfg(feature = "traza")]
+        if let Err(e) = &r { eprintln!("función {i}, finales {finales}, propios {propios}: {e}") }
+        r
+    };
     match prueba(true, false).or_else(|_| prueba(true, true)).or_else(|_| prueba(false, false)).or_else(|_| prueba(false, true)) {
         Ok(x) => { r.cuerpo = Ok(x.cuerpo); r.ambitos = x.ambitos; r.cede = x.cede; r.absorbe = x.absorbe }
         Err(e) => r.cuerpo = Err((e, desensamblar(ar, t, &ins))),
@@ -183,11 +190,20 @@ fn recuperar(ar: &formato::Archivo, t: &Tabla, f: &formato::Funcion, ins: &[Inst
     for b in &mut cuerpo.bloques { if let ir::Fin::Si(Ex::Bool(c), x, y) = b.fin { b.fin = ir::Fin::Salta(if c { x } else { y }) } }
     ir::poda(&mut cuerpo.bloques);
     ir::propagar(&mut cuerpo);
+    #[cfg(feature = "traza")]
+    fin::vuelca(&cuerpo.bloques);
     let mut deja = (false, false);
-    if cede { fin::delegar(&mut cuerpo)?; }
+    if cede {
+        // Quitadas las copias muertas, algunos registros compartidos vuelven a ser variables distintas.
+        ir::separar(&mut cuerpo);
+        ir::propagar(&mut cuerpo);
+        fin::delegar(&mut cuerpo)?;
+    }
     if propios { ir::manejadores_propios(&mut cuerpo.bloques) }
     if finales && fin::finales(&mut cuerpo) { ir::propagar(&mut cuerpo) }
     if cede { deja = fin::abandonos(&mut cuerpo); ir::poda(&mut cuerpo.bloques); ir::propagar(&mut cuerpo) }
+    #[cfg(feature = "traza")]
+    fin::vuelca(&cuerpo.bloques);
     // Funciones internas llamadas a través de un registro.
     for b in &mut cuerpo.bloques { b.cambia(&mut |e| if let Ex::LlamaCon(f, _, a) = e && let Ex::Interna(n) = **f && n.starts_with('$') && n != "$spawnAsync" && let Ok(x) = bajar::interna(n, a.clone()) { *e = x }) }
     ir::fundir(&mut cuerpo);

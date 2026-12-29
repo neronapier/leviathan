@@ -1,7 +1,7 @@
 //! Qué motor hizo el juego, deducido de sus archivos y no de sus nombres solamente.
 use crate::util::*;
 use std::collections::BTreeMap;
-use crate::{Arbol, gamemaker, godot, unity, unreal};
+use crate::{Arbol, cocos, cry, gamemaker, godot, rpgmaker, source, unity, unreal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Motor {
@@ -11,6 +11,9 @@ pub enum Motor {
     Unreal,
     GameMaker,
     RpgMaker,
+    Cocos,
+    Source,
+    CryEngine,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deteccion {
@@ -56,6 +59,7 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
     use Motor::*;
     let mut p: BTreeMap<Motor, Pista> = Default::default();
     let mut ensamblados = false;
+    let mut con_cry = None;
     for r in a.rutas() {
         let c = a.trozo(r, 0, 96);
         let h = hoja(r).to_lowercase();
@@ -125,13 +129,25 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
         // Unreal.
         if h.ends_with(".pak") && let Some(x) = unreal::pie(a, r) {
             firme(&mut p, Unreal, &format!("archivo pak de formato {}", x.version));
+            if x.version < 10 {
+                p.entry(Unreal).or_default().version("4");
+            }
             if x.cifrado {
                 p.entry(Unreal).or_default().cifrado.push(format!("{r}: índice cifrado"));
             }
         } else if c.starts_with(b"-==--==--==--==-") {
             firme(&mut p, Unreal, "contenedor IoStore");
+            let u = p.entry(Unreal).or_default();
+            // Unreal 4.25 a 4.27 llegaron a la versión 3 de este índice.
+            u.version(if c.get(16).is_some_and(|v| *v > 3) { "5" } else { "4" });
+            if c.get(80).is_some_and(|m| m & 2 != 0) {
+                u.cifrado.push(format!("{r}: contenedor cifrado"));
+            }
         } else if c.starts_with(&[0xc1, 0x83, 0x2a, 0x9e]) {
-            firme(&mut p, Unreal, "recurso de Unreal");
+            firme(&mut p, Unreal, "paquete de Unreal");
+            if let Ok(v) = le32(&c, 4) {
+                p.entry(Unreal).or_default().version(if v as i32 <= -8 { "5" } else { "4" });
+            }
         }
         // GameMaker.
         if gamemaker::es(&c) && let Ok(x) = gamemaker::general(a, r) {
@@ -139,6 +155,37 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
             let g = p.entry(GameMaker).or_default();
             g.version(x.version);
             g.variante = Some(if x.nativo { "YYC (código nativo)" } else { "código intermedio" });
+        }
+        // Cocos.
+        if cocos::ccz(&c) {
+            firme(&mut p, Cocos, "textura de Cocos2d");
+        } else if (h.starts_with("settings") && h.contains(".js") || h == "project.json") && let Some(b) = a.leer(r) && let Some((x, v)) = cocos::configuracion(&h, &b) {
+            firme(&mut p, Cocos, "configuración del juego");
+            let g = p.entry(Cocos).or_default();
+            g.variante = Some(x);
+            g.version(v);
+        } else if (h.contains("cocos") || matches!(&*h, "libgame.so" | "libmygame.so" | "libhellocpp.so")) && (c.starts_with(b"\x7fELF") || c.starts_with(b"MZ")) && let Some(v) = a.leer(r).and_then(|b| cocos::biblioteca(&b)) {
+            firme(&mut p, Cocos, "biblioteca de Cocos2d-x");
+            p.entry(Cocos).or_default().version(v);
+        }
+        // Source.
+        if let Some(f) = source::formato(&c) {
+            firme(&mut p, Source, &f.split(": ").next().unwrap_or(&f).to_lowercase());
+        } else if h == "gameinfo.txt" && let Some(t) = a.leer(r).and_then(|b| source::ficha(&b)) {
+            firme(&mut p, Source, &format!("ficha del juego: {}", t.chars().take(60).collect::<String>()));
+            p.entry(Source).or_default().version("1");
+        } else if h == "gameinfo.gi" && a.leer(r).is_some_and(|b| source::ficha(&b).is_some()) {
+            firme(&mut p, Source, "ficha del juego");
+            p.entry(Source).or_default().version("2");
+        }
+        // CryEngine.
+        if let Some(f) = cry::formato(&c) {
+            firme(&mut p, CryEngine, f);
+        } else if h.ends_with(".cryproject") && let Some(v) = a.leer(r).and_then(|b| cry::proyecto(&b)) {
+            firme(&mut p, CryEngine, "proyecto");
+            p.entry(CryEngine).or_default().version(v);
+        } else if h.ends_with(".pak") && c.starts_with(b"PK") && *con_cry.get_or_insert_with(|| cry::con_motor(a)) {
+            firme(&mut p, CryEngine, "archivo pak junto al motor");
         }
         // RPG Maker.
         if c.starts_with(b"RGSSAD\0") {
@@ -160,9 +207,9 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
                 firme(&mut p, RpgMaker, "núcleo del motor");
                 p.entry(RpgMaker).or_default().version(format!("{} {v}", if h.starts_with("rpg") { "MV" } else { "MZ" }));
             }
-        } else if c.starts_with(&[4, 8]) && [".rxdata", ".rvdata", ".rvdata2"].iter().any(|e| h.ends_with(e)) {
+        } else if rpgmaker::marshal::es(&c) && let Some(v) = rpgmaker::de_ruby(&h) {
             firme(&mut p, RpgMaker, "datos serializados de Ruby");
-            p.entry(RpgMaker).or_default().version(match h.rsplit('.').next() { Some("rxdata") => "XP", Some("rvdata") => "VX", _ => "VX Ace" });
+            p.entry(RpgMaker).or_default().version(v);
         }
     }
     if let Some(u) = p.get_mut(&Unity) && u.variante.is_none() && ensamblados {

@@ -5,7 +5,7 @@ use crate::ir::{masc, signo, B, U};
 use std::fmt::Write;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ty {
     Bool,
     I(u8),
@@ -36,7 +36,7 @@ impl Ty {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum E {
     Var(String, Ty),
     Num(u64, Ty),
@@ -84,13 +84,13 @@ impl E {
         }
     }
 }
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Dest {
     Func(u64, String),
     Ranura(u64, String),
     Puntero(E),
 }
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum S {
     /// El último dato de estas tres es la instrucción de la que salen (0 si no hay una sola).
     Asigna(String, Ty, E, u64),
@@ -117,7 +117,7 @@ pub enum S {
     RetornaVarios(Vec<E>),
     Trampa,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FuncionC {
     pub nombre: String,
     pub ret: Option<Ty>,

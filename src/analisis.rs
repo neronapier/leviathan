@@ -10,10 +10,19 @@ use lev_juegos::{Arbol, Carpeta, Memoria};
 use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
 use lev_proyecto::proyecto::Proyecto;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+
+/// Lo que se sabe de otros análisis del mismo archivo, y lo que ha corregido el usuario.
+#[derive(Default)]
+pub struct Sesion {
+    pub memoria: crate::memoria::Memoria,
+    pub correcciones: crate::correcciones::Correcciones,
+}
 
 /// Progreso y cancelación, visibles desde otro hilo.
 #[derive(Default)]
@@ -21,6 +30,7 @@ pub struct Control {
     pub cancelar: Arc<AtomicBool>,
     pub hechas: AtomicUsize,
     pub total: AtomicUsize,
+    sesion: RwLock<Arc<Sesion>>,
     etapa: Mutex<String>,
 }
 impl Control {
@@ -36,6 +46,12 @@ impl Control {
         }
         Ok(())
     }
+    pub fn sesion(&self) -> Arc<Sesion> {
+        self.sesion.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn poner_sesion(&self, s: Sesion) {
+        *self.sesion.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(s);
+    }
     pub fn comprobar(&self) -> Result<()> {
         if self.cancelar.load(Relaxed) {
             bail!("análisis cancelado");
@@ -44,11 +60,12 @@ impl Control {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum Contenido {
     /// Código máquina: C y un informe por función.
     Nativo { programa: Box<Programa>, informes: Option<Vec<Informe>>, aviso: Option<String> },
     /// Código de alto nivel recuperado de bytecode.
-    Fuentes(Salida),
+    Fuentes(#[serde(with = "motores::guardar")] Salida),
     /// Imágenes, audio, fuentes, bases de datos… que acompañan a los programas.
     Recursos(Vec<Recurso>),
     /// Todo lo anterior, relacionado. `programas` es la carpeta de cada unidad del proyecto.
@@ -56,6 +73,7 @@ pub enum Contenido {
     Fallo(String),
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Documento {
     pub nombre: String,
     pub origen: PathBuf,
@@ -99,6 +117,15 @@ fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>,
                 return Ok(());
             }
             // Un ejecutable con un añadido ilegible sigue siendo un ejecutable.
+            Err(e) => avisos.push(format!("{ruta}: {e}")),
+        }
+    }
+    // En el primer nivel ya lo ha hecho quien llama.
+    if t.clase == Clase::Bytecode && (1..NIVELES).contains(&nivel) && lev_paquetes::reconocer(&datos).is_some() {
+        match lev_paquetes::abrir_con(&datos, lev_paquetes::Limites::default()) {
+            Ok(a) => for e in a.entradas.into_iter().filter(|e| motores::ajeno(&e.ruta, &e.datos)) {
+                desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, NIVELES, us, rs, avisos, ctl)?;
+            },
             Err(e) => avisos.push(format!("{ruta}: {e}")),
         }
     }
@@ -168,19 +195,27 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     prioridad_baja();
     let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
     ctl.fijar(format!("Identificando {nombre}"), 0)?;
-    let (mut us, mut rs, mut avisos, mut juego) = (vec![], vec![], vec![], None);
+    let (mut us, mut rs, mut avisos, mut juego, mut ms) = (vec![], vec![], vec![], None, vec![]);
     if ruta.is_dir() {
         std::fs::create_dir_all(salida)?;
         let a = Carpeta::abrir(ruta).map_err(|e| anyhow!("{nombre}: {e}"))?;
-        juego = abrir_juego(&a, ruta, salida, ctl)?;
+        juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
         let mut nativos = 0;
         for r in a.rutas() {
             ctl.comprobar()?;
             if juego.is_some() {
                 // Del motor del juego no interesa su código, que es siempre el mismo.
-                match identificar_bytes(&a.trozo(r, 0, 1 << 20)).clase {
+                let inicio = a.trozo(r, 0, 1 << 20);
+                // Un ELF cortado no se reconoce: sus tablas van al final.
+                let propio = juegos::nativo_propio(&ms, r) && (inicio.starts_with(b"\x7fELF") || identificar_bytes(&inicio).clase == Clase::Nativo);
+                if propio && a.largo(r) > juegos::MAX_NATIVO {
+                    avisos.push(grande(r, a.largo(r)));
+                    continue;
+                }
+                match identificar_bytes(&inicio).clase {
+                    _ if propio => {}
                     Clase::Nativo if a.leer(r).is_some_and(|b| identificar_bytes(&b).clase == Clase::Nativo) => { nativos += 1; continue }
-                    Clase::Nativo | Clase::Bytecode if juegos::propio(r) => {}
+                    Clase::Nativo | Clase::Bytecode if juegos::propio(r) && !a.leer(r).is_some_and(|b| juegos::entregado(&ms, &b)) => {}
                     _ => continue,
                 }
             }
@@ -203,12 +238,35 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                 Ok(p) => {
                     avisos.extend(p.avisos.into_iter().map(|x| format!("{nombre}: {x}")));
                     let a = Memoria::nueva(p.entradas.into_iter().map(|e| (e.ruta, e.datos)));
-                    juego = abrir_juego(&a, ruta, salida, ctl)?;
+                    juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
                     // Un APK o un JAR también son paquetes, pero su motor los entiende enteros.
                     if identificar_bytes(&b).clase == Clase::Bytecode {
                         desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
                         // Unity con Mono lleva sus ensamblados de .NET dentro del APK.
-                        for (r, d) in a.soltar().filter(|(r, d)| juego.is_some() && d.starts_with(b"MZ") && juegos::propio(r)) {
+                        let mut nativos = HashSet::new();
+                        for (r, d) in a.soltar() {
+                            if juego.is_none() {
+                                if motores::ajeno(&r, &d) {
+                                    desempaquetar(format!("{nombre}/{r}"), d, NIVELES, &mut us, &mut rs, &mut avisos, ctl)?;
+                                }
+                                continue;
+                            }
+                            if !juegos::propio(&r) {
+                                continue;
+                            }
+                            if juegos::nativo_propio(&ms, &r) && identificar_bytes(&d).clase == Clase::Nativo {
+                                // La misma biblioteca va una vez por procesador: basta una, y la primera es la de arm64.
+                                if !nativos.insert(r.rsplit('/').next().unwrap_or(&r).to_string()) {
+                                } else if d.len() as u64 > juegos::MAX_NATIVO {
+                                    avisos.push(grande(&r, d.len() as u64));
+                                } else {
+                                    desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                                }
+                                continue;
+                            }
+                            if !d.starts_with(b"MZ") {
+                                continue;
+                            }
                             if identificar_bytes(&d).clase == Clase::Bytecode {
                                 desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
                             }
@@ -219,7 +277,13 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                         for (r, d) in a.soltar() {
                             if juego.is_some() {
                                 match identificar_bytes(&d).clase {
-                                    Clase::Bytecode if juegos::propio(&r) => {}
+                                    Clase::Bytecode if juegos::propio(&r) && !juegos::entregado(&ms, &d) => {}
+                                    Clase::Nativo if juegos::nativo_propio(&ms, &r) => {
+                                        if d.len() as u64 > juegos::MAX_NATIVO {
+                                            avisos.push(grande(&r, d.len() as u64));
+                                            continue;
+                                        }
+                                    }
                                     Clase::Nativo => { nativos += 1; continue }
                                     _ => continue,
                                 }
@@ -238,7 +302,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
             }
         } else if juegos::contenedor(&b) {
             let a = Memoria::nueva([(nombre.clone(), b)]);
-            juego = abrir_juego(&a, ruta, salida, ctl)?;
+            juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
             for (r, d) in a.soltar().filter(|_| juego.is_none()) {
                 desempaquetar(r, d, 0, &mut us, &mut rs, &mut avisos, ctl)?;
             }
@@ -292,11 +356,15 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     Ok((docs, proyecto))
 }
 
+fn grande(r: &str, n: u64) -> String {
+    format!("{r}: contiene código propio del juego, pero ocupa {} MB; no se decompila con el resto porque tardaría mucho: ábrelo suelto", n >> 20)
+}
 /// `None` si ningún motor de juegos reconoce el conjunto.
-fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control) -> Result<Option<Documento>> {
+fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control, vistos: &mut Vec<lev_juegos::Deteccion>) -> Result<Option<Documento>> {
     ctl.fijar("Buscando un motor de juegos", 0)?;
     let ds = lev_juegos::detectar(a);
     let Some(d) = ds.first() else { return Ok(None) };
+    vistos.extend(ds.iter().cloned());
     ctl.fijar(format!("Extrayendo el juego de {}", juegos::nombre(d.motor)), 0)?;
     let dir = salida.join("juego");
     let contenido = juegos::extraer(a, &ds, &dir.join("fuentes"), ctl).map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Fuentes);

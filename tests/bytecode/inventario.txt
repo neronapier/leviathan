@@ -1,0 +1,6 @@
+true	true	true
+cantidad no válida
+tornillo    15 muchas
+tuerca       7 varias
+Pérez Juana	22	111
+false	4

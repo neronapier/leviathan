@@ -2,7 +2,7 @@
 use crate::motores::escribir;
 use anyhow::Result;
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,7 @@ pub struct Bruto {
     pub datos: Vec<u8>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Recurso {
     /// Lugar que ocupaba en el paquete.
     pub ruta: String,

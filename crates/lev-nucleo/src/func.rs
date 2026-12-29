@@ -4,7 +4,7 @@ use crate::convenio::{Arq, ClaseGo, traducir, Convenio, Corto, Instr, NoTraducid
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Lugar {
     /// n-ésimo registro entero de argumentos.
     Entero(u8),
@@ -12,7 +12,7 @@ pub enum Lugar {
     /// Desplazamiento desde la pila al entrar.
     Pila(i64),
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Ret {
     Nada,
     Entero(u8),
@@ -29,7 +29,7 @@ pub enum Ret {
     /// Sin información: se conserva RAX completo.
     Desconocido,
 }
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Firma {
     pub nombre: String,
     /// Lugar y ancho de cada parámetro; ancho 0 si la función no llega a usarlo.
@@ -43,6 +43,18 @@ pub struct Firma {
     pub limpia: i64,
     /// Devuelve menos de 64 bits y no se sabe qué deja en los demás del registro.
     pub sucia: bool,
+}
+
+/// Firma corregida por el usuario. Es una petición: si el código la contradice, vale lo que dice el código, y quien la
+/// hizo lo nota comparando con `Func::ret` y `Func::parametros`.
+#[derive(Clone, PartialEq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Pedida {
+    pub params: Option<Vec<(Lugar, u8)>>,
+    pub ret: Option<Ret>,
+}
+/// Lo que se exige a la función al volver: manda el usuario y después quienes la llaman.
+fn exigido(e: &dyn Entorno, dir: u64) -> Option<Ret> {
+    e.pedida(dir).and_then(|p| p.ret).or_else(|| e.retorno_exigido(dir))
 }
 
 /// ¿Deja esta llamada sin definir los bits altos de su resultado? Las reglas de llamada no dicen qué hay ahí tras un `int`.
@@ -103,6 +115,10 @@ pub trait Entorno: Sync {
     }
     /// Tipo de retorno que exigen quienes llaman a la función, si contradice el deducido.
     fn retorno_exigido(&self, _dir: u64) -> Option<Ret> {
+        None
+    }
+    /// Lo que el usuario dice de la firma de una función.
+    fn pedida(&self, _dir: u64) -> Option<Pedida> {
         None
     }
     /// Registros que al entrar en la función siempre valen lo mismo: `gp` en RISC-V, por ejemplo.
@@ -214,6 +230,10 @@ pub struct Func {
     contados_flot: BTreeSet<u64>,
     /// Lo que las funciones que la llaman esperan de ella.
     exigido: Option<Ret>,
+    /// El usuario dice que solo devuelve 32 bits.
+    corto: bool,
+    /// Parámetros que ha puesto el usuario, si el código no usa ninguno más.
+    fijos: Option<Vec<(Lugar, u8)>>,
     pub ret: Ret,
     /// Bytes de la pila convertidos en variables, y las instrucciones que los tocan. Que otra
     /// instrucción llegue a ellos por puntero sería salirse de un objeto (comportamiento indefinido).
@@ -382,7 +402,7 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
         }
         let nuevas = f.resolver_saltos(e, &mut tablas) | f.fijar_destinos(&mut tablas);
         if !nuevas {
-            let pide = if f.conv.go.is_some() { f.retorno_go(e, e.retorno_exigido(dir)) } else { f.retorno(e.retorno_exigido(dir)); None };
+            let pide = if f.conv.go.is_some() { f.retorno_go(e, e.retorno_exigido(dir)) } else { f.retorno(exigido(e, dir)); None };
             if f.conv.go.is_some() && (f.otra_pila || f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { sp, .. } if pila(&f.g, sp).is_none()))) {
                 return Err("cambia de pila: no se puede escribir en C".into());
             }
@@ -408,6 +428,7 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
             }
             f.contradice_mitad();
             f.conservados(e, &tablas);
+            if let Some(ps) = e.pedida(dir).and_then(|p| p.params) { f.pedir(ps) }
             return Ok(f);
         }
     }
@@ -641,7 +662,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -2595,7 +2616,7 @@ impl Func {
             let sucios = self.sucios();
             let w = if mitad || self.conv.corto == Corto::Signo { 64 } else { rs.iter().map(|x| self.definidos(x.0, true, &sucios, &mut FxHashMap::default())).filter(|w| *w >= 8).min().unwrap_or(64) };
             self.sucia = w < 64;
-            Ret::Entero(match w { 8..16 => 8, 16..32 => 16, 32..64 => 32, _ if mitad || rs.iter().all(|x| entero(self, x.0)) => 32, _ => 64 })
+            Ret::Entero(match w { 8..16 => 8, 16..32 => 16, 32..64 => 32, _ if mitad || rs.iter().all(|x| entero(self, x.0)) => 32, _ if self.corto => { self.sucia = true; 32 } _ => 64 })
         } else {
             Ret::Nada
         };
@@ -2931,8 +2952,15 @@ impl Func {
         let llama = self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { .. }));
         Firma { nombre, params, ret: self.ret, variadica, no_vuelve: !vuelve && llama, modifica: Some(self.modifica), limpia: self.limpia, sucia: self.sucia }
     }
+    /// Toma los parámetros que pide el usuario si entre ellos están todos los que usa el código.
+    fn pedir(&mut self, ps: Vec<(Lugar, u8)>) {
+        if self.conv.go.is_some() || self.variadica() { return }
+        let cabe = |(l, w): &(Lugar, u8)| ps.iter().any(|(m, x)| l == m && if matches!(l, Lugar::Flotante(_)) { x == w } else { x >= w });
+        if self.parametros().iter().filter(|p| p.1 > 0).all(cabe) { self.fijos = Some(ps) }
+    }
     /// Registros y posiciones de pila de entrada que la función usa como parámetros.
     pub fn parametros(&self) -> Vec<(Lugar, u8)> {
+        if let Some(ps) = &self.fijos { return ps.clone() }
         let hojas = self.usados();
         let usa = |r: Reg| hojas.contains(&Nodo::Reg(r));
         let conv = self.conv;
