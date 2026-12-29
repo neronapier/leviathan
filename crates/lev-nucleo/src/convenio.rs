@@ -4,7 +4,15 @@ use crate::ir::*;
 use iced_x86::{Decoder, DecoderOptions, Instruction, Mnemonic, OpKind};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Arq { X64, X86, Arm64 }
+pub enum Arq { X64, X86, Arm64, Riscv64, Riscv32 }
+impl Arq {
+    pub fn es_x86(self) -> bool {
+        matches!(self, Arq::X64 | Arq::X86)
+    }
+}
+/// Qué deja en la mitad alta del registro una función que devuelve un entero de 32 bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Corto { Ceros, Signo }
 
 /// Conjunto de registros.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -66,6 +74,13 @@ pub struct Convenio {
     pub var_pila: bool,
     /// Registro base y desplazamiento del canario de la pila.
     pub canario: Option<(Reg, u64)>,
+    pub corto: Corto,
+    /// Un `float` va en su registro con los 32 bits altos a uno (RISC-V).
+    pub encajado: bool,
+    /// Los argumentos variables van como enteros, aunque sean de coma flotante.
+    pub var_entera: bool,
+    /// Registro con la dirección del bloque del hilo, si no es uno de sistema.
+    pub hilo: Option<Reg>,
 }
 
 const fn seguidos<const N: usize>(ini: u8, paso: u8) -> [Reg; N] {
@@ -106,6 +121,7 @@ pub static SYSV: Convenio = Convenio {
     ent: Reg::RAX, seg: Reg::RDX, flot: Some(Reg(32)), sp: Reg::RSP, enlace: None,
     volatiles: &VOL_SYSV, guardados: &[Reg(3), Reg(5), Reg(12), Reg(13), Reg(14), Reg(15)],
     ret_pila: 8, pila0: 8, hueco: 8, comunes: false, al: true, var_pila: false, canario: Some((Reg::FS, 0x28)),
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 pub static WIN64: Convenio = Convenio {
     arq: Arq::X64, ptr: 64,
@@ -113,6 +129,7 @@ pub static WIN64: Convenio = Convenio {
     ent: Reg::RAX, seg: Reg::RDX, flot: Some(Reg(32)), sp: Reg::RSP, enlace: None,
     volatiles: &VOL_WIN, guardados: &une::<8, 20, 28>([Reg(3), Reg(5), Reg(6), Reg(7), Reg(12), Reg(13), Reg(14), Reg(15)], seguidos(44, 1)),
     ret_pila: 8, pila0: 0x28, hueco: 8, comunes: true, al: false, var_pila: false, canario: None,
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 /// Sirve para cdecl, stdcall, thiscall, fastcall y las funciones locales de GCC con registros: cuáles
 /// se usan y cuántos bytes de argumentos retira la función se ve en su código.
@@ -122,6 +139,7 @@ pub static X86: Convenio = Convenio {
     ent: Reg::RAX, seg: Reg::RDX, flot: None, sp: Reg::RSP, enlace: None,
     volatiles: &VOL_X86, guardados: &[Reg::RBX, Reg::RBP, Reg::RSI, Reg::RDI],
     ret_pila: 4, pila0: 4, hueco: 4, comunes: false, al: false, var_pila: true, canario: Some((Reg::GS, 0x14)),
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 pub static AAPCS64: Convenio = Convenio {
     arq: Arq::Arm64, ptr: 64,
@@ -130,10 +148,29 @@ pub static AAPCS64: Convenio = Convenio {
     ent: Reg(64), seg: Reg(65), flot: Some(Reg(96)), sp: Reg::SP, enlace: Some(Reg(94)),
     volatiles: &VOL_ARM, guardados: &GUARDA_ARM,
     ret_pila: 0, pila0: 0, hueco: 8, comunes: false, al: false, var_pila: false, canario: Some((Reg::TPIDR, 0x28)),
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 /// X18 no se toca (es de la plataforma) y los argumentos variables van en la pila.
 pub static APPLE64: Convenio = Convenio { volatiles: &VOL_ARM_WIN, var_pila: true, canario: None, ..AAPCS64 };
 pub static ARM64_WIN: Convenio = Convenio { volatiles: &VOL_ARM_WIN, canario: None, ..AAPCS64 };
+
+// RISC-V: ra, t0-t6, a0-a7, ft0-ft11 y fa0-fa7. gp y tp no cambian en todo el programa.
+const VOL_RISCV: [Reg; 36] = une::<16, 20, 36>(une::<4, 12, 16>([Reg(65), Reg(69), Reg(70), Reg(71)], une::<8, 4, 12>(seguidos(74, 1), seguidos(92, 1))), une::<8, 12, 20>(seguidos(96, 2), une::<8, 4, 12>(seguidos(116, 2), seguidos(152, 2))));
+// Sin argumentos en coma flotante, el convenio no protege ningún registro real.
+const VOL_RISCV_SUAVE: [Reg; 48] = une::<16, 32, 48>(une::<4, 12, 16>([Reg(65), Reg(69), Reg(70), Reg(71)], une::<8, 4, 12>(seguidos(74, 1), seguidos(92, 1))), seguidos(96, 2));
+const ENT_RISCV: [Reg; 13] = une::<3, 10, 13>([Reg(65), Reg(72), Reg(73)], seguidos(82, 1));
+const GUARDA_RISCV: [Reg; 25] = une::<13, 12, 25>(ENT_RISCV, une::<2, 10, 12>(seguidos(112, 2), seguidos(132, 2)));
+pub static LP64D: Convenio = Convenio {
+    arq: Arq::Riscv64, ptr: 64,
+    enteros: &seguidos::<8>(74, 1), fijos: 8, flotantes: &seguidos::<8>(116, 2),
+    ent: Reg(74), seg: Reg(75), flot: Some(Reg(116)), sp: Reg(66), enlace: Some(Reg(65)),
+    volatiles: &VOL_RISCV, guardados: &GUARDA_RISCV,
+    ret_pila: 0, pila0: 0, hueco: 8, comunes: false, al: false, var_pila: false, canario: None,
+    corto: Corto::Signo, encajado: true, var_entera: true, hilo: Some(Reg(68)),
+};
+pub static LP64: Convenio = Convenio { flotantes: &[], flot: None, volatiles: &VOL_RISCV_SUAVE, guardados: &ENT_RISCV, ..LP64D };
+pub static ILP32D: Convenio = Convenio { arq: Arq::Riscv32, ptr: 32, hueco: 4, corto: Corto::Ceros, ..LP64D };
+pub static ILP32: Convenio = Convenio { arq: Arq::Riscv32, ptr: 32, hueco: 4, corto: Corto::Ceros, ..LP64 };
 
 impl Convenio {
     /// Registro (o variable de pila) en que llega un parámetro.
@@ -157,7 +194,11 @@ impl Convenio {
         })
     }
     pub fn es_vectorial(&self, r: Reg) -> bool {
-        match self.arq { Arq::X64 | Arq::X86 => (32..64).contains(&r.0), Arq::Arm64 => (96..160).contains(&r.0) }
+        if self.arq.es_x86() { (32..64).contains(&r.0) } else { (96..160).contains(&r.0) }
+    }
+    /// ¿Es un registro de uso general? Los de ARM64 y RISC-V comparten números con los YMM.
+    pub fn es_general(&self, r: Reg) -> bool {
+        match self.arq { Arq::X64 | Arq::X86 => r.0 < 16, Arq::Arm64 => (64..95).contains(&r.0), Arq::Riscv64 | Arq::Riscv32 => (65..96).contains(&r.0) }
     }
 }
 
@@ -185,7 +226,8 @@ impl Instr {
                     OpKind::Memory => i.mnemonic() == Mnemonic::Lea && i.memory_base() == i.op0_register() && i.memory_index() == iced_x86::Register::None && i.memory_displacement64() == 0,
                     _ => false,
                 },
-            Instr::Fija(_, p, _) => *p == 0xd503_201f,
+            // Los valores no se confunden entre arquitecturas: los de una no existen en las otras.
+            Instr::Fija(_, p, n) => matches!((*p, *n), (0xd503_201f | 0x13, 4) | (1, 2)),
         }
     }
     /// ¿Es de las que usan la pila por definición (`push`, `call`...)?
@@ -241,6 +283,15 @@ pub fn traducir(e: &dyn Entorno, g: &mut Grafo, d: u64) -> Result<(Vec<Paso>, In
             let ps = crate::arm64::traducir(g, d, p).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
             Ok((ps, Instr::Fija(d, p, 4)))
         }
+        Arq::Riscv64 | Arq::Riscv32 => {
+            use crate::riscv::{largo, traducir, Xlen};
+            let invalida = || NoEsCodigo(format!("instrucción inválida en 0x{d:x}"));
+            let bajo = cod.first_chunk::<2>().map(|b| u16::from_le_bytes(*b) as u32).ok_or_else(invalida)?;
+            let n = largo(bajo);
+            let p = if n == 2 { bajo } else { cod.first_chunk::<4>().map(|b| u32::from_le_bytes(*b)).ok_or_else(invalida)? };
+            let ps = traducir(g, d, p, if arq == Arq::Riscv64 { Xlen::X64 } else { Xlen::X32 }).map_err(|x| SinSemantica(format!("instrucción sin semántica en 0x{d:x}: {}", x.1)))?;
+            Ok((ps, Instr::Fija(d, p, n)))
+        }
     }
 }
 /// El código independiente de la posición de 32 bits averigua su dirección con `call` a la instrucción
@@ -282,7 +333,7 @@ mod pruebas {
     }
     #[test]
     fn volatiles_y_guardados_no_se_cruzan() {
-        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN].into_iter().enumerate() {
+        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32].into_iter().enumerate() {
             let v = Regs::de(c.volatiles);
             let mut vistos = Regs::default();
             for r in c.volatiles {

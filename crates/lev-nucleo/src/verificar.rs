@@ -12,7 +12,7 @@ use crate::emular::{self, dividir, Memoria};
 use crate::f80::X;
 use crate::func::*;
 use crate::ir::*;
-use crate::convenio::{traducir, Arq, Convenio, Instr};
+use crate::convenio::{traducir, Arq, Convenio, Corto, Instr};
 use iced_x86::ConditionCode;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::cell::RefCell;
@@ -121,14 +121,14 @@ impl Entrada {
     }
     fn regs(&self, conv: &Convenio) -> Banco {
         let mapa = Mapa::de(conv);
-        let x86 = conv.arq != Arq::Arm64;
+        let x86 = conv.arq.es_x86();
         let mut regs = [0u64; Reg::TOTAL];
         for (k, r) in regs.iter_mut().enumerate() {
             let z = mez(self.s ^ (k as u64) << 40);
             let q = Reg(k as u8);
             *r = if conv.es_vectorial(q) || x86 && (64..96).contains(&k) {
                 flotante(z)
-            } else if general(conv, k) {
+            } else if conv.es_general(q) {
                 masc(conv.ptr) & match z % 6 { 0 => z >> 8 & 0xf, 1 => (z >> 8 & 0xff).wrapping_neg(), 2 => mez(z), 3 => z >> 8 & 0xffff_ffff, _ => mapa.puntero(z >> 8) }
             } else if x86 && (160..168).contains(&k) {
                 // x87: significando normalizado y, después, signo y exponente de un número corriente.
@@ -143,7 +143,7 @@ impl Entrada {
         }
         for (c, v) in &self.fijas {
             if let Celda::Reg(r) = c {
-                regs[*r as usize] = *v & masc(if general(conv, *r as usize) { conv.ptr } else { Reg(*r).ancho() });
+                regs[*r as usize] = *v & masc(if conv.es_general(Reg(*r)) { conv.ptr } else { Reg(*r).ancho() });
             }
         }
         if x86 {
@@ -152,15 +152,11 @@ impl Entrada {
             regs[Reg::CW.0 as usize] = 0x37f;
         }
         regs[conv.sp.0 as usize] = mapa.pila;
-        for r in [Reg::FS, Reg::GS, Reg::TPIDR] {
+        for r in [Some(Reg::FS), Some(Reg::GS), Some(Reg::TPIDR), conv.hilo].into_iter().flatten() {
             regs[r.0 as usize] = mapa.hilo;
         }
         regs
     }
-}
-/// ¿Es un registro de uso general? Los de ARM64 comparten números con los YMM.
-fn general(conv: &Convenio, k: usize) -> bool {
-    if conv.arq == Arq::Arm64 { (64..95).contains(&k) } else { k < 16 }
 }
 /// Doble, o pareja de `float`, corriente las más de las veces y límite algunas.
 fn flotante(z: u64) -> u64 {
@@ -1030,7 +1026,18 @@ impl<'c, 'a> Original<'c, 'a> {
         // CMOVcc y SETcc, CSEL y su familia, y FCSEL.
         let elige = match &i {
             Instr::X86(i) => i.condition_code() != ConditionCode::None && !i.is_jcc_short_or_near() && !i.is_loop() && !i.is_loopcc(),
-            Instr::Fija(_, w, _) => self.cx.conv.arq == Arq::Arm64 && (w >> 21 & 0xff == 0xd4 || w >> 24 & 0x7f == 0x1e && w >> 21 & 1 == 1 && w >> 10 & 3 == 3),
+            Instr::Fija(_, w, _) => match self.cx.conv.arq {
+                Arq::Arm64 => w >> 21 & 0xff == 0xd4 || w >> 24 & 0x7f == 0x1e && w >> 21 & 1 == 1 && w >> 10 & 3 == 3,
+                // SLT y SLTU, con registro o inmediato; comparaciones y extremos reales, y extremos atómicos.
+                Arq::Riscv64 | Arq::Riscv32 => match w & 0x7f {
+                    0x13 => matches!(w >> 12 & 7, 2 | 3),
+                    0x33 => matches!(w >> 12 & 7, 2 | 3) && w >> 25 == 0,
+                    0x53 => matches!(w >> 27, 0x14 | 5),
+                    0x2f => w >> 31 == 1,
+                    _ => false,
+                },
+                _ => false,
+            },
         };
         let pasos = ps.iter().enumerate().map(|(k, q)| {
             let mut l = Lineal { g: &g, pos: FxHashMap::default(), tmps: FxHashMap::default(), o: vec![], n: 0 };
@@ -1137,7 +1144,7 @@ impl<'c, 'a> Original<'c, 'a> {
         let conv = self.cx.conv;
         for k in 0..Reg::TOTAL {
             let r = Reg(k as u8);
-            if (general(conv, k) || conv.es_vectorial(r)) && r != conv.sp && Some(r) != conv.enlace {
+            if (conv.es_general(r) || conv.es_vectorial(r)) && r != conv.sp && Some(r) != conv.enlace && Some(r) != conv.hilo && !self.cx.f.valores.iter().any(|x| x.0 == r) {
                 self.sregs[k] = SIN;
             }
         }
@@ -1356,7 +1363,7 @@ impl<'c, 'a> Original<'c, 'a> {
         let escritos: Vec<u64> = (0..12).map(|k| m.escrito(sp + k * h, h as u8)).collect();
         // En 32 bits, sin saber a quién se llama se recogen los dos registros o ST(0) completos.
         let ret = if conv.ptr == 32 { firma.as_ref().or(importada.as_ref()).map(|f| f.ret) } else { p.firma(a).map(|f| f.ret) };
-        let resp = respuesta(m.en, k, ret, mapa);
+        let resp = respuesta(m.en, k, ret, mapa, conv);
         let marco: Vec<(u64, u64)> = en.iter().chain(&fl[conv.flotantes.len()..]).filter_map(|v| m.apuntado(*v).map(|h| (*v, h))).collect();
         // La función llamada puede cambiar la memoria que alcanza: datos del programa, el montón
         // y lo que se le pasa por puntero.
@@ -1404,7 +1411,7 @@ impl<'c, 'a> Original<'c, 'a> {
         }
         self.reg.push(Registro { d: a, en, fl, escritos, libres: vec![], resp, huella, marco, deja });
         for r in conv.volatiles.iter().filter(|r| cambia.is_none_or(|m| m.tiene(**r))) {
-            let w = r.ancho().min(if general(conv, r.0 as usize) { conv.ptr } else { 64 });
+            let w = r.ancho().min(if conv.es_general(*r) { conv.ptr } else { 64 });
             (regs[r.0 as usize], self.sregs[r.0 as usize]) = (m.basura() & masc(w), 0);
         }
         for (i, (r, v)) in [(Some(conv.ent), resp.0 & masc(conv.ptr)), (conv.flot, resp.1), (Some(conv.seg), resp.2)].into_iter().enumerate() {
@@ -1435,7 +1442,7 @@ fn en_pila(c: &Convenio, fl: &[u64], o: i64, w: u8) -> Option<u64> {
     let v = *fl.get(k)?;
     if c.hueco == 4 && w > 32 { Some(v & masc(32) | fl.get(k + 1)? << 32) } else { Some(v) }
 }
-fn respuesta(en: &Entrada, k: u32, ret: Option<Ret>, mapa: &Mapa) -> (u64, u64, u64) {
+fn respuesta(en: &Entrada, k: u32, ret: Option<Ret>, mapa: &Mapa, conv: &Convenio) -> (u64, u64, u64) {
     let z = mez(en.s ^ (k as u64) << 50 ^ 0x11);
     let fija = |i: u8, v: u64| en.fijas.iter().find(|x| x.0 == Celda::Resp(k, i)).map_or(v, |x| x.1);
     let e = fija(0, match z % 6 { 0 | 4 => 0, 1 => z >> 8 & 0xff, 2 | 5 => mapa.puntero(z >> 8), _ => z });
@@ -1446,9 +1453,11 @@ fn respuesta(en: &Entrada, k: u32, ret: Option<Ret>, mapa: &Mapa) -> (u64, u64, 
         let (e, s) = (e & masc(32), s & masc(32));
         return (if ret == Some(Ret::Entero(32)) { e } else { e | s << 32 }, if ret == Some(Ret::Flotante(32)) { f as u32 as u64 } else { f }, s);
     }
-    // Una función que devuelve 32 bits deja a cero la mitad alta.
+    // Una función que devuelve 32 bits deja a cero la mitad alta, o la llena como diga el convenio.
     match ret {
+        Some(Ret::Entero(32)) if conv.corto == Corto::Signo => (e as i32 as u64, f, s),
         Some(Ret::Entero(32)) => (e as u32 as u64, f, s),
+        Some(Ret::Flotante(32)) if conv.encajado => (e, f | 0xffff_ffff << 32, s),
         Some(Ret::Flotante(32)) => (e, f as u32 as u64, s),
         _ => (e, f, s),
     }
@@ -1504,6 +1513,9 @@ impl Copia<'_, '_, '_> {
             };
             // Lo que recibe el parámetro tras la conversión que hace C al llamar.
             let (v, m) = if matches!(t, Ty::F(_)) { (*v, masc(t.bits())) } else { (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits()))) };
+            if conv.encajado && *w == 32 && matches!(l, Lugar::Flotante(_)) && real >> 32 != 0xffff_ffff {
+                return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) = {real:x} no es un `float`"));
+            }
             if *w != 0 && real != BASURA & masc(conv.ptr) && (real ^ v) & m != 0 {
                 return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) = {v:x} y era {real:x}"));
             }
@@ -1689,7 +1701,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         som: FxHashMap::default(), leidas: vec![], camino: vec![], saltos: vec![], pasadas: FxHashSet::default(), reg: vec![], fuera: false, pasos: 0, ip: 0, traza: None,
     };
     // Dirección del canario y palabra en la que está.
-    let canario = conv.canario.map(|(_, d)| mapa.hilo + d);
+    let canario = conv.canario.map(|(_, d)| mapa.hilo + d).or_else(|| p.canario_global().map(|c| match c { Canario::Dato(d) => d, Canario::Ranura(r) => mapa.importadas.wrapping_add(r) & masc(conv.ptr) }));
     o.or.canario = canario.unwrap_or(0) & !7;
     let mut r = Resultado { dudas: dudas(f), ..Default::default() };
     // Todas las decisiones de la función, se lleguen a ver o no.
@@ -1721,7 +1733,12 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         }
         corridas += 1;
         let en = busca.siguiente(&o.sitios);
-        let ini = en.regs(conv);
+        let mut ini = en.regs(conv);
+        f.valores.iter().for_each(|(r, v)| ini[r.0 as usize] = *v);
+        if conv.encajado {
+            // Un `float` llega con los 32 bits altos a uno.
+            ps.iter().filter(|p| p.1 == 32 && matches!(p.0, Lugar::Flotante(_))).for_each(|p| ini[conv.registro(p.0).0 as usize] |= 0xffff_ffff << 32);
+        }
         let fijas: FxHashMap<u64, u64> = en.fijas.iter().filter_map(|(c, v)| if let Celda::Mem(d) = c { Some((*d, *v)) } else { None }).collect();
         let nueva = || Mem { cx: &cx, en: &en, fijas: &fijas, pal: FxHashMap::default(), huella: 0, relleno: 0 };
         let mut m1 = nueva();
@@ -1779,6 +1796,8 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
                         (st != va).then(|| format!("devuelve {va:x?} y era {st:x?}"))
                     }
                     (Ret::Flotante(w), Some(v)) if *v != regs[flot] & masc(w) => Some(format!("devuelve {v:x} y era {:x}", regs[flot] & masc(w))),
+                    (Ret::Entero(32), _) if conv.corto == Corto::Signo && regs[conv.ent.0 as usize] as i32 as u64 != regs[conv.ent.0 as usize] => Some(format!("devuelve {:x}, que no cabe en 32 bits con signo", regs[conv.ent.0 as usize])),
+                    (Ret::Flotante(32), _) if conv.encajado && regs[flot] >> 32 != 0xffff_ffff => Some(format!("devuelve {:x}, que no es un `float`", regs[flot])),
                     (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::Real80, None) => Some("no devuelve nada".into()),
                     _ => None,
                 },
@@ -1922,7 +1941,7 @@ struct Busca {
 }
 impl Busca {
     fn nueva(f: &Func, semilla: u64, mapa: &'static Mapa) -> Busca {
-        let mut dic: Vec<u64> = f.instrucciones.values().flat_map(constantes).collect();
+        let mut dic: Vec<u64> = f.instrucciones.values().flat_map(|i| constantes(i, f.conv.arq)).collect();
         dic.sort_unstable();
         dic.dedup();
         dic.truncate(256);
@@ -2316,7 +2335,7 @@ impl Busca {
     }
 }
 /// Constantes del código máquina: inmediatos y desplazamientos, y sus vecinas.
-fn constantes(i: &Instr) -> Vec<u64> {
+fn constantes(i: &Instr, arq: Arq) -> Vec<u64> {
     use iced_x86::OpKind as K;
     let mut v = vec![];
     let mut pon = |x: u64| v.extend([x, x.wrapping_add(1), x.wrapping_sub(1)]);
@@ -2327,7 +2346,16 @@ fn constantes(i: &Instr) -> Vec<u64> {
             }
         },
         // ARM64: suma, resta y comparación con inmediato, y MOVZ, MOVN o MOVK.
-        Instr::Fija(_, w, 4) => {
+        Instr::Fija(_, w, n) if matches!(arq, Arq::Riscv64 | Arq::Riscv32) => {
+            // Los inmediatos de 12 bits y el de LUI.
+            let w = if *n == 4 { Some(*w) } else { crate::riscv::expande(*w, arq == Arq::Riscv64) };
+            match w.map(|w| (w & 0x7f, w)) {
+                Some((0x13 | 0x1b, w)) => pon((w as i32 >> 20) as u64),
+                Some((0x37, w)) => pon((w & 0xffff_f000) as i32 as u64),
+                _ => {}
+            }
+        }
+        Instr::Fija(_, w, 4) if arq == Arq::Arm64 => {
             if w >> 23 & 0x3f == 0x22 { pon((w >> 10 & 0xfff) as u64) }
             if w >> 23 & 0x3f == 0x25 { pon((w >> 5 & 0xffff) as u64) }
         }

@@ -1,0 +1,18 @@
+//! Convenio de llamada de un programa abierto con `lev-binario`.
+use lev_binario::Abi;
+use lev_nucleo::convenio::*;
+
+pub fn convenio(a: Abi) -> &'static Convenio {
+    match a {
+        Abi::SysV => &SYSV,
+        Abi::Win64 => &WIN64,
+        Abi::SysV32 | Abi::Win32 => &X86,
+        Abi::Aapcs64 => &AAPCS64,
+        Abi::WinArm64 => &ARM64_WIN,
+        Abi::AppleArm64 => &APPLE64,
+        Abi::Lp64d => &LP64D,
+        Abi::Lp64 => &LP64,
+        Abi::Ilp32d => &ILP32D,
+        Abi::Ilp32 => &ILP32,
+    }
+}
