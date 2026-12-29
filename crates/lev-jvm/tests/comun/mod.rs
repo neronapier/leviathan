@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const PROGRAMAS: [&str; 5] = ["Flujo", "Numeros", "Modernas", "Clases", "Antiguo"];
+pub const PROGRAMAS: [&str; 6] = ["Flujo", "Numeros", "Modernas", "Clases", "Antiguo", "Monitores"];
 
 pub fn herramientas() -> PathBuf {
     std::env::var_os("LEV_HERRAMIENTAS").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../herramientas"))
