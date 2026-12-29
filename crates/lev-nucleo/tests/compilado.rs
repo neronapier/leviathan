@@ -186,7 +186,7 @@ fn compila(p: &Prog, c: &FuncionC, todas: &BTreeMap<u64, (String, Tipos)>, d: &P
         let (texto, tipos) = match todas.get(&d).filter(|_| !ranura) {
             Some(x) => x.clone(),
             None => {
-                let f = firma().unwrap_or(Firma { nombre: n.clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0 });
+                let f = firma().unwrap_or(Firma { nombre: n.clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0, sucia: false });
                 let tipos = f.params.iter().map(|(l, w)| if matches!(l, Lugar::Flotante(_)) { Ty::F(*w) } else { Ty::N((*w).max(8)) }).collect();
                 (f.declaracion() + ";", (!f.variadica).then_some(tipos))
             }

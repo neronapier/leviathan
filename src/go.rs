@@ -52,7 +52,7 @@ impl Programa {
         let datos = go_meta::leer(bin)?;
         let con = |ns: &[&str]| -> FxHashSet<u64> { datos.funciones.iter().filter(|f| ns.contains(&f.1.nombre.as_str())).map(|f| *f.0).collect() };
         let amplia = con(&["runtime.morestack", "runtime.morestack_noctxt", "runtime.morestackc"]);
-        let fijas = con(&["runtime.panicBounds"]).into_iter().map(|d| (d, Firma { nombre: String::new(), params: vec![], ret: Ret::Nada, variadica: false, no_vuelve: true, modifica: None, limpia: 0 })).collect();
+        let fijas = con(&["runtime.panicBounds"]).into_iter().map(|d| (d, Firma { nombre: String::new(), params: vec![], ret: Ret::Nada, variadica: false, no_vuelve: true, modifica: None, limpia: 0, sucia: false })).collect();
         let citadas = bin.regiones.iter().filter(|r| !r.x).flat_map(|r| {
             let salto = r.dir.next_multiple_of(8) - r.dir;
             r.datos.get(salto as usize..).unwrap_or_default().chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap()))
@@ -82,7 +82,7 @@ impl Programa {
             },
             _ => return None,
         };
-        Some(Firma { nombre: String::new(), params: (0..n).map(|k| (Lugar::Entero(k), 64)).collect(), ret, variadica: false, no_vuelve: self.no_vuelve(d), modifica: None, limpia: 0 })
+        Some(Firma { nombre: String::new(), params: (0..n).map(|k| (Lugar::Entero(k), 64)).collect(), ret, variadica: false, no_vuelve: self.no_vuelve(d), modifica: None, limpia: 0, sucia: false })
     }
     pub(crate) fn no_vuelve(&self, d: u64) -> bool {
         self.datos.funciones.get(&d).is_some_and(|f| SIN_VUELTA.contains(&f.nombre.as_str()))

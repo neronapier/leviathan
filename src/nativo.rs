@@ -108,7 +108,7 @@ fn firma(p: &Prototipo, conv: &Convenio, limpia: bool) -> Option<Firma> {
         c => Ret::Entero(if ancho(c)? == 64 { 64 } else { 32 }),
     };
     let limpia = if limpia && !p.variadica { pila - conv.pila0 } else { 0 };
-    Some(Firma { nombre: p.nombre.into(), params, ret, variadica: p.variadica, no_vuelve: p.no_retorna, modifica: None, limpia })
+    Some(Firma { nombre: p.nombre.into(), params, ret, variadica: p.variadica, no_vuelve: p.no_retorna, modifica: None, limpia, sucia: conv.ptr == 64 && ret == Ret::Entero(32) })
 }
 /// En Windows de 32 bits las bibliotecas del sistema usan stdcall y las de C, cdecl.
 fn es_stdcall(bin: &Binario, i: &lev_binario::Importacion) -> bool {
@@ -135,7 +135,7 @@ impl Prog {
             let n = lev_binario::nombres::sin_adorno(&i.original, bin.formato, bin.arquitectura);
             let mut f = prototipos::buscar(n, plataforma).and_then(|p| firma(&p, conv, es_stdcall(&bin, i)));
             if f.is_none() && prototipos::no_retorna(&i.original, plataforma) {
-                f = Some(Firma { nombre: n.into(), params: vec![], ret: Ret::Nada, variadica: false, no_vuelve: true, modifica: None, limpia: 0 });
+                f = Some(Firma { nombre: n.into(), params: vec![], ret: Ret::Nada, variadica: false, no_vuelve: true, modifica: None, limpia: 0, sucia: false });
             }
             f
         }).collect();

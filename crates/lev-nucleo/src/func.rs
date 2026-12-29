@@ -41,8 +41,14 @@ pub struct Firma {
     pub modifica: Option<Regs>,
     /// Bytes de argumentos que retira de la pila al volver (stdcall y parecidos).
     pub limpia: i64,
+    /// Devuelve 32 bits y no se sabe qué deja en la mitad alta del registro de 64.
+    pub sucia: bool,
 }
 
+/// ¿Deja esta llamada sin definir la mitad alta de su resultado? Las reglas de llamada no dicen qué hay ahí tras un `int`.
+fn es_sucia(conv: &Convenio, a: &Objetivo, f: Option<&Firma>) -> bool {
+    conv.ptr == 64 && f.is_some_and(|f| f.ret == Ret::Entero(32) && (f.sucia || matches!(a, Objetivo::Importada(_))))
+}
 /// Compatibilidad: registros de argumentos enteros en x86-64.
 pub fn enteros(win: bool) -> &'static [Reg] {
     if win { crate::convenio::WIN64.enteros } else { crate::convenio::SYSV.enteros }
@@ -172,6 +178,8 @@ pub struct Func {
     destinos: FxHashMap<u64, Objetivo>,
     /// Resultados de llamadas que, según su firma, no significan nada.
     restos: FxHashSet<u32>,
+    /// La mitad alta de lo que devuelve es, por algún camino, una de esas.
+    pub sucia: bool,
     /// Los de coma flotante entre ellos: pasados tal cual a otra función no son un argumento.
     no_devueltos: FxHashSet<u32>,
     /// XMM0 tras llamar a quien no se conoce: un resto si solo se deja pasar, un resultado si se calcula con él.
@@ -379,6 +387,7 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
                 }
                 f.dudas.insert("Go: llama a una rutina que no sigue ningún convenio conocido".into());
             }
+            f.contradice_mitad();
             f.conservados(e, &tablas);
             return Ok(f);
         }
@@ -595,7 +604,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -834,6 +843,8 @@ impl Constructor<'_> {
         let flot: Vec<Id> = conv.flotantes.iter().map(|r| self.lee(*r)).collect();
         let al = self.lee(conv.ent);
         let ((t, v), (tf, vf), (ts, vs)) = (self.f.g.tmp(64), self.f.g.tmp(64), self.f.g.tmp(64));
+        // Un `int` deja sin definir la mitad alta: el valor llega entero, y a quien la use se le nota.
+        let sucia = es_sucia(conv, &a, firma.as_ref());
         let no_vuelve = firma.as_ref().is_some_and(|f| f.no_vuelve);
         let limpia = self.f.retira.get(&dir).copied().unwrap_or_else(|| firma.as_ref().map_or(0, |f| f.limpia));
         let todos = Regs::de(conv.volatiles);
@@ -883,8 +894,8 @@ impl Constructor<'_> {
                 continue;
             }
             let i = if r == conv.ent {
-                // Un resultado de 32 bits llega con la mitad alta a cero.
-                if mitad || ret == Ret::Entero(32) { corto(g, v) } else { v }
+                // Un resultado de 32 bits llega con la mitad alta a cero, si es la función quien la pone.
+                if mitad || ret == Ret::Entero(32) && !sucia { corto(g, v) } else { v }
             } else if Some(r) == conv.flot {
                 if ret == Ret::Flotante(32) { corto(g, vf) } else { vf }
             } else if r == segundo && r != conv.seg && (ret == Ret::ParFlot || vx.is_some()) {
@@ -2377,7 +2388,10 @@ impl Func {
         } else if exigido == Some(Ret::Par) && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
             if mitad { Ret::Entero(64) } else { Ret::Par }
         } else if en || matches!(exigido, Some(Ret::Entero(_))) && rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) {
-            Ret::Entero(if mitad || rs.iter().all(|x| corto(self, x.0)) { 32 } else { 64 })
+            // Con que en un camino la mitad alta sea lo que dejó un `int`, quien llama no puede contar con ella.
+            let sucios = self.sucios();
+            self.sucia = !mitad && rs.iter().any(|x| self.alto_sucio(x.0, &sucios));
+            Ret::Entero(if mitad || self.sucia || rs.iter().all(|x| corto(self, x.0)) { 32 } else { 64 })
         } else {
             Ret::Nada
         };
@@ -2404,6 +2418,41 @@ impl Func {
                 };
                 self.b[b].fin = FinB::Retorna { ent, flot, seg, a: z, st: [z; 3], mas: vec![] };
             }
+        }
+    }
+    /// Resultados de 32 bits cuya mitad alta no pone nadie, y la llamada que los da. Se miran las firmas ya definitivas:
+    /// a quién se llama puede haberse sabido después de construir la función.
+    fn sucios(&self) -> FxHashMap<u32, u64> {
+        self.b.iter().flat_map(|b| &b.ef).filter_map(|(d, e)| match e { Ef::Llamar { t, a, firma, .. } if es_sucia(self.conv, a, firma.as_ref()) => Some((*t, *d)), _ => None }).collect()
+    }
+    /// ¿Depende algún bit de la mitad alta de este valor de 64 de lo que una llamada dejó sin definir?
+    fn alto_sucio(&self, i: Id, sucios: &FxHashMap<u32, u64>) -> bool {
+        let (mut pend, mut visto) = (vec![i], FxHashSet::default());
+        while let Some(i) = pend.pop() {
+            if self.g.w(i) != 64 || !visto.insert(i) {
+                continue;
+            }
+            match self.g.n(i) {
+                Nodo::Tmp(t) => if sucios.contains_key(&t) { return true },
+                Nodo::Phi(p) => pend.extend(&self.phis[&p].args),
+                Nodo::Un(U::Zext | U::Sext, _) => {}
+                Nodo::Bin(B::And, _, k) if self.g.constante(k).is_some_and(|k| k <= u32::MAX as u64) => {}
+                Nodo::Si(_, a, b) => pend.extend([a, b]),
+                n => pend.extend(hijos(n)),
+            }
+        }
+        false
+    }
+    /// Quien usa la mitad alta de un `int` contradice la firma de la función que lo devolvió.
+    fn contradice_mitad(&mut self) {
+        let sucios = self.sucios();
+        if sucios.is_empty() {
+            return;
+        }
+        let pide = self.demanda();
+        let d = pide.iter().filter(|(_, n)| **n > 32).filter_map(|(i, _)| match self.g.n(*i) { Nodo::Tmp(t) => sucios.get(&t), _ => None }).min();
+        if let Some(d) = d {
+            self.dudas.insert(format!("usa los 64 bits del resultado de la llamada de 0x{d:x}, que solo devuelve 32"));
         }
     }
     fn tras_recorte(&self, i: Id) -> Nodo {
@@ -2642,7 +2691,7 @@ impl Func {
         }
         let vuelve = self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { .. } | FinB::Indirecto { .. }));
         let llama = self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { .. }));
-        Firma { nombre, params, ret: self.ret, variadica, no_vuelve: !vuelve && llama, modifica: Some(self.modifica), limpia: self.limpia }
+        Firma { nombre, params, ret: self.ret, variadica, no_vuelve: !vuelve && llama, modifica: Some(self.modifica), limpia: self.limpia, sucia: self.sucia }
     }
     /// Registros y posiciones de pila de entrada que la función usa como parámetros.
     pub fn parametros(&self) -> Vec<(Lugar, u8)> {
