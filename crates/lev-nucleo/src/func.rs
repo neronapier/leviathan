@@ -3104,7 +3104,9 @@ impl Func {
                 }
             }
         }
-        base.is_none_or(|c| !indice && c < 0x1_0000)
+        // Las de ARM de 32 bits van en el propio código, detrás del salto, y las de TBB tienen entradas de un byte.
+        let propia = |c: u64| self.conv.arq == Arq::Arm32 && c > self.dir && c - self.dir < 0x1_0000;
+        base.is_none_or(|c| !indice && c < 0x1_0000 && !propia(c))
     }
     fn solo_depende(&self, g: Id, x: Id, _: &FxHashMap<u32, (Id, u8)>, ks: &mut Vec<u64>) -> bool {
         let mut pend = vec![g];
