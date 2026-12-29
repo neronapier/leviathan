@@ -9,6 +9,7 @@ use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}}
 
 const FUENTE: &str = include_str!("comun/propio.c");
 const SOLAPES: &str = include_str!("comun/solapes.c");
+const DIVISION: &str = include_str!("comun/division.c");
 /// Mutantes que se prueban por función. Se sabe que escapa leer un elemento antes o después de una tabla (`busca`): solo se
 /// nota si ese vecino vale lo que se busca, y las lecturas que hace solo el C no se siguen.
 const MUTANTES: usize = 24;
@@ -142,6 +143,12 @@ fn ppc64() {
 #[test]
 fn ppc64le() {
     comprueba(&[&["--target=powerpc64le-linux-gnu"], &TABLAS[..]].concat(), &[&COMUNES[..], &F0, &["hash"]].concat());
+}
+/// Todas las alteraciones de unas divisiones y multiplicaciones fundidas: en ARM64, el mínimo entre -1 no da trampa, y al
+/// azar no sale nunca.
+#[test]
+fn division_arm64() {
+    comprueba_con(DIVISION, usize::MAX, &["--target=aarch64-linux-gnu"], &["_start"]);
 }
 /// Todas las alteraciones de unos bucles que copian entre punteros que pueden solaparse, uno a uno o por bloques. Los que
 /// desenrolla LLVM se quedan en N1 en algunas: su resto de vueltas no llega a probarse en la frontera.

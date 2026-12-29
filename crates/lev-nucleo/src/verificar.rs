@@ -1492,9 +1492,8 @@ impl<'c, 'a> Original<'c, 'a> {
                             Op::Fma(x, y, z) => {
                                 let (x, y, z) = (e(x), e(y), e(z));
                                 let v = emular::fma(x.1, y.1, z.1, w);
-                                // Para proponer entradas basta seguirla como un producto y una suma. En x86 y ARM64 cambiaría las
-                                // entradas que se prueban y con ellas los resultados ya medidos.
-                                if x.0 | y.0 | z.0 == 0 || matches!(conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) {
+                                // Para proponer entradas basta seguirla como un producto y una suma.
+                                if x.0 | y.0 | z.0 == 0 {
                                     (v, 0)
                                 } else {
                                     let p = emular::bin(B::FMul, x.1, y.1, w);
@@ -2556,9 +2555,8 @@ impl Busca {
         }
         let mut veces: FxHashMap<u32, u32> = FxHashMap::default();
         let camino = std::mem::take(&mut o.camino);
-        // También la última vuelta de cada bucle: el último elemento de una tabla solo se ve ahí. En x86 y ARM64 cambiaría
-        // las entradas que se prueban y con ellas los resultados ya medidos.
-        let ultimas: FxHashMap<u32, usize> = if matches!(o.cx.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) { FxHashMap::default() } else { camino.iter().enumerate().map(|(i, p)| (p.sitio, i)).collect() };
+        // También la última vuelta de cada bucle: el último elemento de una tabla solo se ve ahí.
+        let ultimas: FxHashMap<u32, usize> = camino.iter().enumerate().map(|(i, p)| (p.sitio, i)).collect();
         for (i, p) in camino.iter().enumerate() {
             let n = veces.entry(p.sitio).or_default();
             *n += 1;
@@ -2715,26 +2713,23 @@ impl Busca {
                 self.fronteras(e, o, s, &[(k, op, a, b, n.wa)], &previas, valida);
             }
         }
-        // Dos igualdades a la vez, como el mínimo entre -1 en una división: al azar no coinciden nunca. En ARM64
-        // también hace falta, pero cambia las entradas que se prueban y con ellas los resultados ya medidos.
-        if !matches!(o.cx.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) {
-            let mut veces: FxHashMap<u32, u32> = FxHashMap::default();
-            for k in 1..o.or.n.len() {
-                let n = o.or.n[k];
-                let So::Bin(B::And, a, b) = n.op else { continue };
-                if n.w != 1 || ![a, b].iter().all(|x| matches!(o.or.n[x.0 as usize].op, So::Bin(B::Eq, ..)) && x.0 != 0) {
-                    continue;
-                }
-                let s = o.sitio(n.de.0, n.de.1, 9);
-                if valida && n.v == 1 {
-                    o.sitios[s as usize].visto |= 1;
-                }
-                let c = veces.entry(s).or_default();
-                *c += 1;
-                if *c <= 2 && o.sitios[s as usize].visto & 1 == 0 && self.cabe((s, 0), 12) {
-                    let x = o.or.alcanzar(k as u32, 1, &previas, &mut self.azar, 16);
-                    self.proponer(1, (s, 0), e, &x);
-                }
+        // Dos igualdades a la vez, como el mínimo entre -1 en una división: al azar no coinciden nunca.
+        let mut veces: FxHashMap<u32, u32> = FxHashMap::default();
+        for k in 1..o.or.n.len() {
+            let n = o.or.n[k];
+            let So::Bin(B::And, a, b) = n.op else { continue };
+            if n.w != 1 || ![a, b].iter().all(|x| matches!(o.or.n[x.0 as usize].op, So::Bin(B::Eq, ..)) && x.0 != 0) {
+                continue;
+            }
+            let s = o.sitio(n.de.0, n.de.1, 9);
+            if valida && n.v == 1 {
+                o.sitios[s as usize].visto |= 1;
+            }
+            let c = veces.entry(s).or_default();
+            *c += 1;
+            if *c <= 2 && o.sitios[s as usize].visto & 1 == 0 && self.cabe((s, 0), 12) {
+                let x = o.or.alcanzar(k as u32, 1, &previas, &mut self.azar, 16);
+                self.proponer(1, (s, 0), e, &x);
             }
         }
         // Divisiones por constante hechas multiplicando: dividendos en los que el cociente está a punto de cambiar.
