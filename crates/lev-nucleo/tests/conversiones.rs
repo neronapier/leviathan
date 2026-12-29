@@ -206,3 +206,21 @@ fn un_int_devuelto_y_guardado_en_64_bits() {
     let r = comparar(&p, BASE, &f, &c, 200);
     assert!(r.dif.is_none(), "{:?}\n{}", r.dif, c.escribir());
 }
+/// El original mira un bit de lo que devuelve la llamada; `_Bool r = f()` guardaría si es distinto de cero.
+#[test]
+fn un_bit_del_resultado_no_es_si_es_distinto_de_cero() {
+    let (p, f, c) = monta(vec![], |a| {
+        let mut no = a.create_label();
+        a.sub(rsp, 8).unwrap();
+        a.call(INTERNA).unwrap();
+        a.add(rsp, 8).unwrap();
+        a.bt(eax, 0).unwrap();
+        a.jnc(no).unwrap();
+        a.mov(eax, 7).unwrap();
+        a.ret().unwrap();
+        a.set_label(&mut no).unwrap();
+        a.mov(eax, 9).unwrap();
+        a.ret().unwrap();
+    });
+    assert!(n2(&p, &f, &c), "{:?}\n{}", comparar(&p, BASE, &f, &c, 400).dif, c.escribir());
+}

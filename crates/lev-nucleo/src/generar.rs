@@ -343,7 +343,8 @@ impl Gen<'_> {
                         }
                         None => {
                             let flot = f.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { flot, .. } if flot == t));
-                            let ty = self.tipo_hoja(u, flot, 64);
+                            // En un `_Bool`, C guardaría si el resultado es distinto de cero, no el bit que mira el original.
+                            let ty = match self.tipo_hoja(u, flot, 64) { Ty::Bool => Ty::N(8), t => t };
                             // Las dos mitades de un resultado doble comparten nombre.
                             let doble = f.b.iter().flat_map(|b| &b.ef).find_map(|e| match e.1 { Ef::Llamar { t: x, seg, .. } if x == t || seg == t => Some((x, seg)), _ => None });
                             let usado = |x: u32| us.contains_key(&Nodo::Tmp(x));
