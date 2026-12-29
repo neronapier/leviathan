@@ -40,6 +40,7 @@ pub(crate) struct Comun {
     pub(crate) importadas: Vec<String>,
     pub(crate) cadenas: FxHashMap<u64, usize>,
     canario: Option<Canario>,
+    exportadas: FxHashSet<u64>,
     /// Lo que se sabe de un programa de Go; `None` en los demás.
     pub(crate) go: Option<crate::go::Programa>,
 }
@@ -307,6 +308,7 @@ impl Comun {
             bin.importaciones.iter().find(|i| i.original == N).and_then(|i| i.ranura).map(Canario::Ranura)
                 .or_else(|| bin.simbolos.iter().find(|s| s.original == N && !s.es_funcion).map(|s| Canario::Dato(s.dir)))
         };
+        let exportadas = bin.simbolos.iter().filter(|s| s.exportado && s.es_funcion).map(|s| s.dir).collect();
         Comun {
             ranuras: indice(|i| i.ranura),
             trampolines,
@@ -315,6 +317,7 @@ impl Comun {
             importadas,
             cadenas: bin.cadenas.iter().enumerate().filter(|c| c.1.clase == ClaseCadena::C).map(|(k, c)| (c.dir, k)).collect(),
             canario,
+            exportadas,
             bin,
             go,
         }
@@ -399,6 +402,9 @@ impl Entorno for Prog {
         let r = self.exigido(d);
         self.anota(Consulta::Exigido(d), || codifica(1, &r));
         r
+    }
+    fn exportada(&self, d: u64) -> bool {
+        self.exportadas.contains(&d)
     }
     fn pedida(&self, d: u64) -> Option<Pedida> {
         if self.sin == Some(d) { return None }
