@@ -436,6 +436,13 @@ fn identificar_(archivos: &[PathBuf]) -> Result<Dicho, Fin> {
     let (mut t, mut v, mut mal) = (String::new(), vec![], 0);
     for a in archivos {
         let _ = writeln!(t, "{}", a.display());
+        // Los contenedores de Unreal pueden ocupar más que la memoria y se entienden con los de al lado.
+        if let Some(c) = lev_juegos::unreal::suelto::reconocer(a) {
+            let f = ficha::de_contenedor(c);
+            let _ = writeln!(t, "{f}\n");
+            v.push(json!({ "archivo": a, "bytes": std::fs::metadata(a).map_or(0, |m| m.len()), "clase": identificar::Clase::Desconocido, "ficha": f }));
+            continue;
+        }
         let r = if a.is_dir() { Err("es una carpeta: se abre entera con «decompilar»".to_string()) } else { persistencia::admite(a).map_err(|e| format!("{e:#}")).and_then(|()| std::fs::read(a).map_err(|e| format!("no se pudo leer: {e}"))) };
         match r.and_then(|b| std::panic::catch_unwind(|| (ficha::analizar(&b), identificar::identificar_bytes(&b).clase, b.len())).map_err(|_| "fallo interno al identificarlo".into())) {
             Ok((f, clase, n)) => {
