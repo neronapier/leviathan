@@ -1,4 +1,6 @@
 //! Recorre la ventana sin pantalla. Con LEVIATHAN_CAPTURAS=carpeta guarda imágenes para revisarla.
+#[path = "comun/fingida.rs"]
+mod fingida;
 use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
 use leviathan::gui::{tema, App};
 use std::path::{Path, PathBuf};
@@ -787,4 +789,127 @@ fn soltar_y_exportar() {
     assert_eq!((h.state().error(), std::fs::read_dir(&destino).unwrap().count()), (None, antes));
     exporta(&mut h, Some(c.join("dentro_de_un_archivo")));
     assert!(h.state().error().is_some_and(|e| e.starts_with("No se pudo exportar a")), "{:?}", h.state().error());
+}
+
+/// Pedir propuestas, verlas, aceptar unas y rechazar otras, cancelar y que el proceso falle: nada cambia sin aceptarlo.
+#[test]
+fn propuestas_de_la_ia() {
+    use eframe::egui::{Key, Modifiers as M, Theme};
+    use leviathan::gui::Pedido;
+    use std::sync::{Arc, Mutex};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let exe = d.path().join("cuentas");
+    assert!(std::process::Command::new("gcc").args(["-O1", "-w", "-s", "-o"]).arg(&exe).arg(capturable("tests/persistencia/cuentas.c")).arg("-lm").status().expect("hace falta gcc").success());
+    let motor = fingida::motor(d.path());
+    let respuesta = Arc::new(Mutex::new(fingida::modelo(d.path(), "buena")));
+    let mut h = ventana(d.path().join("datos"), [1440.0, 900.0]);
+    let (r, carpeta) = (respuesta.clone(), d.path().to_path_buf());
+    let app = std::mem::replace(h.state_mut(), App::nueva(d.path().join("nada")));
+    *h.state_mut() = app.con_motor(motor).con_rutas(move |x| Some(match x { Pedido::Modelo => r.lock().unwrap().clone(), _ => carpeta.clone() }));
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(exe, &ctx);
+    esperar(&mut h);
+    let texto = |h: &Harness<App>| h.state().codigo_visto();
+    let hasta = |h: &mut Harness<App>, que: &str, f: &dyn Fn(&Harness<App>) -> bool| {
+        for _ in 0..600 {
+            h.step();
+            if f(h) { h.run_steps(3); return }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("no llega: {que}; error: {:?}", h.state().error());
+    };
+    let original = texto(&h);
+    // Sin modelo no se pide nada: se explica y se puede elegir o descargar.
+    h.key_press(Key::P);
+    h.run_steps(3);
+    assert!(!h.state().ia_trabajando());
+    h.get_by_label_contains("nada del programa sale de él");
+    capturar(&mut h, "ia_sin_modelo");
+    h.get_by_label("Descargar uno…").click();
+    h.run_steps(3);
+    h.get_by_label_contains("5.0 GB, de Autor, licencia Apache-2.0");
+    capturar(&mut h, "ia_descargar");
+    h.get_by_label("Descargar Uno en…").click();
+    h.run_steps(2);
+    hasta(&mut h, "la descarga", &|h| h.query_by_label("Pedir para esta función").is_some());
+    assert!(d.path().join("uno.gguf").is_file());
+    // Una función: se propone, y el código sigue como estaba.
+    h.get_by_label("Pedir para esta función").click();
+    h.run_steps(1);
+    hasta(&mut h, "la primera función", &|h| !h.state().ia_trabajando());
+    assert_eq!(h.state().error(), None);
+    let n = h.state().propuestas();
+    assert!(n > 1, "{n}");
+    assert_eq!(texto(&h), original);
+    capturar(&mut h, "ia_propuestas");
+    // Aceptar una con el ratón; rechazar otra con el teclado.
+    let botones = |h: &Harness<App>, que: &str| h.query_all_by_label_contains(que).filter_map(|b| b.accesskit_node().label()).filter(|t| t.starts_with(&format!("{que} nombre_"))).collect::<Vec<_>>();
+    let primero = botones(&h, "Aceptar")[0].clone();
+    h.get_by_label(&primero).click();
+    h.run_steps(2);
+    esperar(&mut h);
+    assert!(texto(&h).contains(primero.trim_start_matches("Aceptar ")), "{primero}\n{}", texto(&h));
+    assert_eq!(h.state().propuestas(), n - 1);
+    let codigo = texto(&h);
+    h.query_all_by_label_contains("Propuesta de la IA. ").next().unwrap().focus();
+    h.run_steps(2);
+    h.key_press(Key::ArrowDown);
+    h.run_steps(2);
+    capturar(&mut h, "ia_teclado");
+    h.key_press(Key::Delete);
+    h.run_steps(3);
+    assert_eq!((h.state().propuestas(), texto(&h)), (n - 2, codigo));
+    // Todas, en grupo.
+    h.get_by_label("Pedir para todas").click();
+    h.run_steps(1);
+    hasta(&mut h, "todas", &|h| !h.state().ia_trabajando());
+    assert_eq!(h.state().error(), None);
+    capturar(&mut h, "ia_todas");
+    ctx.set_theme(Theme::Light);
+    h.run_steps(3);
+    capturar(&mut h, "ia_claro");
+    ctx.set_theme(Theme::Dark);
+    h.set_size([960.0, 600.0].into());
+    h.run_steps(4);
+    capturar(&mut h, "ia_pequena");
+    let m = h.state().propuestas();
+    assert!(m > 10);
+    h.get_by_label(&format!("Aceptar las {m}")).click();
+    h.run_steps(2);
+    esperar(&mut h);
+    assert_eq!((h.state().propuestas(), h.state().error()), (0, None));
+    capturar(&mut h, "ia_aceptadas");
+    // Con un modelo lento se cancela, y lo que hay se conserva.
+    let cambia = |h: &mut Harness<App>, modo: &str| {
+        *respuesta.lock().unwrap() = fingida::modelo(d.path(), modo);
+        h.get_by_label("Modelo e idioma de los nombres").click();
+        h.run_steps(3);
+        h.get_by_label("Elegir otro modelo…").click();
+        h.run_steps(2);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        h.run_steps(3);
+    };
+    let antes = texto(&h);
+    cambia(&mut h, "lenta");
+    h.key_press(Key::P);
+    h.run_steps(2);
+    assert!(h.state().ia_trabajando(), "{:?}", h.state().error());
+    capturar(&mut h, "ia_trabajando");
+    h.get_by_label("Cancelar").click();
+    h.run_steps(1);
+    hasta(&mut h, "la cancelación", &|h| !h.state().ia_trabajando());
+    assert_eq!((h.state().error(), texto(&h)), (None, antes.clone()));
+    // Si el proceso falla se dice, y todo sigue.
+    for modo in ["muere", "no_arranca", "basura"] {
+        cambia(&mut h, modo);
+        h.key_press(Key::P);
+        h.run_steps(1);
+        hasta(&mut h, modo, &|h| !h.state().ia_trabajando());
+        assert!(h.state().error().is_some_and(|e| e.contains("La IA no ha podido")), "{modo}: {:?}", h.state().error());
+        assert_eq!(texto(&h), antes);
+    }
+    capturar(&mut h, "ia_error");
+    h.key_press_modifiers(M::COMMAND, Key::Num4);
+    h.run_steps(3);
 }

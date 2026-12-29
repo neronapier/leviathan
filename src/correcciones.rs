@@ -75,8 +75,15 @@ pub struct DePrograma {
     pub estructuras: BTreeMap<String, DeEstructura>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub tipos_de_datos: BTreeMap<String, DeDato>,
+    /// Los nombres que propuso una IA y el usuario aceptó: identidad (de un campo, con `+` y su desplazamiento) -> modelo.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub ia: BTreeMap<String, String>,
 }
 impl DePrograma {
+    /// Con qué identidad se corrige ese tipo: la de entonces si ya se corrigió.
+    pub fn clave_de(&self, p: &Programa, t: &lev_proyecto::Tipo) -> Option<String> {
+        self.tipos.keys().find(|k| ancla(k).and_then(|a| a.buscar(&p.tipos)).is_some_and(|k| p.tipos[k].nombre == t.nombre)).cloned().or_else(|| Ancla::de(t).map(|a| id_tipo(&a)))
+    }
     /// Qué cita esa identidad de tipo, además de su propia definición.
     fn citan(&self, id: &str) -> Option<String> {
         let en = |m: &BTreeMap<String, String>| m.values().any(|x| x == id);
@@ -151,6 +158,11 @@ impl Correcciones {
         for p in self.programas.values_mut() {
             p.funciones.retain(|_, f| f.nombre.is_some() || f.firma.is_some());
             p.tipos.retain(|_, t| t.nombre.is_some() || !t.campos.is_empty());
+            let (f, t) = (&p.funciones, &p.tipos);
+            p.ia.retain(|id, _| match id.rsplit_once('+') {
+                Some((t2, d)) => t.get(t2).is_some_and(|x| x.campos.contains_key(d)),
+                None => f.get(id).is_some_and(|x| x.nombre.is_some()),
+            });
         }
         self.programas.retain(|_, p| *p != DePrograma::default());
         self.gestionados.retain(|_, p| !p.is_empty());
@@ -178,8 +190,14 @@ impl Correcciones {
             libre(p, n)?;
         }
         self.mia(p).funciones.entry(id_funcion(d)).or_default().nombre = (!n.is_empty()).then(|| n.to_string());
+        self.mia(p).ia.remove(&id_funcion(d));
         self.limpiar();
         Ok(())
+    }
+    /// El nombre que se acaba de poner ahí lo propuso una IA. Si el usuario pone otro, deja de ser suyo.
+    pub fn de_ia(&mut self, huella: &str, id: &str, modelo: &str) {
+        if let Some(p) = self.programas.get_mut(huella) { p.ia.insert(id.into(), modelo.into()); }
+        self.limpiar();
     }
     pub fn nombrar_dato(&mut self, p: &Programa, d: u64, n: &str) -> Result<(), String> {
         if !p.globales.iter().any(|g| g.dir == d) { return Err("Ahí no hay ningún dato con nombre.".into()) }
@@ -208,9 +226,11 @@ impl Correcciones {
         }
         // Si ya se corrigió, con la misma identidad que entonces.
         let mia = self.mia(p);
-        let clave = mia.tipos.keys().find(|k| ancla(k).and_then(|a| a.buscar(&p.tipos)).is_some_and(|k| p.tipos[k].nombre == tipo)).cloned()
-            .or_else(|| Ancla::de(t).map(|a| id_tipo(&a))).ok_or_else(|| format!("{tipo} solo se ve dentro de una función: no tiene una identidad que se conserve."))?;
+        let clave = mia.clave_de(p, t).ok_or_else(|| format!("{tipo} solo se ve dentro de una función: no tiene una identidad que se conserve."))?;
+        if let Some(d) = campo { mia.ia.remove(&format!("{clave}+{d:x}")); }
         let c = mia.tipos.entry(clave).or_default();
+        // También los que se acaban de poner, que el programa aún no lleva.
+        if let Some(d) = campo && !n.is_empty() && c.campos.iter().any(|(k, x)| x == n && *k != format!("{d:x}")) { return Err(format!("{tipo} ya tiene un campo que se llama {n}.")) }
         match campo {
             None => c.nombre = (!n.is_empty()).then(|| n.to_string()),
             Some(d) if n.is_empty() => { c.campos.remove(&format!("{d:x}")); }
@@ -572,6 +592,8 @@ pub fn definicion(t: &lev_proyecto::Tipo, todos: &[lev_proyecto::Tipo]) -> Strin
 #[derive(Default)]
 pub struct Aplicables {
     pub nombres: BTreeMap<u64, String>,
+    /// Los que propuso una IA.
+    pub ia: FxHashSet<u64>,
     pub datos: BTreeMap<u64, String>,
     pub firmas: BTreeMap<u64, (Prototipo, Pedida)>,
     pub tipos: CorreccionTipos,
@@ -580,7 +602,7 @@ pub struct Aplicables {
 }
 impl Aplicables {
     pub fn nuevo(c: &DePrograma, conv: &Convenio, largo: u8, es_funcion: impl Fn(u64) -> bool) -> Self {
-        let mut r = Self::default();
+        let mut r = Self { ia: c.ia.keys().filter_map(|id| dir(id, "f@")).collect(), ..Default::default() };
         for (id, f) in &c.funciones {
             let Some(d) = dir(id, "f@").filter(|d| es_funcion(*d)) else { continue };
             // El archivo se puede editar a mano: todo se vuelve a comprobar.
@@ -659,7 +681,7 @@ pub fn nombrar(p: &mut Programa, inf: &mut [Informe], a: &Aplicables, params: &B
             i.correcciones.push(format!("el nombre {n} no se aplica: el que tiene lo usan desde fuera"));
             continue;
         }
-        i.correcciones.push(format!("nombre puesto por el usuario: {n}"));
+        i.correcciones.push(if a.ia.contains(&f.dir) { format!("nombre propuesto por la IA y aceptado por el usuario: {n}") } else { format!("nombre puesto por el usuario: {n}") });
         if *n != f.id { nuevos.push((f.id.clone(), f.dir, n)) }
     }
     nuevos.extend(p.globales.iter().filter_map(|g| Some((g.nombre.clone(), g.dir, datos.get(&g.dir)?))));

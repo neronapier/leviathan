@@ -1,2 +1,5 @@
 /target/
 **/target/
+
+# Ruta de compilación propia de cada equipo.
+/.cargo/config.toml

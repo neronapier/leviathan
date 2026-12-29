@@ -2450,6 +2450,7 @@ dependencies = [
  "egui-phosphor",
  "egui_kittest",
  "fontique",
+ "gimli",
  "goblin",
  "iced-x86",
  "image",
