@@ -4,7 +4,7 @@
 //! aplica sin que se acepte.
 use super::paneles::{cuantos, lista, vacio};
 use super::{tema, App, Detalle, Dialogo};
-use crate::ia::{self, contraste::Hechos, proceso::{self, Ajustes, Fallo}, Clase, DeFuncion, Encargo, Idioma, Propuestas, Suceso};
+use crate::ia::{self, contraste::Hechos, proceso::{self, Ajustes, Fallo}, Clase, DeFuncion, Encargo, Idioma, Propuestas, Razona, Suceso};
 use eframe::egui::{self, text::LayoutJob, Align, Button, Frame, Key, Layout, Rect, RichText, Sense, Ui, Vec2};
 use egui_phosphor::regular as ic;
 use std::collections::HashMap;
@@ -129,7 +129,8 @@ impl App {
         let idioma = if self.pref.ia_espanol { Idioma::Espanol } else { Idioma::Ingles };
         let cuales = if todas { ia::orden(p, &(0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect::<Vec<_>>()) } else { self.funcion.into_iter().collect() };
         let h = Hechos::de(v, &cuales);
-        let encargos: Vec<Encargo> = cuales.into_iter().filter_map(|i| ia::encargo(v, &h, i, idioma)).collect();
+        let razona = self.pref.ia_razona.nivel(!todas);
+        let encargos: Vec<Encargo> = cuales.into_iter().filter_map(|i| ia::encargo(v, &h, i, idioma, razona.clone())).collect();
         if encargos.is_empty() {
             self.error = Some(if todas { "Todas las funciones con código tienen ya nombre." } else { "Esta función no se pudo decompilar: no hay código que leer." }.into());
             return;
@@ -337,8 +338,12 @@ impl App {
             for (es, t) in [(false, "Nombres en inglés"), (true, "Nombres en español")] {
                 if ui.radio(self.pref.ia_espanol == es, t).clicked() { self.pref.ia_espanol = es; self.guardar_pref(); ui.close() }
             }
-        }).response.on_hover_text("Modelo e idioma de los nombres");
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Modelo e idioma de los nombres"));
+            ui.separator();
+            for (r, t, a) in [(Razona::Segun, "Razonar más con una función sola", "Con todas, razona poco"), (Razona::Poco, "Razonar poco siempre", "Lo más rápido"), (Razona::Medio, "Razonar más siempre", "Se equivoca algo menos y tarda el triple")] {
+                if ui.radio(self.pref.ia_razona == r, t).on_hover_text(a).clicked() { self.pref.ia_razona = r; self.guardar_pref(); ui.close() }
+            }
+        }).response.on_hover_text("Opciones de la IA");
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Opciones de la IA"));
     }
 }
 

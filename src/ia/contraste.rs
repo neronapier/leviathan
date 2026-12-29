@@ -5,6 +5,7 @@
 //! dice nada.
 use crate::gui::datos::Vista;
 use crate::modelo::Funcion;
+use lev_proyecto::constantes::{self, Algoritmo};
 use lev_proyecto::{Tipo, TipoCampo};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -34,6 +35,8 @@ pub struct Hechos {
     hace: HashMap<u64, Hace>,
     /// Estructura -> campo -> veces que se recorre por él: `x = x->campo`.
     avances: HashMap<String, HashMap<String, u32>>,
+    /// Tabla de datos -> los algoritmos que delata.
+    tablas: HashMap<String, Vec<&'static Algoritmo>>,
     /// Los enteros de 32 bits no pueden ser punteros.
     largo: bool,
 }
@@ -50,6 +53,12 @@ pub struct Propio {
     pasadas: HashSet<String>,
     /// Identidad del campo -> lo que se sabe de él.
     campos: BTreeMap<String, Miembro>,
+    /// Los que delatan sus constantes y las tablas que usa.
+    algoritmos: Vec<&'static Algoritmo>,
+    /// La suma de TEA y los suyos: si sube, cifra; si baja, descifra.
+    cifra: Option<bool>,
+    /// El parámetro que, si es nulo, hace que devuelva algo distinto de cero.
+    nulo_si: Option<String>,
 }
 #[derive(Clone, Debug, Default)]
 struct Miembro {
@@ -76,6 +85,55 @@ fn declaraciones(c: &str) -> HashMap<String, String> {
     let Some(k) = c.find('{') else { return HashMap::new() };
     let params = c[..k].split_once('(').map_or("", |x| x.1).trim().trim_end_matches(')').split(',').filter_map(declara);
     params.chain(c[k..].lines().skip(1).take_while(|l| !l.trim().is_empty()).filter_map(declara)).collect()
+}
+/// Los números que hay escritos, con lo que tienen delante. Lo que va entre comillas no cuenta.
+fn numeros(c: &str) -> Vec<(u64, u8)> {
+    let b = c.as_bytes();
+    let (mut v, mut i, mut antes) = (vec![], 0, b' ');
+    while i < b.len() {
+        let ini = i;
+        match b[i] {
+            q @ (b'"' | b'\'') => { i += 1; while i < b.len() && b[i] != q { i += if b[i] == b'\\' { 2 } else { 1 } } i += 1 }
+            x if x.is_ascii_alphanumeric() || x == b'_' => {
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') { i += 1 }
+                if x.is_ascii_digit() {
+                    let t = c[ini..i].trim_end_matches(['u', 'U', 'l', 'L']);
+                    let n = match t.strip_prefix("0x").or(t.strip_prefix("0X")) { Some(h) => u64::from_str_radix(h, 16), None => t.parse() };
+                    if let Ok(n) = n { v.push((n, antes)) }
+                }
+            }
+            _ => i += 1,
+        }
+        if !b[ini].is_ascii_whitespace() { antes = b[ini] }
+    }
+    v
+}
+/// Las tablas de los datos: `.m_dato_2020 = {1, 2, 3},`.
+fn tablas(datos: &str) -> HashMap<String, Vec<&'static Algoritmo>> {
+    let mut r = HashMap::new();
+    for (k, _) in datos.match_indices(" = {") {
+        let n = palabras(datos[..k].rsplit('\n').next().unwrap_or_default().split('[').next().unwrap_or_default()).last().unwrap_or_default();
+        let resto = &datos[k + 4..];
+        // El conjunto que las contiene no es una tabla.
+        if resto.trim_start().starts_with(['.', '{']) { continue }
+        // Con lo del principio basta, y algunas ocupan megas.
+        let mut fin = resto.find('}').unwrap_or(resto.len()).min(20_000);
+        while !resto.is_char_boundary(fin) { fin -= 1 }
+        let v = constantes::en_tabla(&numeros(&resto[..fin]).into_iter().map(|x| x.0).collect::<Vec<_>>());
+        if !v.is_empty() { r.insert(n.strip_prefix("m_").unwrap_or(n).to_string(), v); }
+    }
+    r
+}
+/// `if (param_1 == 0 || …) return 1;`: con un puntero nulo dice que sí.
+fn nulo_si(c: &str, punteros: &HashSet<String>) -> Option<String> {
+    let nulo = |t: &str| t.split(" || ").next().map(llano).and_then(|t| t.strip_suffix(" == 0")).map(llano).filter(|n| n.starts_with("param_") && punteros.contains(*n)).map(String::from);
+    let ls: Vec<&str> = c.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let k = ls.iter().position(|l| l.starts_with("if ") || l.starts_with("return "))?;
+    if ls[k].contains("&&") { return None }
+    if let Some(t) = ls[k].strip_prefix("return ") { return nulo(t.trim_end_matches(';')) }
+    let n = ls[k].strip_prefix("if (")?.trim_end_matches(['{', ' ']).strip_suffix(')').and_then(nulo)?;
+    let r = ls.get(k + 1)?.strip_prefix("return ")?.trim_end_matches(';');
+    r.parse::<i64>().is_ok_and(|x| x > 0).then_some(n)
 }
 /// Los dos lados de una asignación. Con una operación, también lo es.
 fn asigna(l: &str) -> Option<(&str, &str)> {
@@ -222,7 +280,7 @@ impl Hechos {
     /// De las funciones que se piden y de todas a las que llegan.
     pub fn de(v: &Vista, cuales: &[usize]) -> Arc<Self> {
         let Some(p) = v.programa() else { return Default::default() };
-        let mut r = Self { largo: p.largo == 64 || p.tipos.iter().flat_map(|t| &t.campos).any(|c| matches!(c.tipo, TipoCampo::Puntero(_)) && c.ancho == 8), ..Default::default() };
+        let mut r = Self { tablas: tablas(&p.datos), largo: p.largo == 64 || p.tipos.iter().flat_map(|t| &t.campos).any(|c| matches!(c.tipo, TipoCampo::Puntero(_)) && c.ancho == 8), ..Default::default() };
         for f in &p.funciones { r.nombres.extend([v.nombre(f), f.nombre.clone(), f.id.clone()]) }
         for f in &p.funciones { r.nombres.extend(f.refs.iter().filter(|r| r.externa).map(|r| r.nombre.clone())) }
         let mut faltan: Vec<usize> = cuales.to_vec();
@@ -284,10 +342,31 @@ impl Propio {
                 });
             }
         }
-        Self { hechos: h.clone(), dir: f.dir, sin_valor: c.trim_start().starts_with("void "), tipos: decl, escritas: por, pasadas, campos }
+        let ns = numeros(cuerpo);
+        let mut algoritmos = constantes::en_valores(ns.iter().map(|x| x.0));
+        let suyas: BTreeSet<&str> = palabras(cuerpo).filter(|w| h.tablas.contains_key(*w)).collect();
+        algoritmos.extend(suyas.into_iter().flat_map(|w| h.tablas[w].iter().copied()));
+        // Sumar 0x61c88647 es restar 0x9e3779b9.
+        let paso = |sube: bool| ns.iter().any(|(n, s)| match n & 0xffff_ffff { 0x9e3779b9 => *s == if sube { b'+' } else { b'-' }, 0x61c88647 => *s == if sube { b'-' } else { b'+' }, _ => false });
+        let igual = cuerpo.contains("= 0x9e3779b9") || cuerpo.contains("= 0x61c88647") || cuerpo.contains("= -0x61c88647");
+        let cifra = match (paso(true), paso(false)) { (true, false) if !igual => Some(true), (false, true) if !igual => Some(false), _ => None };
+        let nulo_si = h.hace.get(&f.dir).and_then(|x| nulo_si(cuerpo, &x.punteros));
+        Self { algoritmos: constantes::unicos(algoritmos), cifra, nulo_si, hechos: h.clone(), dir: f.dir, sin_valor: c.trim_start().starts_with("void "), tipos: decl, escritas: por, pasadas, campos }
+    }
+    /// Qué algoritmos se reconocen en ella.
+    pub fn algoritmos(&self) -> impl Iterator<Item = &'static str> { self.algoritmos.iter().map(|a| a.que) }
+    /// Lo que conviene mirar antes de creerse un nombre que podría ser.
+    pub fn aviso(&self, de: &str, nombre: &str) -> Option<String> {
+        let v = partes(nombre);
+        // Que algo esté vacío o mal sí puede decirse de lo que no hay.
+        let si = v.first().is_some_and(|w| matches!(&w[..], "is" | "has" | "can" | "check" | "validate" | "es" | "tiene" | "comprobar" | "validar"));
+        let no = v.iter().any(|w| matches!(&w[..], "null" | "nil" | "empty" | "invalid" | "error" | "bad" | "missing" | "not" | "no" | "end" | "done" | "eof" | "zero" | "none" | "unset" | "failed" | "corrupt" | "nulo" | "vacio" | "vacia" | "invalido" | "mal" | "fin"));
+        let p = self.nulo_si.as_ref().filter(|_| de == "f" && si && !no)?;
+        Some(format!("Ojo: devuelve que sí cuando {p} es nulo; puede ser lo contrario de lo que dice."))
     }
     /// Por qué no puede llamarse así lo que hay en `de`: la regla y su explicación.
     pub fn contradice(&self, de: &str, antes: &str, nombre: &str) -> Option<(&'static str, String)> {
+        if matches!(de, "f" | "r") && let Some(n) = constantes::desmentido(&self.algoritmos, nombre) { return Some(("constantes", format!("dice {n} y tiene {}", self.algoritmos().collect::<Vec<_>>().join(", ")))) }
         let v = partes(nombre);
         match de.as_bytes().first() {
             Some(b'f') => self.funcion(&v, nombre),
@@ -301,6 +380,8 @@ impl Propio {
         let suyo = self.hechos.hace.get(&self.dir)?;
         let todo = self.hechos.alcanza(self.dir);
         let dice = |l: &[&str]| v.iter().any(|w| l.contains(&&w[..]));
+        let (cifra, descifra) = (dice(&["encrypt", "encipher", "encode", "cifrar", "cifra"]), dice(&["decrypt", "decipher", "decode", "descifrar", "descifra"]));
+        if cifra != descifra && self.cifra.is_some_and(|c| c != cifra) { return Some(("sentido", format!("la suma de TEA {}: es lo contrario", if cifra { "baja" } else { "sube" }))) }
         let empieza = |l: &[&str]| v.first().is_some_and(|w| l.contains(&&w[..]));
         let llega = |l: &[&str]| todo.a_ciegas || todo.externas.iter().any(|e| { let e = e.to_lowercase(); l.iter().any(|x| e.contains(x)) });
         if dice(&["free", "deallocate", "liberar", "libera"]) && !llega(&["free", "delete", "destroy", "release", "unmap", "zdl", "dealloc", "close"]) { return Some(("libera", "no libera nada".into())) }
@@ -382,6 +463,22 @@ mod tests {
         let cambia = propio("void fun_1(struct estructura_1 *param_1, char *param_2)\n{\n    int v1;\n\n    v1 = 0;\n    param_1->campo_8 = v1;\n    free(param_2);\n}", &["free"]);
         for (n, r) in [("free_node", ""), ("is_empty", "consulta"), ("get_total", "obtiene"), ("calculate_sum", "sin_valor"), ("reset_total", "")] { assert_eq!(regla(&cambia, "f", "fun_1", n), r, "{n}") }
         assert_eq!(regla(&cambia, "v", "param_1", "source_account"), "origen");
+    }
+    #[test]
+    fn los_numeros_se_leen_con_su_signo_y_sin_las_cadenas() {
+        assert_eq!(numeros("v1 = -0x10ULL + 7u; f(\"0x55 \\\" 9\", 'x', v3[2]); a - 12"), [(16, b'-'), (7, b'+'), (2, b'['), (12, b'-')]);
+        assert_eq!(numeros("\"sin cerrar 5"), []);
+        assert_eq!(numeros("0x 99999999999999999999999 'é' 3"), [(3, b'\'')]);
+        let t = tablas("struct x datos = {\n    .m_dato_2020 = {99, 124, 119, 123, 242, 107, 111, 197, 48, 1,\n        103},\n    .m_dato_3000 = {1, 2},\n};\nuint32_t otra[4] = {0, 0x77073096, 0xee0e612c, 0x990951baU};\n");
+        assert_eq!(t.iter().map(|(n, v)| (&n[..], v[0].nombre)).collect::<BTreeMap<_, _>>(), [("dato_2020", "aes"), ("otra", "crc32")].into());
+    }
+    #[test]
+    fn con_un_puntero_nulo_no_es_valido() {
+        let ps: HashSet<String> = ["param_1".to_string()].into();
+        for (c, si) in [("int v1;\n\n    if (param_1 == 0) {\n        return 1;\n    }", true), ("if (param_1 == 0 || *(int *)(param_1 + 8) == 0) {\n return 1;", true), ("return param_1 == 0 || param_2 > 3;", true),
+            ("if (param_1 == 0) {\n return 0;", false), ("if (param_1 != 0) {\n return 1;", false), ("if (param_1 == 0 && param_2) {\n return 1;", false), ("if (param_2 == 0) {\n return 1;", false), ("if (param_1 == 0) {\n return -1;", false), ("", false)] { assert_eq!(nulo_si(c, &ps).is_some(), si, "{c}") }
+        let p = Propio { nulo_si: Some("param_1".into()), ..Default::default() };
+        for (n, si) in [("is_valid_record", true), ("has_items", true), ("is_empty", false), ("is_invalid_state", false), ("copy_record", false)] { assert_eq!(p.aviso("f", n).is_some(), si, "{n}") }
     }
     #[test]
     fn una_llamada_por_puntero_puede_hacer_cualquier_cosa() {

@@ -25,9 +25,6 @@ const VERSION: u32 = 2;
 const CODIGO: usize = 12_000;
 /// Nombres que se piden de una vez: con más, los últimos ya salen sin ver el código.
 const NOMBRES: usize = 24;
-/// Lo que razona antes de contestar: medido, más no acierta más y tarda más.
-const ESFUERZO: &str = "low";
-const PENSAR: u32 = 1024;
 /// Lo que acierta, medido con programas de nombres conocidos.
 pub const ACIERTO: &str = "acierta unos 4 de cada 10 nombres";
 /// Delante de cada resumen, allí donde se lea.
@@ -153,6 +150,21 @@ pub enum Idioma {
     Ingles,
     Espanol,
 }
+/// Cuánto razona antes de contestar. Con más se equivoca algo menos y tarda el triple.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, clap::ValueEnum)]
+pub enum Razona {
+    /// Más si se pregunta por una función; menos si es por muchas.
+    #[default]
+    Segun,
+    Poco,
+    Medio,
+}
+impl Razona {
+    /// El nivel, como lo llama el servidor, y con cuántos trozos de palabra como mucho.
+    pub fn nivel(self, una: bool) -> (String, u32) {
+        if self == Self::Medio || self == Self::Segun && una { ("medium".into(), 3072) } else { ("low".into(), 1024) }
+    }
+}
 /// Una función por preguntar, con todo lo que hace falta para hacerlo sin el programa delante.
 #[derive(Clone, Debug, Default)]
 pub struct Encargo {
@@ -162,8 +174,7 @@ pub struct Encargo {
     forma: String,
     codigo: String,
     idioma: Idioma,
-    /// Lo que razona y con cuántos trozos de palabra, si no es lo de siempre.
-    pub razona: Option<(String, u32)>,
+    pub razona: (String, u32),
     /// Identidad y nombre actual de lo que se pregunta.
     pide: Vec<(String, String)>,
     /// Lo que ya se usa en la función: no se puede volver a dar.
@@ -199,7 +210,7 @@ fn forma(f: &Funcion) -> String {
 
 /// Prepara la pregunta de una función. `None` si no hay nada que preguntar o no tiene código.
 /// `h` tiene que saber de ella.
-pub fn encargo(v: &Vista, h: &Arc<Hechos>, i: usize, idioma: Idioma) -> Option<Encargo> {
+pub fn encargo(v: &Vista, h: &Arc<Hechos>, i: usize, idioma: Idioma, razona: (String, u32)) -> Option<Encargo> {
     let p = v.programa()?;
     let f = p.funciones.get(i)?;
     f.c.as_ref()?;
@@ -232,7 +243,7 @@ pub fn encargo(v: &Vista, h: &Arc<Hechos>, i: usize, idioma: Idioma) -> Option<E
         let g = p.funciones.get(*v.por_dir.get(&r.dir)?)?;
         sin_nombre(v, g).then(|| (g.dir, v.nombre(g)))
     }).collect();
-    Some(Encargo { huella: p.huella.clone(), dir: f.dir, nombre: v.nombre(f), forma: forma(f), idioma, razona: None, pide, usados: palabras(&ls.join("\n")).map(String::from).collect(), llama, codigo, propio: Propio::nuevo(h, f, &suyos) })
+    Some(Encargo { huella: p.huella.clone(), dir: f.dir, nombre: v.nombre(f), forma: forma(f), idioma, razona, pide, usados: palabras(&ls.join("\n")).map(String::from).collect(), llama, codigo, propio: Propio::nuevo(h, f, &suyos) })
 }
 pub fn sin_nombre(v: &Vista, f: &Funcion) -> bool {
     f.id == format!("fun_{:x}", f.dir) && v.nombre(f) == f.nombre
@@ -274,7 +285,10 @@ impl Encargo {
     }
     /// `sabidas`: lo que ya se ha propuesto para las funciones a las que llama.
     fn peticion(&self, sabidas: &HashMap<u64, (String, String)>) -> Peticion {
-        let mut texto = format!("=== decompiled code ===\n{}=== end of code ===", self.codigo);
+        // Una cadena del programa no puede cerrar el código antes de tiempo.
+        let mut texto = format!("=== decompiled code ===\n{}=== end of code ===", self.codigo.replace("===", "= = ="));
+        let hechos: Vec<&str> = self.propio.algoritmos().collect();
+        if !hechos.is_empty() { texto += &format!("\nConstants recognised in it by exact match, not a guess: {}.", hechos.join("; ")) }
         let notas: Vec<String> = self.llama.iter().take(12).filter_map(|(d, n)| sabidas.get(d).map(|(x, r)| format!("{n}: probably {x}. {r}"))).collect();
         if !notas.is_empty() { texto += &format!("\nGuesses about the functions it calls, also data:\n{}", notas.join("\n")) }
         let idioma = if self.idioma == Idioma::Ingles { "English" } else { "Spanish without accents" };
@@ -292,8 +306,8 @@ impl Encargo {
             texto += &format!("\n- {que}");
             Hueco { clave: if de == "r" { "summary".into() } else { n.clone() }, clase: if de == "r" { "texto" } else { "nombre" }, motivo }
         }).collect::<Vec<_>>();
-        texto += "\nWhere a key asks for \"why\", give the evidence in the code in a few words, in Spanish.";
-        let (esfuerzo, pensar) = self.razona.clone().unwrap_or((ESFUERZO.into(), PENSAR));
+        texto += &format!("\nEvery name is in {idioma}. Where a key asks for \"why\", give the evidence in the code in a few words, in Spanish.");
+        let (esfuerzo, pensar) = self.razona.clone();
         Peticion { id: 0, sistema: SISTEMA.replace("{idioma}", idioma), texto, huecos, esfuerzo, pensar, temperatura: 0.0 }
     }
     /// Se queda con lo que vale de lo contestado.
@@ -303,7 +317,7 @@ impl Encargo {
         let mut dados = HashSet::new();
         for ((de, n), x) in self.pide.iter().zip(r) {
             if de == "r" {
-                if let Some(t) = resumen(&x.texto) { v.push(Propuesta { de: de.clone(), texto: t, ..Default::default() }) }
+                if let Some(t) = resumen(&x.texto) { v.push(Propuesta { de: de.clone(), contradice: self.desmiente(de, "", &t).unwrap_or_default(), texto: t, ..Default::default() }) }
                 continue;
             }
             if !sirve(&x.texto) { continue }
@@ -312,7 +326,7 @@ impl Encargo {
             if !campo && self.usados.contains(&x.texto) { continue }
             if !dados.insert((if campo { de.split('+').next() } else { None }, &x.texto)) { continue }
             let contradice = self.desmiente(de, n, &x.texto).unwrap_or_default();
-            v.push(Propuesta { de: de.clone(), antes: n.clone(), texto: x.texto.clone(), motivo: una_linea(&x.motivo, 200), contradice, ..Default::default() });
+            v.push(Propuesta { de: de.clone(), antes: n.clone(), texto: x.texto.clone(), motivo: una_linea(&[self.propio.aviso(de, &x.texto).unwrap_or_default(), x.motivo.clone()].join(" "), 200), contradice, ..Default::default() });
         }
         DeFuncion { modelo: modelo.into(), forma: self.forma.clone(), propuestas: v }
     }
@@ -348,7 +362,10 @@ const ADORNO: &str = "the of to in at by and or is has with for from an another 
 /// ¿Es un nombre, y dice algo? `pointer_to_structure_2` no dice más que `v7`, y lo tapa.
 fn sirve(n: &str) -> bool {
     if n.len() > 48 || nombre_valido(n).is_err() || automatico(n) { return false }
-    if ["unknown", "fun_", "campo_", "dato_", "estructura_", "param_", "registro_"].iter().any(|p| n.starts_with(p)) { return false }
+    if ["fun_", "campo_", "dato_", "estructura_", "param_", "registro_"].iter().any(|p| n.starts_with(p)) { return false }
+    // `get_unknown_at_offset_24`: rellena en vez de callar.
+    let bajo = n.to_lowercase();
+    if bajo == "main" || bajo.contains("unknown") || ["estructura_", "campo_", "offset_", "field_", "struct_"].iter().any(|p| bajo.match_indices(p).any(|(k, _)| bajo[k + p.len()..].starts_with(|c: char| c.is_ascii_digit()))) { return false }
     let mut sueltas = String::new();
     let mut antes = ' ';
     for c in n.chars() {
@@ -385,7 +402,7 @@ pub fn trabajar(a: &Ajustes, encargos: &[Encargo], proceso: &mut Option<Proceso>
             Ok(r) => {
                 seguidos = 0;
                 let de = e.leer(&p.listo.modelo, &r);
-                let t = |c: &str| de.propuestas.iter().find(|p| p.de == c).map(|p| p.texto.clone());
+                let t = |c: &str| de.propuestas.iter().find(|p| p.de == c && p.contradice.is_empty()).map(|p| p.texto.clone());
                 if let Some(n) = t("f") { sabidas.insert(e.dir, (n, t("r").unwrap_or_default())); }
                 di(Suceso::Hecha { huella: e.huella.clone(), dir: e.dir, de });
             }

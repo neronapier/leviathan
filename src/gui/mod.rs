@@ -92,6 +92,7 @@ struct Preferencias {
     /// Quién lleva el modelo de la IA, si se ha elegido.
     ia: crate::ia::proceso::Con,
     ia_espanol: bool,
+    ia_razona: crate::ia::Razona,
 }
 
 pub struct App {

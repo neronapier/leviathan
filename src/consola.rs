@@ -242,6 +242,9 @@ pub struct Ia {
     /// Idioma de los nombres. Los motivos y los resúmenes van en español.
     #[arg(long, value_enum, default_value = "ingles")]
     nombres_en: ia::Idioma,
+    /// Cuánto razona antes de contestar: «segun» es medio para una función y poco para muchas. Con medio se equivoca algo menos y tarda el triple.
+    #[arg(long, value_enum, default_value = "segun")]
+    razona: ia::Razona,
     /// Acepta esta propuesta, por la identidad con que se muestra. Se puede repetir.
     #[arg(long, group = "hace", value_name = "PROPUESTA")]
     aceptar: Vec<String>,
@@ -827,14 +830,14 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
         for t in &o.funcion {
             let (v, i) = vs.iter().find_map(|v| Some((v, nativa(v, t)?))).ok_or_else(|| no_esta(format!("No hay ninguna función {t}.")))?;
             let h = ia::contraste::Hechos::de(v, &[i]);
-            encargos.push(ia::encargo(v, &h, i, o.nombres_en).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
+            encargos.push(ia::encargo(v, &h, i, o.nombres_en, o.razona.nivel(o.funcion.len() == 1)).ok_or_else(|| no_esta(format!("{t} no se pudo decompilar: no hay código que leer.")))?);
         }
         if o.todas {
             for v in &vs {
                 let Some(p) = v.programa() else { continue };
                 let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| ia::sin_nombre(v, &p.funciones[*i])).collect();
                 let h = ia::contraste::Hechos::de(v, &cuales);
-                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, &h, i, o.nombres_en)));
+                encargos.extend(ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(v, &h, i, o.nombres_en, o.razona.nivel(false))));
             }
             encargos.truncate(o.tope.unwrap_or(usize::MAX));
         }

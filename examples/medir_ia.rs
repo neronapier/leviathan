@@ -141,7 +141,7 @@ fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [motor, servidor, modelo, idioma, tope, carpeta, programas @ ..] = &a[..] else { anyhow::bail!("uso: medir_ia <leviathan-ia> <llama-server> <modelo> <ingles|espanol> <tope> <carpeta> programa...") };
     let aj = Ajustes { motor: motor.into(), con: Con { servidor: Some(servidor.into()), modelo: Some(modelo.into()), ..Default::default() }, cpu: std::env::var_os("CPU").is_some() };
-    let razona = std::env::var("RAZONA").ok().and_then(|t| t.split_once(',').and_then(|(a, b)| Some((a.to_string(), b.parse::<u32>().ok()?))));
+    let razona = std::env::var("RAZONA").ok().and_then(|t| t.split_once(',').and_then(|(a, b)| Some((a.to_string(), b.parse::<u32>().ok()?)))).unwrap_or(ia::Razona::Poco.nivel(false));
     let solo: Option<BTreeSet<String>> = std::env::var_os("FUNCIONES").map(std::fs::read_to_string).transpose()?.map(|t| t.lines().map(String::from).collect());
     let idioma = if idioma == "espanol" { ia::Idioma::Espanol } else { ia::Idioma::Ingles };
     let ini = std::time::Instant::now();
@@ -157,7 +157,7 @@ fn main() -> Result<()> {
             let Some(p) = v.programa() else { continue };
             let cuales: Vec<usize> = (0..p.funciones.len()).filter(|i| verdad.get(&p.funciones[*i].dir).is_some_and(|r| solo.as_ref().is_none_or(|s| s.contains(&format!("{nombre}\t{}", r.nombre)))) && ia::sin_nombre(&v, &p.funciones[*i])).take(tope.parse()?).collect();
             let h = Hechos::de(&v, &cuales);
-            let encargos: Vec<ia::Encargo> = ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(&v, &h, i, idioma)).map(|mut e| { e.razona = razona.clone(); e }).collect();
+            let encargos: Vec<ia::Encargo> = ia::orden(p, &cuales).into_iter().filter_map(|i| ia::encargo(&v, &h, i, idioma, razona.clone())).collect();
             if let Some(t) = &antes {
                 let de: HashMap<&str, &ia::Encargo> = encargos.iter().filter_map(|e| Some((&verdad.get(&e.dir)?.nombre[..], e))).collect();
                 for l in t.lines() {
@@ -192,7 +192,7 @@ fn main() -> Result<()> {
                         println!("{nombre}\t{}\t{}\t{}\t{}\t{}\t{j:?}\t{}", f.nombre, clase(&q.de, &q.antes), q.antes, q.texto, reales.join("|"), q.contradice);
                         todo.push((clase(&q.de, &q.antes), q.contradice.is_empty(), j));
                     }
-                    if let Some(r) = de.propuestas.iter().find(|q| q.de == "r") { println!("{nombre}\t{}\tresumen\t\t{}\t\t\t", f.nombre, r.texto) }
+                    if let Some(r) = de.propuestas.iter().find(|q| q.de == "r") { println!("{nombre}\t{}\tresumen\t\t{}\t\t\t{}", f.nombre, r.texto, r.contradice) }
                 }
                 Suceso::Fallo { nombre, motivo } => eprintln!("{nombre}: {motivo}"),
                 Suceso::Listo(l) => eprintln!("{} en {}", l.modelo, l.donde),

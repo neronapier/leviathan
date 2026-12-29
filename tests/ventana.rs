@@ -919,7 +919,7 @@ fn propuestas_de_la_ia() {
     // Con un modelo lento se cancela, y lo que hay se conserva.
     let cambia = |h: &mut Harness<App>, modo: &str| {
         *respuesta.lock().unwrap() = fingida::modelo(d.path(), modo);
-        h.get_by_label("Modelo e idioma de los nombres").click();
+        h.get_by_label("Opciones de la IA").click();
         h.run_steps(3);
         h.get_by_label("Configurar la IA…").click();
         h.run_steps(3);
