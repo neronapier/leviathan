@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use std::sync::RwLock;
 
 mod abi;
+pub mod enlazar;
 pub mod muta;
 
 pub struct Prog {
@@ -111,6 +112,10 @@ impl Prog {
     }
 }
 impl Entorno for Prog {
+    /// Con LEV_RETORNO, como si se pudiera llamar a todas desde fuera: es cuando menos se aclara.
+    fn exportada(&self, _dir: u64) -> bool {
+        std::env::var_os("LEV_RETORNO").is_some()
+    }
     fn codigo(&self, d: u64) -> Option<&[u8]> {
         let d = if self.conv.arq == Arq::Arm32 { d & !1 } else { d };
         self.secc.iter().find(|s| s.2 && d >= s.0 && d < s.0 + s.1.len() as u64).map(|s| &s.1[(d - s.0) as usize..])

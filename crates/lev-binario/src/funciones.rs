@@ -641,7 +641,7 @@ impl Motor<'_> {
                         v.push(q);
                         tope = 20_000;
                         propios.extend_from_slice(&a.bloques);
-                        if self.arm() {
+                        if self.arm() || self.c.bin.arquitectura == Arquitectura::M68k {
                             propios.extend_from_slice(&a.tablas);
                         }
                         propios.retain(|t| t.1 > z);

@@ -39,6 +39,18 @@ impl Memoria for Mem {
 
 const MODOS: [Modo; 3] = [Modo { x64: false, mayor: true }, Modo { x64: true, mayor: true }, Modo { x64: true, mayor: false }];
 
+/// Sitio de los registros de prueba con el estado de coma flotante, y sus bits que se comparan.
+const ESTADO: usize = Reg::TOTAL - 1;
+const BITS: u64 = 0x9fff_f7ff;
+/// ¿Lee o cambia el estado de coma flotante?
+fn de_estado(p: u32) -> bool {
+    p >> 26 == 63 && matches!(p >> 1 & 0x3ff, 38 | 64 | 70 | 134 | 583 | 711)
+}
+fn estado_inicial(r: &Regs, ptr: u8, mayor: bool) -> impl Iterator<Item = (u64, u8)> {
+    let v = r[ESTADO] as u32;
+    let b = if mayor { v.to_be_bytes() } else { v.to_le_bytes() };
+    (0..4).map(move |i| (estado_fp(ptr) + i as u64, b[i]))
+}
 type Uc = Unicorn<'static, Vec<(u64, usize)>>;
 fn pagina(u: &mut Unicorn<Vec<(u64, usize)>>, d: u64) -> bool {
     let b = d & !0xfff;
@@ -120,6 +132,7 @@ impl Oraculo {
         self.msr(!m.mayor);
         self.u.mem_write(IP, &if m.mayor { p.to_be_bytes() } else { p.to_le_bytes() }).unwrap();
         self.u.ctl_remove_cache(IP, IP + 4).unwrap();
+        if de_estado(p) { self.u.reg_write(P::FPSCR, regs[ESTADO]).unwrap() }
         self.u.get_data_mut().clear();
         let bien = self.u.emu_start(IP, 0xffff_fff0, 0, 1).is_ok();
         let w = masc(if m.x64 { 64 } else { 32 });
@@ -153,6 +166,12 @@ impl Oraculo {
                 self.u.mem_write(d, &(0..n as u64).map(|i| byte(d + i)).collect::<Vec<_>>()).unwrap();
             }
         }
+        if de_estado(p) {
+            let mut r = [0; Reg::TOTAL];
+            r[ESTADO] = self.u.reg_read(P::FPSCR).unwrap() & BITS;
+            mm.extend(estado_inicial(&r, if m.x64 { 64 } else { 32 }, m.mayor));
+            self.u.reg_write(P::FPSCR, 0).unwrap();
+        }
         self.aux(AUX + 0x1000);
         let xer = self.u.reg_read(P::R3).unwrap();
         for (r, i) in [(ppc::SO, 31), (ppc::OV, 30), (ppc::CA, 29)] {
@@ -172,12 +191,14 @@ impl Oraculo {
 
 fn propio(p: u32, m: Modo, r0: &Regs, ind: u64, toca: &mut Vec<u64>) -> Res {
     let (mut r, mut mem) = (*r0, Mem(BTreeMap::new(), vec![], m.mayor));
+    let estado = estado_fp(if m.x64 { 64 } else { 32 });
+    if de_estado(p) { mem.0.extend(estado_inicial(r0, if m.x64 { 64 } else { 32 }, m.mayor)) }
     let mut g = Grafo::default();
     let pasos = ppc::traducir(&mut g, IP, p, m).unwrap();
     let mut k = 0;
     let pc = loop {
         let s = paso(&g, &pasos[k], &mut r, &mut mem, ind);
-        toca.append(&mut mem.1);
+        toca.extend(mem.1.drain(..).filter(|d| *d & !15 != estado));
         match s? {
             Siguiente::Ir(d) if d.1 != 0 => { assert!(d.0 == IP && d.1 as usize > k); k = d.1 as usize }
             Siguiente::Ir(d) => break d.0,
@@ -251,6 +272,12 @@ fn compara(o: &mut Oraculo, p: u32, r0: &Regs) -> Option<String> {
     let r1 = r1.zip(r2);
     match (r, r1, o.ejecuta(p, r0, &toca)) {
         (None, _, None) => None,
+        // Con una excepción pendiente y habilitada, el emulador se detiene aunque MSR diga que no.
+        (Some((_, _, mm)), _, None) if de_estado(p) && {
+            let b = [0, 1, 2, 3].map(|i| mm[&(estado_fp(if m.x64 { 64 } else { 32 }) + i)]);
+            let v = if m.mayor { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) };
+            (v | (v & 0x01f8_0700 != 0) as u32 * 0x2000_0000) >> 22 & v & 0xf8 != 0
+        } => None,
         (Some((r, pc, mm)), Some(((r1, ..), (r2, ..))), Some((q, qpc, qm))) => {
             let mut e = vec![];
             // La reserva no se ve desde fuera; `reservas_en_pareja` la prueba.
@@ -264,7 +291,9 @@ fn compara(o: &mut Oraculo, p: u32, r0: &Regs) -> Option<String> {
             }
             for d in mm.keys().chain(qm.keys()) {
                 let (a, b) = (mm.get(d).copied().unwrap_or(byte(*d)), qm.get(d).copied().unwrap_or(byte(*d)));
-                if a != b {
+                // El emulador quita FI al tocar el FPSCR.
+                let fi = estado_fp(if m.x64 { 64 } else { 32 }) + if m.mayor { 1 } else { 2 };
+                if a != b && !(*d == fi && a | 2 == b | 2) {
                     e.push(format!("[{d:x}]: {a:x} frente a {b:x}"));
                 }
             }
@@ -293,6 +322,7 @@ fn registros(p: u32, m: Modo, s: u64) -> Regs {
     const F: [f64; 22] = [0.0, -0.0, 1.0, -1.5, 3e9, f64::INFINITY, f64::NEG_INFINITY, 1e300, 0.5, 2.5, -0.5, 0.49999999999999994,
         2147483648.0, -2147483648.0, 2147483647.5, 9223372036854775808.0, -9223372036854775808.0, -2147483649.0, 1e-310, f64::NAN, -2.5, 16777217.0];
     let mut r = [0u64; Reg::TOTAL];
+    r[ESTADO] = mez(s ^ 5) & BITS;
     let w = masc(if m.x64 { 64 } else { 32 });
     let general = |z: u64| {
         let v = match z % 7 {
@@ -548,4 +578,21 @@ fn numeros_distintos() {
     v.sort();
     v.dedup();
     assert!(v.len() == n && v.iter().all(|r| r.0 < 200 && *r != Reg::CANARIO));
+}
+
+/// Las que leen o cambian el FPSCR.
+#[test]
+fn estado_de_coma_flotante() {
+    for m in MODOS {
+        let mut o = Oraculo::nuevo(m, m.x64);
+        for i in 0..4000u64 {
+            let z = mez(i) as u32;
+            let (x, campos) = [(38, z & 31 << 21), (70, z & 31 << 21), (64, z & 0x039c_0000), (134, z & 0x0380_f000), (583, z & 31 << 21), (711, z & 0x03fe_f800)][i as usize % 6];
+            let p = 63 << 26 | campos | x << 1;
+            // El emulador no admite el modo no IEEE (NI).
+            if x == 38 && p >> 21 & 31 == 29 || p >> 21 & 31 == 28 && x == 134 && p >> 14 & 1 != 0 { continue }
+            let r = registros(p, m, mez(i ^ 0x55));
+            assert_eq!(compara(&mut o, p, &r), None, "{p:08x} {m:?} estado {:x}", r[ESTADO]);
+        }
+    }
 }

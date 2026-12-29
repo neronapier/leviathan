@@ -281,7 +281,7 @@ pub struct Que {
     #[arg(long)]
     sin_demostrar: bool,
     /// Código máquina sin formato (firmware, volcados): x86-64, x86, arm64, riscv64, riscv32, arm32, thumb, mips32, mips32el,
-    /// mips64, mips64el, ppc32, ppc64 o ppc64le.
+    /// mips64, mips64el, ppc32, ppc64, ppc64le, sparc32, sparc64 o m68k.
     #[arg(long, value_name = "PROCESADOR")]
     bruto: Option<bruto::Maquina>,
     /// Dirección del primer byte, en hexadecimal.

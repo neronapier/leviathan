@@ -10,6 +10,8 @@ struct Prog {
     dirs: Vec<u64>,
     firmas: RwLock<FxHashMap<u64, Firma>>,
     exigidos: RwLock<FxHashMap<u64, Ret>>,
+    conv: &'static Convenio,
+    exportada: Option<u64>,
 }
 impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> { self.cod.get(d.checked_sub(BASE)? as usize..).filter(|c| !c.is_empty()) }
@@ -21,7 +23,8 @@ impl Entorno for Prog {
         let b = self.codigo(d)?.get(..w as usize / 8)?;
         Some(b.iter().rev().fold(0, |a, x| a << 8 | *x as u64) & masc(w))
     }
-    fn convenio(&self) -> &'static Convenio { &SYSV }
+    fn convenio(&self) -> &'static Convenio { self.conv }
+    fn exportada(&self, d: u64) -> bool { self.exportada == Some(d) }
 }
 impl Nombres for Prog {
     fn funcion(&self, d: u64) -> String { format!("f{}", self.dirs.iter().position(|x| *x == d).unwrap_or(99)) }
@@ -37,7 +40,7 @@ fn dos(llamada: impl Fn(&mut CodeAssembler), llama: impl Fn(&mut CodeAssembler, 
     llama(&mut a, f0);
     let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
     let dirs = vec![r.label_ip(&f0).unwrap(), r.label_ip(&f1).unwrap()];
-    let p = Prog { cod: r.inner.code_buffer, dirs, firmas: Default::default(), exigidos: Default::default() };
+    let p = Prog { cod: r.inner.code_buffer, dirs, firmas: Default::default(), exigidos: Default::default(), conv: &SYSV, exportada: None };
     assert!(estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos) < 50);
     p
 }
@@ -121,7 +124,7 @@ fn variadica_sin_registros_vectoriales() {
 #[test]
 fn los_votos_tardios_cuentan_en_cualquier_orden() {
     let vota = |orden: &[u64], contrarias: u64| {
-        let p = Prog { cod: vec![], dirs: (0..6).collect(), firmas: Default::default(), exigidos: Default::default() };
+        let p = Prog { cod: vec![], dirs: (0..6).collect(), firmas: Default::default(), exigidos: Default::default(), conv: &SYSV, exportada: None };
         let resumen = |d: u64| {
             let ret = if d == 0 { p.retorno_exigido(0).unwrap_or(Ret::Entero(64)) } else { Ret::Nada };
             let real = matches!(p.firma(0).unwrap().ret, Ret::Flotante(_));
@@ -133,7 +136,7 @@ fn los_votos_tardios_cuentan_en_cualquier_orden() {
                 _ => vec![],
             };
             let firma = Firma { nombre: p.funcion(d), params: vec![], ret, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false };
-            Some(Resumen { firma, llama: if d == 0 { vec![] } else { vec![0] }, retornos_usados, fija_segundo: false, pisa_real: false, niega: vec![] })
+            Some(Resumen { firma, llama: if d == 0 { vec![] } else { vec![0] }, retornos_usados, fija_segundo: false, pisa_real: false, ambigua: false, pasa: vec![], recoge: vec![], niega: vec![] })
         };
         assert!(estabilizar_con(&p, orden, &|d| p.funcion(d), &p.firmas, &p.exigidos, &resumen) < 50);
         p.firma(0).unwrap().ret
@@ -161,4 +164,100 @@ fn reenviar_una_llamada_no_descarta_un_real() {
     };
     assert!(pisa(true));
     assert!(!pisa(false));
+}
+
+/// Un programa de ARM64: cada función, con sus instrucciones ya codificadas.
+fn arm64(funs: &[&[u32]], exportada: Option<usize>) -> Prog {
+    let (mut cod, mut dirs) = (vec![], vec![]);
+    for f in funs {
+        dirs.push(BASE + cod.len() as u64);
+        f.iter().for_each(|i| cod.extend(i.to_le_bytes()));
+    }
+    let p = Prog { cod, exportada: exportada.map(|k| dirs[k]), dirs, firmas: Default::default(), exigidos: Default::default(), conv: &AAPCS64 };
+    assert!(estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos) < 50);
+    p
+}
+const RET: u32 = 0xd65f03c0;
+/// `bl` de la instrucción `de` a la `a`, contadas desde el principio.
+const fn bl(de: i32, a: i32) -> u32 { 0x94000000 | (a - de) as u32 & 0x3ffffff }
+const ABRE: u32 = 0xa9be7bfd; // stp x29, x30, [sp, -32]!
+const CIERRA: u32 = 0xa8c27bfd; // ldp x29, x30, [sp], 32
+const GUARDA: u32 = 0xf9000fe0; // str x0, [sp, 24]
+const REPONE: u32 = 0xf9400fe0; // ldr x0, [sp, 24]
+const PONE: u32 = 0xb9000001; // str w1, [x0]
+
+#[test]
+fn repone_su_parametro_tras_una_llamada_y_lo_devuelve() {
+    // `void *f0(void *p) { f1(p, 7); return p; }`: nadie lee ya x0, así que solo puede ser el resultado.
+    let p = arm64(&[&[ABRE, GUARDA, 0x528000e1, bl(3, 7), REPONE, CIERRA, RET], &[PONE, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Entero(64), "{c}");
+    assert!(!f.dudas.contains(DEVUELVE_PROPIO), "{c}");
+    // Y `f1`, cuyo resultado se tira, no devuelve nada.
+    let (f, c) = texto(&p, 1);
+    assert_eq!(f.ret, Ret::Nada, "{c}");
+    assert!(!f.dudas.contains(DEVUELVE_PROPIO), "{c}");
+}
+#[test]
+fn repone_su_real_tras_una_llamada_y_lo_devuelve() {
+    // `double f0(double x) { f1(); return x; }`
+    let mut a = CodeAssembler::new(64).unwrap();
+    let (mut f0, mut f1) = (a.create_label(), a.create_label());
+    a.set_label(&mut f0).unwrap();
+    a.sub(rsp, 24).unwrap(); a.movsd_2(qword_ptr(rsp + 8), xmm0).unwrap(); a.call(f1).unwrap();
+    a.movsd_2(xmm0, qword_ptr(rsp + 8)).unwrap(); a.add(rsp, 24).unwrap(); a.ret().unwrap();
+    a.set_label(&mut f1).unwrap();
+    a.mov(dword_ptr(0x50_0000), 1).unwrap(); a.ret().unwrap();
+    let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
+    let dirs = vec![r.label_ip(&f0).unwrap(), r.label_ip(&f1).unwrap()];
+    let p = Prog { cod: r.inner.code_buffer, dirs, firmas: Default::default(), exigidos: Default::default(), conv: &SYSV, exportada: None };
+    estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(64), "{c}");
+}
+/// Un `void` que solo usa su puntero acaba igual que otro que lo devuelve: sin nadie que lo aclare, se devuelve lo que queda
+/// en el registro, que es fiel en los dos casos, y consta que quizá no devolvía nada.
+#[test]
+fn no_se_sabe_si_devuelve_el_parametro_que_no_toca() {
+    let duda = |p: &Prog, k: usize| { let (f, c) = texto(p, k); assert!(!f.dudas.contains(DEVUELVE_PROPIO), "{c}"); (f.ret, f.quiza, c) };
+    let (r, d, c) = duda(&arm64(&[&[PONE, RET]], None), 0);
+    assert!(r == Ret::Entero(64) && d, "{c}");
+    // Quien la llama tira el resultado: guarda 0 y lo devuelve.
+    let tira: &[u32] = &[ABRE, bl(3, 0), 0xd2800000, CIERRA, RET];
+    let (r, d, c) = duda(&arm64(&[&[PONE, RET], tira], None), 0);
+    assert!(r == Ret::Nada && !d, "{c}");
+    // Pero, si también pueden llamarla desde fuera, no se han visto todas.
+    let (r, d, c) = duda(&arm64(&[&[PONE, RET], tira], Some(0)), 0);
+    assert!(r == Ret::Entero(64) && d, "{c}");
+    // Quien la llama lee después x0, que `f0` no toca: puede ser el resultado, o que quien compiló lo supiera intacto.
+    let (r, d, c) = duda(&arm64(&[&[PONE, RET], &[ABRE, bl(3, 0), 0xb9400000, CIERRA, RET]], None), 0);
+    assert!(r == Ret::Entero(64) && d, "{c}");
+    // Si `f0` pierde x0 y lo repone, quien lo lee usa el resultado: `*(int *)f0(p, x)`.
+    let repuesta: &[u32] = &[0xaa0003e2, 0xd2800000, 0xaa0203e0, PONE, RET];
+    let (r, d, c) = duda(&arm64(&[repuesta], None), 0);
+    assert!(r == Ret::Entero(64) && d, "{c}");
+    let (r, d, c) = duda(&arm64(&[repuesta, &[ABRE, bl(6, 0), 0xb9400000, CIERRA, RET]], None), 0);
+    assert!(r == Ret::Entero(64) && !d, "{r:?} {d} {c}");
+    // Quien la llama vuelve con lo que ella deje: la duda es de las dos.
+    let p = arm64(&[&[PONE, RET], &[ABRE, bl(3, 0), CIERRA, RET]], None);
+    assert!(duda(&p, 0).1 && duda(&p, 1).1, "{}", duda(&p, 1).2);
+}
+/// Que quien llama lea XMM0 no convierte en resultado lo que ya había ahí: `f0` ni lo repone ni lo usa.
+#[test]
+fn lo_que_no_es_suyo_no_se_devuelve_aunque_lo_pidan() {
+    let mut a = CodeAssembler::new(64).unwrap();
+    let (mut f0, mut f1, mut l) = (a.create_label(), a.create_label(), a.create_label());
+    a.set_label(&mut f0).unwrap();
+    a.test(edi, edi).unwrap(); a.je(l).unwrap();
+    a.sub(rsp, 8).unwrap(); a.call(rsi).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap();
+    a.set_label(&mut l).unwrap();
+    a.ret().unwrap();
+    a.set_label(&mut f1).unwrap();
+    a.sub(rsp, 8).unwrap(); a.call(f0).unwrap(); a.mulsd(xmm0, xmm0).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap();
+    let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
+    let dirs = vec![r.label_ip(&f0).unwrap(), r.label_ip(&f1).unwrap()];
+    let p = Prog { cod: r.inner.code_buffer, dirs, firmas: Default::default(), exigidos: Default::default(), conv: &SYSV, exportada: None };
+    estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    let (f, c) = texto(&p, 0);
+    assert!(f.ret == Ret::Nada && f.parametros().iter().all(|x| !matches!(x.0, Lugar::Flotante(_))), "{:?} {c}", f.ret);
 }

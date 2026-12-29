@@ -238,6 +238,12 @@ impl Grafo {
         }
         self.crudo(Nodo::Un(op, a), w)
     }
+    /// Desplazamiento de una dirección sobre la pila de entrada.
+    fn sobre_pila(&self, i: Id) -> Option<u64> {
+        let Nodo::Bin(B::Add, x, k) = self.n(i) else { return None };
+        let x = if let Nodo::Un(U::Trunc, y) = self.n(x) { y } else { x };
+        self.constante(k).filter(|_| self.n(x) == Nodo::Reg(self.sp))
+    }
     pub fn bin(&mut self, op: B, mut a: Id, mut b: Id) -> Id {
         use B::*;
         let wa = self.w(a);
@@ -260,6 +266,8 @@ impl Grafo {
             (Or, Some(m)) if m == masc(wa) => return b,
             (Xor, Some(m)) if m == masc(wa) => return self.un(U::Not, a, wa),
             (Shl | Shr, Some(n)) if n >= wa as u64 => return self.k(0, wa),
+            // En SPARC la pila es múltiplo de 8, y los compiladores forman así la dirección de medio hueco.
+            (Or, Some(n)) if n < 8 && self.sp == Reg::x(14) && self.sobre_pila(a).is_some_and(|k| k & 7 & n == 0) => return self.bin(Add, a, b),
             (Sub, Some(n)) => {
                 let n = self.k(n.wrapping_neg(), wa);
                 return self.bin(Add, a, n);
@@ -285,8 +293,21 @@ impl Grafo {
         }
         self.crudo(Nodo::Bin(op, a, b), w)
     }
+    /// Lo que vale `i` sabiendo ya si se cumple `c`: en ARM, dos instrucciones con condiciones contrarias se anidan.
+    fn sabiendo(&self, mut i: Id, c: Id, cumple: bool) -> Id {
+        while let Nodo::Si(d, x, y) = self.n(i) {
+            i = match (self.n(c), self.n(d)) {
+                _ if c == d => if cumple { x } else { y },
+                (Nodo::Un(U::Not, z), _) if z == d => if cumple { y } else { x },
+                (_, Nodo::Un(U::Not, z)) if z == c => if cumple { y } else { x },
+                _ => break,
+            };
+        }
+        i
+    }
     pub fn si(&mut self, c: Id, a: Id, b: Id) -> Id {
         debug_assert_eq!(self.w(a), self.w(b));
+        let (a, b) = (self.sabiendo(a, c, true), self.sabiendo(b, c, false));
         match self.constante(c) {
             Some(0) => b,
             Some(_) => a,

@@ -145,6 +145,10 @@ pub struct FuncionC {
 
 /// Tipos y ayudas que usa el texto generado (C17 con extensiones de GNU). Las cuentas con signo dan
 /// la vuelta al desbordar: se compila con `-fwrapv -fno-strict-aliasing`.
+/// Nombre del dato que hace de registro de estado de coma flotante. No puede ser el de nada del programa.
+pub const ESTADO_FP: &str = "estado_fp()";
+// Un dato del programa no conserva su nombre si aparece en este texto, aunque sea en un comentario: que tengan pocas palabras.
+// `leer_estado_fp`: en un procesador sin ese registro es una variable que las cuentas no cambian.
 pub const PRELUDIO: &str = include_str!("preludio.h");
 
 fn numero(v: u64, t: Ty) -> String {
@@ -372,6 +376,7 @@ pub fn esc(e: &E, p: u8) -> String {
         E::Mem(t, d) => match &**d {
             // El campo se declara con otro signo, o como puntero: se lee y se convierte.
             E::Campo { t: x, .. } if *x != Some(*t) && matches!(t, Ty::I(_) | Ty::N(_)) && x.is_none_or(|x| matches!(x, Ty::I(_) | Ty::N(_))) && x.map_or(64, |x| x.bits()) == t.bits() => (format!("({}){}", t.nombre(), objeto(d)), 14),
+            E::Dato(_, n) if &**n == ESTADO_FP => ("leer_estado_fp()".into(), 20),
             d => { let s = lugar(*t, d, 0); let q = if s.starts_with('*') { 14 } else { 20 }; (s, q) }
         },
         E::Marco(d) => (format!("(uint64_t)&marco[{d}]"), 14),
@@ -513,6 +518,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
             S::Asigna(v, _, e, _) => {
                 let _ = writeln!(s, "{sg}{};", asigna(v, e, cx));
             }
+            S::Guarda(_, E::Dato(_, n), e, _) if &**n == ESTADO_FP => { let _ = writeln!(s, "{sg}fijar_estado_fp({});", esc(e, 0)); }
             S::Guarda(t, d, e, _) => { let _ = writeln!(s, "{sg}{} = {};", lugar(*t, d, 0), if matches!(d, E::Campo { t: None, .. }) && t.bits() == 64 && !matches!(t, Ty::F(_)) { a_puntero(e, "void *") } else { esc(e, 0) }); }
             S::Llama { mas, a, args, ret, .. } if !mas.is_empty() => {
                 let base = mas[0].1.split('.').next().unwrap_or_default();
