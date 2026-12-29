@@ -70,8 +70,23 @@ fn se_cancela_una_pregunta_y_se_sigue() {
     assert!(ini.elapsed() < Duration::from_secs(6));
 }
 #[test]
+fn se_dice_como_va() {
+    let mut m = Ia::nueva("avanza");
+    assert_eq!(m.lee()["lento"], json!(false));
+    m.pide(3);
+    let (a, b, r) = (m.lee(), m.lee(), m.lee());
+    assert_eq!(a, json!({ "id": 3, "avance": { "leido": 0.75, "escritos": 0 } }));
+    assert_eq!(b, json!({ "id": 3, "avance": { "leido": 1.0, "escritos": 2 } }));
+    assert_eq!(r["huecos"][0]["texto"], "hola");
+    drop(m.h.stdin.take());
+    m.acaba();
+    // Mirar no carga nada.
+    let o = Command::new(env!("CARGO_BIN_EXE_leviathan-ia")).arg("mirar").arg("--servidor").arg(&*LLAMA).arg("--modelo").arg(&m.modelo).output().unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&o.stdout).unwrap(), json!({ "donde": "Una tarjeta", "lento": false, "porque": "" }));
+}
+#[test]
 fn lo_que_falla_se_dice() {
-    for (modo, dice) in [("redirige", "no se sigue"), ("corta", "sin sitio"), ("libre", "forma que se le pide"), ("error", "algo va mal")] {
+    for (modo, dice) in [("redirige", "no se sigue"), ("corta", "sin sitio"), ("libre", "forma que se le pide"), ("error", "algo va mal"), ("tarde", "se acabó la memoria")] {
         let mut m = Ia::nueva(modo);
         m.lee();
         m.pide(1);
