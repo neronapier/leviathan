@@ -1143,7 +1143,7 @@ impl<'c, 'a> Original<'c, 'a> {
         }
         let r = self.bucle(regs, m);
         let f = self.cx.f;
-        let fin = match f.ret { Ret::Entero(w) if w <= conv.ptr => vec![Some(conv.ent)], Ret::Entero(_) | Ret::Par => vec![Some(conv.ent), Some(conv.seg)], Ret::Flotante(_) if conv.flot.is_some() => vec![conv.flot], Ret::Flotante(_) | Ret::Real80 => vec![Some(Reg::st(0, false)), Some(Reg::st(0, true))], _ => vec![] };
+        let fin = match f.ret { Ret::Entero(w) if w <= conv.ptr => vec![Some(conv.ent)], Ret::Entero(_) | Ret::Par => vec![Some(conv.ent), Some(conv.seg)], Ret::ParFlot => vec![conv.flot, Some(conv.segundo(f.ret))], Ret::Flotante(_) if conv.flot.is_some() => vec![conv.flot], Ret::Flotante(_) | Ret::Real80 => vec![Some(Reg::st(0, false)), Some(Reg::st(0, true))], _ => vec![] };
         let rs = fin.into_iter().flatten().map(|r| self.sregs[r.0 as usize]).filter(|k| *k != SIN).chain(self.camino.iter().map(|p| p.nodo)).filter(|k| *k != 0);
         self.or.raices.extend(rs);
         r
@@ -1407,7 +1407,7 @@ impl<'c, 'a> Original<'c, 'a> {
             let w = r.ancho().min(if general(conv, r.0 as usize) { conv.ptr } else { 64 });
             (regs[r.0 as usize], self.sregs[r.0 as usize]) = (m.basura() & masc(w), 0);
         }
-        for (i, (r, v)) in [(Some(conv.ent), resp.0 & masc(conv.ptr)), (conv.flot, resp.1), (Some(conv.seg), resp.2)].into_iter().enumerate() {
+        for (i, (r, v)) in [(Some(conv.ent), resp.0 & masc(conv.ptr)), (conv.flot, resp.1), (Some(conv.segundo(ret.unwrap_or(Ret::Desconocido))), resp.2)].into_iter().enumerate() {
             if let Some(r) = r.filter(|r| cambia.is_none_or(|m| m.tiene(*r))) {
                 (regs[r.0 as usize], self.sregs[r.0 as usize]) = (v, self.or.celda(Celda::Resp(k, i as u8), v));
             }
@@ -1779,7 +1779,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
                         (st != va).then(|| format!("devuelve {va:x?} y era {st:x?}"))
                     }
                     (Ret::Flotante(w), Some(v)) if *v != regs[flot] & masc(w) => Some(format!("devuelve {v:x} y era {:x}", regs[flot] & masc(w))),
-                    (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::Real80, None) => Some("no devuelve nada".into()),
+                    (Ret::Entero(_) | Ret::Flotante(_) | Ret::Par | Ret::ParFlot | Ret::Real80, None) => Some("no devuelve nada".into()),
                     _ => None,
                 },
                 (Fin1::Vuelve, FinC::RetornaPar(a, b)) if (*a, *b) == observable(f, conv, &regs) => None,
@@ -1884,6 +1884,7 @@ fn observable(f: &Func, conv: &Convenio, r: &Banco) -> (u64, u64) {
     match f.ret {
         Ret::Entero(w) => (devuelto(conv, r) & masc(w), 0),
         Ret::Par => (r[conv.ent.0 as usize], r[conv.seg.0 as usize]),
+        Ret::ParFlot => (r[conv.flot.unwrap_or(conv.ent).0 as usize], r[conv.segundo(f.ret).0 as usize]),
         Ret::Real80 => (r[Reg::st(0, false).0 as usize], r[Reg::st(0, true).0 as usize]),
         Ret::Flotante(_) if conv.flot.is_none() => (r[Reg::st(0, false).0 as usize], r[Reg::st(0, true).0 as usize]),
         Ret::Flotante(w) => (conv.flot.map_or(0, |q| r[q.0 as usize]) & masc(w), 0),
