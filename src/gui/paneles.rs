@@ -1055,7 +1055,7 @@ impl App {
         let mut seguir = true;
         let m = egui::Modal::new(egui::Id::unique("dialogo")).frame(Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| {
             // Un prototipo es largo: que se vea entero casi siempre.
-            ui.set_width(match d { Dialogo::Atajos => 860.0, Dialogo::Modelos(_) | Dialogo::Firma { .. } | Dialogo::Estructura { .. } => 640.0, _ => 400.0 });
+            ui.set_width(match d { Dialogo::Atajos => 860.0, Dialogo::Ia { .. } | Dialogo::Firma { .. } | Dialogo::Estructura { .. } => 640.0, _ => 400.0 });
             let titulo = |ui: &mut Ui, t: &str| {
                 ui.label(RichText::new(t).font(media(16.0)));
                 ui.add_space(4.0);
@@ -1206,27 +1206,51 @@ impl App {
                     }
                     seguir &= !no;
                 }
-                Dialogo::Modelos(v) => {
+                Dialogo::Ia { con, error } => {
                     let q = tema::p(ui);
-                    titulo(ui, "Descargar un modelo");
-                    ui.add(egui::Label::new(RichText::new("Se baja de donde lo publica su autor y se comprueba su suma. Del programa que analizas no se envía nada.").color(q.tenue)).wrap());
-                    for m in v.iter() {
-                        ui.add_space(12.0);
-                        ui.label(RichText::new(&m.nombre).font(media(13.5)));
-                        ui.label(RichText::new(format!("{:.1} GB, de {}, licencia {}", m.bytes as f64 / 1e9, m.autor, m.licencia)).color(q.tenue));
+                    titulo(ui, "Quién lleva el modelo de la IA");
+                    ui.add(egui::Label::new(RichText::new("Hace falta llama-server, de llama.cpp, y un modelo que admita. Todo se queda en este equipo.").color(q.tenue)).wrap());
+                    ui.add_space(10.0);
+                    let fila = |ui: &mut Ui, t: &str, f: &mut dyn FnMut(&mut Ui)| {
                         ui.horizontal(|ui| {
-                            let b = ui.button("Descargar en…");
-                            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Descargar {} en…", m.nombre)));
-                            if b.clicked() {
-                                let id = m.id.clone();
-                                self.pedir_ruta(ctx, super::Pedido::CarpetaModelo, |p| super::Aviso::Descargar(id, p));
-                                seguir = false;
-                            }
-                            ui.add(egui::Label::new(RichText::new(&m.url).color(q.tenue)).truncate()).on_hover_text(&m.url);
+                            ui.add_space(24.0);
+                            ui.allocate_ui_with_layout(egui::vec2(72.0, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| { ui.set_min_width(72.0); ui.label(t) });
+                            f(ui);
+                        });
+                    };
+                    ui.radio_value(&mut con.abierto, false, "Arrancar uno para esto y cerrarlo al acabar");
+                    for (t, p, pedido, aviso) in [("Programa", &con.servidor, super::Pedido::Servidor, super::Aviso::Servidor as fn(std::path::PathBuf) -> super::Aviso), ("Modelo", &con.modelo, super::Pedido::Modelo, super::Aviso::Modelo)] {
+                        let mut pedido = Some(pedido);
+                        fila(ui, t, &mut |ui| {
+                            let b = ui.button("Elegir…");
+                            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Elegir {}", t.to_lowercase())));
+                            if b.clicked() && let Some(x) = pedido.take() { self.pedir_ruta(ctx, x, aviso) }
+                            let r = p.as_ref().map_or("Sin elegir".into(), |p| p.display().to_string());
+                            ui.add(egui::Label::new(RichText::new(&r).color(q.tenue)).truncate()).on_hover_text(&r);
                         });
                     }
+                    ui.add_space(8.0);
+                    ui.radio_value(&mut con.abierto, true, "Usar uno que ya está abierto");
+                    for (t, x, ayuda) in [("Dirección", &mut con.direccion, "http://127.0.0.1:8080"), ("Modelo", &mut con.nombre, "Si tiene varios, el nombre del que está cargado")] {
+                        fila(ui, t, &mut |ui| {
+                            let r = ui.add(TextEdit::singleline(x).font(mono()).hint_text(ayuda).desired_width(f32::INFINITY));
+                            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, format!("{t} del que está abierto")));
+                            if r.changed() { con.abierto = true }
+                        });
+                    }
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(RichText::new(if con.abierto { "No se le hace cargar ningún modelo: podría descargar el que use otro programa." } else { "Deja memoria libre en la tarjeta para lo demás. Si el modelo no cabe, parte va al procesador, más lento." }).color(q.tenue)).wrap());
+                    if let Some(e) = error { ui.add(egui::Label::new(RichText::new(&*e).color(q.mal)).wrap()); }
                     ui.add_space(12.0);
-                    if ui.button("Cancelar").clicked() { seguir = false }
+                    ui.horizontal(|ui| {
+                        if ui.button("Guardar").clicked() {
+                            match con.comprobar() {
+                                Ok(()) => { (self.pref.ia, self.error) = (con.clone(), None); self.guardar_pref(); seguir = false }
+                                Err(e) => { let mut l = e.chars(); *error = l.next().map(|c| c.to_uppercase().chain(l).chain(['.']).collect()) }
+                            }
+                        }
+                        if ui.button("Cancelar").clicked() { seguir = false }
+                    });
                 }
                 Dialogo::Atajos => {
                     titulo(ui, "Atajos de teclado");

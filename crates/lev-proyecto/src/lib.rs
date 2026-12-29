@@ -9,6 +9,7 @@
 //! assert!(p.texto("src/principal.c").unwrap().contains("int principal(void)"));
 //! ```
 #![forbid(unsafe_code)]
+pub mod constantes;
 pub mod ancla;
 mod comprobar;
 mod emitir;

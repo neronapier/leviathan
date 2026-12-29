@@ -18,7 +18,7 @@ impl Mesa {
     fn salida(&self) -> PathBuf { self.d.path().join("s") }
     fn lev(&self, orden: &str, modelo: Option<&str>, args: &[&str]) -> (i32, String, String) {
         let mut c = Command::new(env!("CARGO_BIN_EXE_leviathan"));
-        c.arg(orden).arg(&self.exe).arg("-o").arg(self.salida()).args(["--entradas", "20", "--sin-demostrar"]).args(args).stdin(Stdio::null()).env("LEVIATHAN_IA", &self.motor).env_remove("LEVIATHAN_MODELO");
+        c.arg(orden).arg(&self.exe).arg("-o").arg(self.salida()).args(["--entradas", "20", "--sin-demostrar"]).args(args).stdin(Stdio::null()).env("LEVIATHAN_IA", &self.motor).env("LEVIATHAN_SERVIDOR", &self.motor).env_remove("LEVIATHAN_MODELO");
         if let Some(m) = modelo { c.arg("--modelo").arg(fingida::modelo(self.d.path(), m)); }
         let o = c.output().unwrap();
         let e = String::from_utf8_lossy(&o.stderr).into_owned();
@@ -80,14 +80,14 @@ fn propuestas_de_principio_a_fin() {
     // Pedir no cambia ni un byte: solo aparece su archivo.
     let j = m.json("proponer", Some("buena"), &["--todas"]);
     let ps = j["propuestas"].as_array().unwrap().clone();
-    assert!(ps.len() > 20 && ps.iter().all(|p| p["origen"] == "ia" && p["confianza"].as_f64().unwrap() >= 0.5), "{}", ps.len());
+    assert!(ps.len() > 20 && ps.iter().all(|p| p["origen"] == "ia" && p["comprobado"] == false && p.get("confianza").is_none()), "{}", ps.len());
     for clase in ["Función", "Parámetro", "Variable", "Campo", "Resumen"] { assert!(ps.iter().any(|p| p["clase"] == clase), "falta {clase}") }
     let mut ahora = m.archivos();
     assert!(ahora.remove(&m.salida().join("propuestas-ia.json")).is_some());
     assert!(ahora == antes, "han cambiado archivos al pedir propuestas");
     assert_eq!((m.exportar("c"), m.exportar("csv"), m.exportar("json")), (c.clone(), csv.clone(), js));
     let (_, t, _) = m.lev("proponer", None, &[]);
-    assert!(t.contains("propuesta de la IA (buena)"));
+    assert!(t.contains("propuesta de la IA (buena)") && t.contains("Resumen de la IA, sin comprobar: ") && t.contains("Nada de esto está comprobado") && !t.contains(" %)"));
     // Una se rechaza y no vuelve.
     let id = |clase: &str| ps.iter().find(|p| p["clase"] == clase).unwrap()["id"].as_str().unwrap().to_string();
     let no = id("Campo");
@@ -100,9 +100,16 @@ fn propuestas_de_principio_a_fin() {
     m.json("proponer", None, &["--aceptar", &una]);
     let v = m.json("ver", None, &["--funcion", &n]);
     assert!(v["evidencia"]["correcciones"].to_string().contains("propuesto por la IA"), "{v}");
-    // Y todas: el código es el mismo salvo nombres y comentarios, y la evidencia no cambia.
+    // En grupo, solo resúmenes y variables si no se dice más.
+    let clases = |m: &Mesa| m.json("proponer", None, &[])["propuestas"].as_array().unwrap().iter().map(|p| p["clase"].as_str().unwrap().to_string()).collect::<std::collections::BTreeSet<_>>();
     let r = m.json("proponer", None, &["--aceptar-todas"]);
-    assert!(r["aceptadas"].as_u64().unwrap() > 20, "{r}");
+    assert!(r["aceptadas"].as_u64().unwrap() > 5 && r["quedan"].as_u64().unwrap() > 5, "{r}");
+    assert_eq!(clases(&m), ["Campo", "Función", "Parámetro"].map(String::from).into());
+    m.json("proponer", None, &["--aceptar-todas", "--incluir", "campos"]);
+    assert_eq!(clases(&m), ["Función", "Parámetro"].map(String::from).into());
+    // Y todas: el código es el mismo salvo nombres y comentarios, y la evidencia no cambia.
+    let r = m.json("proponer", None, &["--aceptar-todas", "--incluir", "funciones,parametros"]);
+    assert!(r["aceptadas"].as_u64().unwrap() > 5 && r["quedan"] == 0, "{r}");
     let (c2, csv2) = (m.exportar("c"), m.exportar("csv"));
     assert_eq!(evidencia(&csv), evidencia(&csv2));
     let (a, b) = (piezas(&c), piezas(&c2));
@@ -113,7 +120,7 @@ fn propuestas_de_principio_a_fin() {
         // `m_` y los de compilación llevan el nombre dentro.
         assert!(y.contains("nombre_") && x.chars().all(|c| c.is_alphanumeric() || c == '_'), "{x} -> {y}");
     }
-    assert!(cambios > 50 && c2.contains("// Resumen propuesto por la IA: "));
+    assert!(cambios > 50 && c2.contains("// Resumen de la IA, sin comprobar: "));
     compila(m.d.path(), &c2);
     // Queda escrito de quién es cada nombre, y deja de ser suyo si el usuario pone otro.
     let de = |m: &Mesa| m.json("corregir", None, &[]);
@@ -121,7 +128,7 @@ fn propuestas_de_principio_a_fin() {
     let ia = x["programas"].as_object().unwrap().values().next().unwrap()["ia"].as_object().unwrap().clone();
     let f = ia.keys().find(|k| k.starts_with("f@")).unwrap().clone();
     assert_eq!(ia[&f], "buena");
-    assert!(ia.keys().any(|k| k.starts_with("t@")) && x["anotaciones"].to_string().contains("resumenes"));
+    assert!(ia.keys().any(|k| k.starts_with("t@")) && x["anotaciones"].as_object().unwrap().values().next().unwrap()["resumenes"].as_object().unwrap().values().all(|r| r["origen"] == "ia" && r["comprobado"] == false));
     m.json("corregir", None, &["--funcion", &format!("0x{}", &f[2..]), "--nombre", "mio"]);
     assert!(de(&m)["programas"].as_object().unwrap().values().next().unwrap()["ia"].get(&f).is_none());
 }
@@ -144,7 +151,7 @@ fn una_ia_hostil_no_escribe_codigo() {
     let t = std::fs::read_to_string(&r).unwrap();
     let malo: Vec<String> = t.lines().map(|l| if l.trim_start().starts_with("\"texto\": \"nombre_") { "\"texto\": \"x; int intruso\",".to_string() } else { l.into() }).collect();
     std::fs::write(&r, malo.join("\n")).unwrap();
-    let j = m.json("proponer", None, &["--aceptar-todas"]);
+    let j = m.json("proponer", None, &["--aceptar-todas", "--incluir", "funciones,parametros,campos"]);
     assert!(j["sin_aplicar"].as_array().unwrap().len() > 20);
     assert_eq!(piezas(&c), piezas(&m.exportar("c")));
 }
@@ -170,19 +177,12 @@ fn si_la_ia_falla_se_dice_y_no_pasa_nada() {
     let (c, _, e) = m.lev("proponer", None, &["--todas", "--modelo", m.exe.to_str().unwrap()]);
     assert!(c == 1 && e.contains("GGUF"), "{e}");
     assert!(m.lev("proponer", None, &[]).1.contains("No hay propuestas esperando"));
+    // Lo que se analiza no sale de este equipo.
+    for d in ["http://ejemplo.invalid:80", "http://192.168.1.9:8080", "https://127.0.0.1:80", "http://localhost:80"] {
+        let (c, _, e) = m.lev("proponer", None, &["--todas", "--direccion", d]);
+        assert!(c == 1 && e.contains("dirección"), "{d}: {e}");
+    }
     assert_eq!(m.lev("proponer", None, &["--aceptar", "0x1/f"]).0, 4);
-    let o = Command::new(env!("CARGO_BIN_EXE_leviathan")).arg("proponer").arg(&m.exe).arg("-o").arg(m.salida()).args(["--entradas", "20", "--sin-demostrar", "--todas", "--modelo"]).arg(fingida::modelo(m.d.path(), "buena")).env("LEVIATHAN_IA", "/no/existe").output().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_leviathan")).arg("proponer").arg(&m.exe).arg("-o").arg(m.salida()).args(["--entradas", "20", "--sin-demostrar", "--todas", "--modelo"]).arg(fingida::modelo(m.d.path(), "buena")).env("LEVIATHAN_SERVIDOR", &m.motor).env("LEVIATHAN_IA", "/no/existe").output().unwrap();
     assert!(o.status.code() == Some(1) && String::from_utf8_lossy(&o.stderr).contains("LEVIATHAN_IA"));
-}
-
-#[test]
-fn bajar_un_modelo_solo_si_se_pide() {
-    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
-    let motor = fingida::motor(d.path());
-    let lev = |a: &[&str]| { let o = Command::new(env!("CARGO_BIN_EXE_leviathan")).arg("modelos").args(a).env("LEVIATHAN_IA", &motor).output().unwrap(); (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned()) };
-    let (c, t) = lev(&[]);
-    assert!(c == Some(0) && t.contains("Apache-2.0") && !d.path().join("uno.gguf").exists());
-    assert_eq!(lev(&["--descargar", "uno"]).0, Some(2));
-    assert_eq!(lev(&["--descargar", "uno", "--en", d.path().to_str().unwrap()]).0, Some(0));
-    assert!(d.path().join("uno.gguf").exists());
 }
