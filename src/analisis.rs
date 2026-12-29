@@ -103,6 +103,15 @@ fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>,
             Err(e) => avisos.push(format!("{ruta}: {e}")),
         }
     }
+    // En el primer nivel ya lo ha hecho quien llama.
+    if t.clase == Clase::Bytecode && (1..NIVELES).contains(&nivel) && lev_paquetes::reconocer(&datos).is_some() {
+        match lev_paquetes::abrir_con(&datos, lev_paquetes::Limites::default()) {
+            Ok(a) => for e in a.entradas.into_iter().filter(|e| motores::ajeno(&e.ruta, &e.datos)) {
+                desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, NIVELES, us, rs, avisos, ctl)?;
+            },
+            Err(e) => avisos.push(format!("{ruta}: {e}")),
+        }
+    }
     if matches!(t.clase, Clase::Nativo | Clase::Bytecode) {
         us.push(Unidad { ruta, datos, formato: t.formato, motor: t.motor });
     } else if lev_recursos::reconocer(&datos).is_some() {
@@ -218,7 +227,16 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                         desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
                         // Unity con Mono lleva sus ensamblados de .NET dentro del APK.
                         let mut nativos = HashSet::new();
-                        for (r, d) in a.soltar().filter(|(r, _)| juego.is_some() && juegos::propio(r)) {
+                        for (r, d) in a.soltar() {
+                            if juego.is_none() {
+                                if motores::ajeno(&r, &d) {
+                                    desempaquetar(format!("{nombre}/{r}"), d, NIVELES, &mut us, &mut rs, &mut avisos, ctl)?;
+                                }
+                                continue;
+                            }
+                            if !juegos::propio(&r) {
+                                continue;
+                            }
                             if juegos::nativo_propio(&ms, &r) && identificar_bytes(&d).clase == Clase::Nativo {
                                 // La misma biblioteca va una vez por procesador: basta una, y la primera es la de arm64.
                                 if !nativos.insert(r.rsplit('/').next().unwrap_or(&r).to_string()) {

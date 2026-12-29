@@ -159,6 +159,8 @@ pub struct Escritor<'a> {
     pila: Vec<u32>,
     declaradas_globales: FxHashSet<String>,
     presupuesto: usize,
+    /// Funciones que ya han salido.
+    escritas: FxHashSet<u32>,
     pub notas: Vec<String>,
 }
 
@@ -183,9 +185,24 @@ struct Marco {
 #[derive(Clone, PartialEq)]
 enum Forma { Expresion, Declaracion, Miembro(String, &'static str) }
 
+/// Hace lo que la máquina de Hermes al cargar un módulo: una sola vez, con los nombres relativos al que lo pide.
+const CARGADOR: &str = r#"const $cargados = {};
+const $modulo = (n) => {
+  if (n in $cargados) return $cargados[n].exports;
+  const m = $cargados[n] = { exports: {} };
+  $modulos[n](m.exports, (r) => {
+    if (typeof r === "number") return $modulo(r);
+    const p = r[0] === "/" ? [] : String(n).split("/").slice(0, -1);
+    for (const x of r.split("/")) if (x === "..") p.pop(); else if (x !== "." && x) p.push(x);
+    return $modulo(p.join("/"));
+  }, m);
+  return m.exports;
+};
+"#;
+
 impl<'a> Escritor<'a> {
-    pub fn nuevo(m: &'a Modulo) -> Self {
-        Escritor { m, sal: String::new(), sangria: 0, ocupados: FxHashMap::default(), usadas: BTreeSet::new(), pila: vec![], declaradas_globales: FxHashSet::default(), presupuesto: 400 << 20, notas: vec![] }
+    pub fn nuevo(m: &'a Modulo, presupuesto: usize) -> Self {
+        Escritor { m, sal: String::new(), sangria: 0, ocupados: FxHashMap::default(), usadas: BTreeSet::new(), pila: vec![], declaradas_globales: FxHashSet::default(), presupuesto, escritas: FxHashSet::default(), notas: vec![] }
     }
 
     fn linea(&mut self) { self.sal.push('\n'); for _ in 0..self.sangria { self.sal.push_str("  ") } }
@@ -200,12 +217,16 @@ impl<'a> Escritor<'a> {
     fn suelta(&mut self, v: &[String]) { for n in v { if let Some(k) = self.ocupados.get_mut(n) { *k -= 1; if *k == 0 { self.ocupados.remove(n); } } } }
 
     /// Programa completo: la función global y las que nadie crea.
-    pub fn programa(mut self, global: u32) -> (String, Vec<String>) {
+    /// `modulos`: nombre y función de cada módulo CommonJS incluido en el archivo; el primero es el de entrada.
+    pub fn programa(mut self, global: u32, modulos: &[(String, u32)]) -> (String, Vec<String>) {
         if let Some(f) = self.m.funs.get(global as usize) && let Ok(c) = &f.cuerpo {
             for s in c { if let St::Ex(Ex::Ayuda(Ay::SinIniciar, v)) = s && let Some(Ex::Str(n)) = v.first() && let Some(n) = identificador(n) { self.declaradas_globales.insert(n); } }
         }
         self.funcion_global(global);
+        self.escritas.insert(global);
+        if !modulos.is_empty() { self.modulos(modulos) }
         let cuerpo = std::mem::take(&mut self.sal);
+        let sueltas = self.sueltas();
         let estricta = self.m.funs.get(global as usize).is_some_and(|f| f.estricta);
         let mut t = String::new();
         if estricta { t.push_str("\"use strict\";\n") }
@@ -216,7 +237,52 @@ impl<'a> Escritor<'a> {
         if self.sal.is_empty() && !t.is_empty() { t.push('\n') }
         t.push_str(cuerpo.trim_start_matches('\n'));
         if !t.ends_with('\n') { t.push('\n') }
+        t.push_str(&sueltas);
         (t, self.notas)
+    }
+
+    fn modulos(&mut self, v: &[(String, u32)]) {
+        let ma = self.marco(u32::MAX, None);
+        self.sal.push_str("\n\n// Módulos CommonJS del archivo.\nconst $modulos = {");
+        self.sangria += 1;
+        for (n, f) in v {
+            self.linea();
+            self.sal.push_str(&comillas(&cad(n)));
+            self.sal.push_str(": ");
+            self.func(*f, &Ex::Entorno(Ambito::Ninguno), &ma, Forma::Expresion);
+            self.sal.push(',');
+        }
+        self.sangria -= 1;
+        self.sal.push_str("\n};\n");
+        self.sal.push_str(CARGADOR);
+        self.sal.push_str(&format!("$modulo({});\n", comillas(&cad(&v[0].0))));
+    }
+
+    /// Lo que está en el archivo y nadie usa se conserva como comentario.
+    fn sueltas(&mut self) -> String {
+        let n = self.m.funs.len() as u32;
+        let (usadas, avisos) = (self.usadas.clone(), self.notas.len());
+        let mut cuantas = 0;
+        let ma = self.marco(u32::MAX, None);
+        // Primero las que no crea ninguna otra: sus interiores salen dentro.
+        let mut creadas: FxHashSet<u32> = FxHashSet::default();
+        for f in &self.m.funs { if let Ok(c) = &f.cuerpo { for s in c { s.todas(&mut |e| if let Ex::Func(g, _) = e { creadas.insert(*g); }) } } }
+        for vuelta in 0..2 {
+            for f in 0..n {
+                if self.escritas.contains(&f) || vuelta == 0 && creadas.contains(&f) || self.sal.len() > self.presupuesto { continue }
+                self.func(f, &Ex::Entorno(Ambito::Ninguno), &ma, Forma::Expresion);
+                self.sal.push('\n');
+                cuantas += 1;
+            }
+        }
+        self.usadas = usadas;
+        self.notas.truncate(avisos);
+        let t = std::mem::take(&mut self.sal);
+        if cuantas == 0 { return String::new() }
+        self.notas.push(format!("{cuantas} funciones que el programa contiene y no usa: van al final, como comentario"));
+        let mut r = String::from("\n// El archivo contiene además estas funciones, que nadie usa:\n");
+        for l in t.lines() { r.push_str(if l.is_empty() { "//" } else { "// " }); r.push_str(l); r.push('\n'); }
+        r
     }
 
     fn funcion_global(&mut self, g: u32) {
@@ -388,6 +454,7 @@ impl<'a> Escritor<'a> {
         if self.sal.len() > self.presupuesto { self.sal.push_str("undefined /* resultado demasiado grande */"); if self.notas.last().is_none_or(|n| !n.starts_with("resultado")) { self.notas.push("resultado demasiado grande: se omiten funciones repetidas".into()) } return }
         let padre_estricto = self.pila.iter().any(|p| m.funs[*p as usize].estricta);
         self.pila.push(f);
+        self.escritas.insert(f);
         let mut asin = None;
         let mut gen_ = None;
         // Valores por defecto ya escritos, por parámetro.
@@ -402,10 +469,11 @@ impl<'a> Escritor<'a> {
             }
             ma2.env = match en { Ambito::Local(i) => ma2.locales.get(i as usize).cloned().flatten(), Ambito::Padre(k) => sube(&ma2.env, k), _ => None };
             ma2.locales.clear();
+            self.escritas.insert(g);
             asin = Some(g);
             real = g;
         }
-        if let Some((g, en, n)) = self.generadora(real) { gen_ = Some((g, en, n)); }
+        if let Some((g, en, n)) = self.generadora(real) { self.escritas.insert(g); gen_ = Some((g, en, n)); }
         let (este, args) = { let (a, b) = self.propias(real); let (c, d) = gen_.map_or((false, false), |g| self.propias(g.0)); (a || c, b || d) };
         let nombre = nombrable(&fun.nombre);
         // El nombre propio de una expresión de función taparía a otro igual que se use dentro.
@@ -744,7 +812,7 @@ impl<'a> Escritor<'a> {
 
     fn ex1(&mut self, e: &Ex, ma: &Marco) {
         match e {
-            Ex::Num(n) => self.sal.push_str(&numero(*n)),
+            Ex::Num(Real(n)) => self.sal.push_str(&numero(*n)),
             Ex::Str(s) => self.sal.push_str(&comillas(s)),
             Ex::Lit(s) => self.sal.push_str(&comillas(&cad(s))),
             Ex::Bool(b) => self.sal.push_str(if *b { "true" } else { "false" }),
@@ -854,6 +922,7 @@ impl<'a> Escritor<'a> {
     fn interna(&mut self, p: &'static str) {
         match p {
             "spawnAsync" => { let n = self.ayuda(Ay::Asincrona); self.sal.push_str(n) }
+            "modulo" => self.sal.push_str("$modulo"),
             "HermesInternal" | "HermesInternal.concat" => self.sal.push_str(p),
             _ => { self.notas.push(format!("función interna de Hermes «{p}» usada como valor: sin equivalente")); self.sal.push_str(&format!("HermesInternal.{p}")) }
         }
@@ -945,7 +1014,7 @@ impl<'a> Escritor<'a> {
             Ex::Str(s) if **s == *cad("__proto__") => "[\"__proto__\"]".into(),
             Ex::Str(s) => clave(s),
             Ex::Lit(s) => clave(&cad(s)),
-            Ex::Num(n) if *n >= 0.0 => numero(*n),
+            Ex::Num(Real(n)) if *n >= 0.0 => numero(*n),
             k => { let n = self.sal.len(); self.sal.push('['); self.ex(k, 2, ma); self.sal.push(']'); self.sal.split_off(n) }
         }
     }
@@ -994,7 +1063,7 @@ fn binario(o: Bin) -> (&'static str, u8) {
 
 fn prec(e: &Ex) -> u8 {
     match e {
-        Ex::Num(n) if *n < 0.0 || n.is_sign_negative() => 17,
+        Ex::Num(Real(n)) if *n < 0.0 || n.is_sign_negative() => 17,
         Ex::BigInt(b) if b.starts_with('-') => 17,
         Ex::Un(..) | Ex::Await(_) => 17,
         Ex::Bin(o, ..) => binario(*o).1,

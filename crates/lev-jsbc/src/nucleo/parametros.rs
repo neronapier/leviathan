@@ -115,9 +115,12 @@ fn es_next(s: &St, v: &Ex) -> bool {
     matches!(s, St::Ex(Ex::Llama(f, a)) if a.is_empty() && p(f)) || matches!(s, St::Ex(Ex::LlamaCon(f, t, a)) if a.is_empty() && **t == *v && p(f))
 }
 
+/// Sin optimizar, la envoltura también prepara casillas: valores constantes y funciones declaradas dentro.
+fn previa(s: &St) -> bool { neutra(s) || matches!(s, St::Ex(Ex::Asigna(a, b)) if cosa(a).is_some() && matches!(**b, Ex::Func(..))) }
+
 /// Función interior de una envoltura de generadora, y si la envoltura la hace avanzar una vez.
 fn envoltura(c: &[St]) -> Option<(u32, bool)> {
-    let r: Vec<&St> = c.iter().filter(|s| !matches!(s, St::Ambito(_))).collect();
+    let r: Vec<&St> = c.iter().filter(|s| !previa(s)).collect();
     let de = |e: &Ex| match e { Ex::Ayuda(Ay::Generador, a) => match &a[0] { Ex::Func(g, _) => Some(*g), _ => None }, _ => None };
     match &r[..] {
         [St::Ret(Some(e))] => de(e).map(|g| (g, false)),
@@ -150,7 +153,7 @@ pub fn parametros(funs: &mut [Fun], fuera: &[Option<Fuera>]) {
         let Ok(c) = &mut funs[w as usize].cuerpo else { continue };
         if limpio {
             let mut gen_ = None;
-            c.retain_mut(|s| match s { St::Ex(Ex::Asigna(_, e)) => { gen_ = Some(e.toma()); false } St::Ambito(_) => true, _ => false });
+            c.retain_mut(|s| match s { s if previa(s) => true, St::Ex(Ex::Asigna(_, e)) => { gen_ = Some(e.toma()); false } _ => false });
             c.push(St::Ret(gen_));
         } else {
             // Preparación compleja (desestructurar parámetros): se crea la generadora y se avanza a mano.
