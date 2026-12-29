@@ -10,6 +10,7 @@ mod imprimir;
 mod ir;
 mod limpia;
 mod modulo;
+mod relaciones;
 mod traduce;
 
 use lev_comun::{Archivo, Hilos, Salida};
@@ -53,6 +54,7 @@ fn interno(bytes: &[u8]) -> Result<(Salida, Recuento), String> {
             Ok(x) if x.interiores.is_empty() => {
                 let (t, k) = uno(x, &format!("modulo{i}/"), "modulo");
                 s.archivos.extend(t.archivos);
+                s.grafo.sumar(t.grafo);
                 s.notas.extend(t.notas.into_iter().map(|n| format!("módulo {i}: {n}")));
                 r.recuperadas += k.recuperadas;
                 r.fallidas += k.fallidas;
@@ -66,7 +68,7 @@ fn interno(bytes: &[u8]) -> Result<(Salida, Recuento), String> {
 }
 
 fn uno(mut m: modulo::Modulo, carpeta: &str, por_defecto: &str) -> (Salida, Recuento) {
-    let hechas: Vec<(String, BTreeSet<String>, Option<String>)> = m
+    let hechas: Vec<(String, BTreeSet<String>, Option<String>, Vec<relaciones::Uso>)> = m
         .codigo
         .par_iter()
         .map(|f| match traduce::traduce(&m, f) {
@@ -74,15 +76,16 @@ fn uno(mut m: modulo::Modulo, carpeta: &str, por_defecto: &str) -> (Salida, Recu
                 let vacia = m.firma(f.indice).is_none_or(|t| t.results().is_empty());
                 c.s = limpia::limpia(std::mem::take(&mut c.s), c.etiquetas, vacia, c.params.len());
                 let (t, a) = imprimir::funcion(&m, f, &c);
-                (t, a, None)
+                (t, a, None, relaciones::usos(&m, &c.s))
             }
-            Err(e) => (sin_traducir(&m, f, &e), BTreeSet::new(), Some(e)),
+            Err(e) => (sin_traducir(&m, f, &e), BTreeSet::new(), Some(e), vec![]),
         })
         .collect();
     let mut r = Recuento::default();
     let mut motivos: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut funcs = Vec::with_capacity(hechas.len());
-    for (f, (t, a, e)) in m.codigo.iter().zip(hechas) {
+    let mut usos = Vec::with_capacity(hechas.len());
+    for (f, (t, a, e, u)) in m.codigo.iter().zip(hechas) {
         r.saltos += t.matches(" goto etiqueta_").count();
         match e {
             None => r.recuperadas += 1,
@@ -92,6 +95,7 @@ fn uno(mut m: modulo::Modulo, carpeta: &str, por_defecto: &str) -> (Salida, Recu
             }
         }
         funcs.push((t, a));
+        usos.push((f.indice, u));
     }
     let nombre = m.nombre.as_deref().map(|n| modulo::identificador(n.trim_end_matches(".wasm"))).filter(|n| n.len() < 80 && n != "datos" && n != "wasm").unwrap_or_else(|| por_defecto.into());
     let p = imprimir::modulo(&mut m, funcs);
@@ -100,9 +104,10 @@ fn uno(mut m: modulo::Modulo, carpeta: &str, por_defecto: &str) -> (Salida, Recu
         let muestra = v.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
         notas.push(format!("{} funciones quedan desensambladas ({e}): {muestra}{}", v.len(), if v.len() > 8 { "…" } else { "" }));
     }
+    let grafo = relaciones::grafo(&m, &nombre, &format!("{carpeta}{nombre}.c"), &p.codigo, usos);
     let a = |ruta: &str, texto| Archivo { ruta: format!("{carpeta}{ruta}"), texto };
     let archivos = vec![a(&format!("{nombre}.c"), p.codigo), a("datos.h", p.datos), a("wasm.h", p.apoyo)];
-    (Salida { lenguaje: "C", archivos, notas, ..Default::default() }, r)
+    (Salida { lenguaje: "C", archivos, notas, grafo }, r)
 }
 
 fn sin_traducir(m: &modulo::Modulo, f: &modulo::Funcion, e: &str) -> String {
