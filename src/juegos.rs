@@ -17,6 +17,7 @@ pub fn nombre(m: Motor) -> &'static str {
         Motor::RpgMaker => "RPG Maker",
         Motor::Cocos => "Cocos2d-x",
         Motor::Source => "Source",
+        Motor::CryEngine => "CryEngine",
     }
 }
 pub fn lenguaje(m: Motor) -> &'static str {
@@ -29,12 +30,13 @@ pub fn lenguaje(m: Motor) -> &'static str {
         Motor::RpgMaker => "JavaScript o Ruby",
         Motor::Cocos => "Lua, JavaScript o C++",
         Motor::Source => "C++, Squirrel y Lua",
+        Motor::CryEngine => "C++ y Lua",
     }
 }
 
 /// ¿Merece la pena mirar si un archivo suelto es de un juego? Evita copiar en memoria cualquier otro.
 pub fn contenedor(b: &[u8]) -> bool {
-    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!", b"VBSP", b"VTF\0", b"GMAD", b"\x34\x12\xaa\x55"].iter().any(|m| b.starts_with(m))
+    [&b"GDPC"[..], b"RPA-", b"UnityFS\0", b"UnityWeb\0", b"UnityRaw\0", b"FORM", b"RGSSAD\0", b"\x04\x08", b"-==--==--==--==-", b"\xc1\x83\x2a\x9e", b"CCZ!", b"VBSP", b"VTF\0", b"GMAD", b"\x34\x12\xaa\x55", b"CryXmlB\0", b"CrChF", b"CryTek\0\0"].iter().any(|m| b.starts_with(m))
         // Un PCK o un PAK llevan la firma al final, también detrás de un ejecutable.
         || b.len() > 300 && [&b"GDPC"[..], &0x5A6F12E1u32.to_le_bytes()].iter().any(|m| memchr::memmem::find(&b[b.len() - 300..], m).is_some())
 }
@@ -54,7 +56,7 @@ pub fn entregado(ms: &[Motor], b: &[u8]) -> bool {
     match crate::motores::reconocer(b) {
         Some((m, _)) => match m.nombre {
             "lev-js" => ms.iter().any(|m| matches!(m, Motor::RpgMaker | Motor::Cocos)),
-            "lev-lua" => ms.iter().any(|m| matches!(m, Motor::Cocos | Motor::Source)),
+            "lev-lua" => ms.iter().any(|m| matches!(m, Motor::Cocos | Motor::Source | Motor::CryEngine)),
             _ => false,
         },
         None => false,

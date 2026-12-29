@@ -10,6 +10,8 @@ mod ue;
 mod cc;
 #[path = "../crates/lev-juegos/tests/comun/so.rs"]
 mod so;
+#[path = "../crates/lev-juegos/tests/comun/cry.rs"]
+mod cry;
 
 fn crc(b: &[u8]) -> u32 {
     !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
@@ -149,4 +151,16 @@ fn source() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("x.vpk"), b).unwrap();
     comprueba(&abrir(&d.path().join("x.vpk"), &d.path().join("s")), &d.path().join("s/juego/fuentes"), "x.vpk");
+}
+
+#[test]
+fn cryengine() {
+    let p = cry::pak(&[("Scripts/Puerta.lua", b"Puerta = {}\n", 0), ("Scripts/menu.lua", &cc::lua(), 0), ("Libs/luz.xml", &cry::xml(), 0)]);
+    carpeta_y_zip(&[("Faro.cryproject", cry::PROYECTO.to_vec()), ("Assets/datos.pak", p)], &|docs, f| {
+        assert_eq!(docs[0].nombre, "Juego de CryEngine");
+        assert_eq!(notas(&docs[0]), Vec::<String>::new());
+        assert_eq!(lee(f, "Assets/datos.pak/Scripts/Puerta.lua"), "Puerta = {}\n");
+        assert_eq!(lee(f, "Assets/datos.pak/Scripts/menu.lua"), "-- Lua 5.1\nprint(\"hola\")\n");
+        assert!(lee(f, "Assets/datos.pak/Libs/luz.xml.texto.xml").contains("<Nota>hola</Nota>"));
+    });
 }

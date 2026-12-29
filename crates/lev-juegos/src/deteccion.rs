@@ -1,7 +1,7 @@
 //! Qué motor hizo el juego, deducido de sus archivos y no de sus nombres solamente.
 use crate::util::*;
 use std::collections::BTreeMap;
-use crate::{Arbol, cocos, gamemaker, godot, rpgmaker, source, unity, unreal};
+use crate::{Arbol, cocos, cry, gamemaker, godot, rpgmaker, source, unity, unreal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Motor {
@@ -13,6 +13,7 @@ pub enum Motor {
     RpgMaker,
     Cocos,
     Source,
+    CryEngine,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Deteccion {
@@ -58,6 +59,7 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
     use Motor::*;
     let mut p: BTreeMap<Motor, Pista> = Default::default();
     let mut ensamblados = false;
+    let mut con_cry = None;
     for r in a.rutas() {
         let c = a.trozo(r, 0, 96);
         let h = hoja(r).to_lowercase();
@@ -174,6 +176,15 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
         } else if h == "gameinfo.gi" && a.leer(r).is_some_and(|b| source::ficha(&b).is_some()) {
             firme(&mut p, Source, "ficha del juego");
             p.entry(Source).or_default().version("2");
+        }
+        // CryEngine.
+        if let Some(f) = cry::formato(&c) {
+            firme(&mut p, CryEngine, f);
+        } else if h.ends_with(".cryproject") && let Some(v) = a.leer(r).and_then(|b| cry::proyecto(&b)) {
+            firme(&mut p, CryEngine, "proyecto");
+            p.entry(CryEngine).or_default().version(v);
+        } else if h.ends_with(".pak") && c.starts_with(b"PK") && *con_cry.get_or_insert_with(|| cry::con_motor(a)) {
+            firme(&mut p, CryEngine, "archivo pak junto al motor");
         }
         // RPG Maker.
         if c.starts_with(b"RGSSAD\0") {
