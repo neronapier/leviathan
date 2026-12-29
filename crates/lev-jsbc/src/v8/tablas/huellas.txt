@@ -1,0 +1,39 @@
+# Versiones de V8 cuya cadena lleva la huella de los parches de Electron, y publicaciones que la usan (índice oficial de publicaciones de Electron, 2026-12-29).
+15.6.75.57	-electron.c2a1644ee688c616	45.4.1
+15.6.75.63	-electron.46fec525e2404bf6	45.5.0 45.6.0
+15.6.75.95	-electron.18c05e8c3054c304	45.7.0
+15.6.75.95	-electron.23d08d86105e8756	45.6.2
+15.6.75.95	-electron.3a67486a9f260d90	45.6.1
+15.6.75.113	-electron.7fc0faa1fa62f95b	45.8.1
+15.6.75.113	-electron.c7ba4130c1049e77	45.8.2
+15.8.5.0	-electron.be4ecc9d56505507	46.0.0-nightly.20261016
+15.8.12.0	-electron.84481bf5e2c1b467	46.0.0-nightly.20261020
+15.8.18.0	-electron.d3d5170938498a0c	46.0.0-nightly.20261021
+15.8.24.0	-electron.f82fa2307ebc179d	46.0.0-alpha.1 47.0.0-nightly.20261023
+15.8.44.0	-electron.9f8b72abdc397bb3	46.0.0-alpha.2 47.0.0-nightly.20261026
+15.8.48.0	-electron.18a544131538b472	47.0.0-nightly.20261027
+15.8.62.0	-electron.d23339ab99fbff85	46.0.0-alpha.3 46.0.0-alpha.4 46.0.0-alpha.5 47.0.0-nightly.20261028
+15.9.23.0	-electron.bd9bee4721b29ecc	47.0.0-nightly.20261029
+15.9.30.0	-electron.a0b9851541369d34	47.0.0-nightly.20261030 47.0.0-nightly.20261102
+15.9.30.0	-electron.cfa7f750cd95667f	46.0.0-alpha.6
+15.9.67.0	-electron.772330d3d1612ff5	46.0.0-alpha.7 46.0.0-alpha.8 47.0.0-nightly.20261104 47.0.0-nightly.20261105 47.0.0-nightly.20261106 47.0.0-nightly.20261109
+15.9.106.0	-electron.6a2658b2a2adf54d	47.0.0-nightly.20261110
+15.9.122.1	-electron.4368b3a10ddc62be	46.0.0-alpha.9 46.0.0-alpha.10
+16.0.26.0	-electron.883f894f01777b1a	46.0.0-alpha.11 47.0.0-nightly.20261113 47.0.0-nightly.20261116
+16.0.46.0	-electron.16cf3b199736e056	47.0.0-nightly.20261117
+16.0.50.0	-electron.16cf3b199736e056	47.0.0-nightly.20261118
+16.0.61.0	-electron.e0b9d39573c5c219	46.0.0-alpha.12 46.0.0-alpha.13 46.0.0-alpha.14 47.0.0-nightly.20261119 47.0.0-nightly.20261120 47.0.0-nightly.20261123
+16.0.88.0	-electron.51fdcdfb3ba5fd3f	46.0.0-alpha.15 47.0.0-nightly.20261124 47.0.0-nightly.20261125
+16.0.88.0	-electron.e35247b7537ba547	46.0.0-alpha.16
+16.0.111.0	-electron.9b5311e488d5d184	47.0.0-nightly.20261126 47.0.0-nightly.20261201 47.0.0-nightly.20261202 47.0.0-nightly.20261203
+16.0.139.0	-electron.f1994a41713a7baf	47.0.0-nightly.20261204
+16.0.141.0	-electron.f1994a41713a7baf	46.0.0-beta.1 46.0.0-beta.2
+16.0.141.13	-electron.f1994a41713a7baf	46.0.0-beta.3 46.0.0-beta.4
+16.0.141.13	-electron.fbdc7bc396e2fcc1	46.0.0-beta.5
+16.0.141.27	-electron.27ffcd7390799f67	46.0.0-beta.6 46.0.0-beta.7 46.0.0-beta.8
+16.1.36.0	-electron.c1c3e6d2d2926f5b	47.0.0-nightly.20261207
+16.1.74.0	-electron.e197df24a49cfa39	47.0.0-nightly.20261208
+16.1.112.0	-electron.e197df24a49cfa39	47.0.0-nightly.20261210 47.0.0-nightly.20261211
+16.1.126.0	-electron.b3dbdb80bb75e981	47.0.0-nightly.20261214 47.0.0-nightly.20261215
+16.1.169.0	-electron.f0e7867c862f282d	47.0.0-nightly.20261216
+16.2.46.0	-electron.7e76349c3f2914dd	47.0.0-nightly.20261221

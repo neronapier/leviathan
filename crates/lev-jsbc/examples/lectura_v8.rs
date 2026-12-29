@@ -1,4 +1,5 @@
-//! Cadenas del montón de solo lectura de un Node: `lectura_v8 BINARIO CARPETA` (con `--features traza`).
+//! Cadenas del montón de solo lectura de un motor: `lectura_v8 TEXTOS CARPETA [NODE]` (con `--features traza`). Los textos
+//! salen del propio binario y, en Electron, también de sus dos instantáneas (archivos separados por comas); `NODE` es lo que compila.
 //!
 //! La caché solo guarda su página y su desplazamiento. Se prueban como literales todos los textos cortos del binario:
 //! los que el motor escribe como referencia dan la tabla `[lectura]` de esa versión.
@@ -7,7 +8,7 @@ use std::fmt::Write;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let b = std::fs::read(&a[0]).expect("binario");
+    let b: Vec<u8> = a[0].split(',').flat_map(|f| std::fs::read(f).expect("textos")).collect();
     let imp = |c: &u8| (0x20..0x7f).contains(c);
     let mut v: BTreeSet<Vec<u8>> = (0..=255u8).map(|c| char::from(c).to_string().into_bytes()).collect();
     let mut i = 0;
@@ -18,6 +19,30 @@ fn main() {
         // Una cadena de V8: longitud y texto.
         if i >= 4 && let l = u32::from_le_bytes([b[i - 4], b[i - 3], b[i - 2], b[i - 1]]) as usize && (2..=n.min(200)).contains(&l) { v.insert(b[i..i + l].to_vec()); }
         i += n;
+    }
+    // Desde la 15 están también los literales del JavaScript que el motor lleva dentro: se buscan en los tramos largos de texto.
+    for t in b.split(|c| !imp(c) && !matches!(c, b'\n' | b'\t')).filter(|t| t.len() > 1000) {
+        for (i, q) in t.iter().enumerate().filter(|(_, c)| matches!(c, b'"' | b'\'' | b'`' | b'}')) {
+            let mut r = vec![];
+            let mut k = i + 1;
+            let fin = if *q == b'}' { b'`' } else { *q };
+            while let Some(&c) = t.get(k) && r.len() <= 200 {
+                if c == fin || fin == b'`' && c == b'$' && t.get(k + 1) == Some(&b'{') { if r.len() > 1 { v.insert(r); } break }
+                if c != b'\\' { if c == b'\n' && fin != b'`' { break } r.push(c); k += 1; continue }
+                let Some(&e) = t.get(k + 1) else { break };
+                k += 2;
+                match e {
+                    b'n' => r.push(b'\n'), b't' => r.push(b'\t'), b'r' => r.push(b'\r'), b'b' => r.push(8), b'f' => r.push(12), b'v' => r.push(11), b'0' => r.push(0), b'\n' => {}
+                    b'x' | b'u' => {
+                        let n = if e == b'x' { 2 } else { 4 };
+                        let Some(c) = t.get(k..k + n).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32) else { break };
+                        r.extend(c.to_string().bytes());
+                        k += n;
+                    }
+                    c => r.push(c),
+                }
+            }
+        }
     }
     let base: Vec<Vec<u8>> = v.iter().filter(|t| t.len() < 40 && t.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'$')).cloned().collect();
     for t in base { for p in ["get ", "set "] { v.insert([p.as_bytes(), &t].concat()); } }
@@ -35,10 +60,11 @@ fn main() {
         let (js, jsc) = (format!("{}/{k}.js", a[1]), format!("{}/{k}.jsc", a[1]));
         std::fs::write(&js, s).unwrap();
         let g = "const v=require('vm'),f=require('fs');f.writeFileSync(process.argv[2],new v.Script(f.readFileSync(process.argv[1],'utf8')).createCachedData())";
-        assert!(std::process::Command::new(&a[0]).args(["-e", g, &js, &jsc]).status().unwrap().success());
+        assert!(std::process::Command::new(a.get(2).map_or(&a[0], |x| x)).args(["-e", g, &js, &jsc]).status().unwrap().success());
         let c = std::fs::read(&jsc).unwrap();
-        if u32::from_le_bytes(c[16..20].try_into().unwrap()) as usize + 24 > c.len() { suma = Some(u32::from_le_bytes(c[16..20].try_into().unwrap())) }
-        for (i, p, d) in lev_jsbc::lecturas(&c).expect("caché") { sal.insert((p, d, String::from_utf8(l[i].clone()).unwrap())); }
+        let (s, vistas) = lev_jsbc::lecturas(&c).expect("caché");
+        suma = s;
+        for (i, p, d) in vistas { sal.insert((p, d, String::from_utf8(l[i].clone()).unwrap())); }
     }
     println!("[lectura]");
     if let Some(s) = suma { println!("suma\t{s}") }
