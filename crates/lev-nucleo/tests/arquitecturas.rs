@@ -89,11 +89,11 @@ fn riscv32() {
 /// En ARM los `float` comparten registro de dos en dos, y con uno solo puede ser también un `double`.
 #[test]
 fn arm32() {
-    comprueba(&["--target=armv7a-linux-gnueabihf", "-mcpu=cortex-a15", "-marm"], &COMUNES);
+    comprueba(&["--target=armv7a-linux-gnueabihf", "-mcpu=cortex-a15", "-marm"], &[&COMUNES[..], &["fbucle", "cmpf"]].concat());
 }
 #[test]
 fn thumb() {
-    comprueba(&["--target=armv7a-linux-gnueabihf", "-mcpu=cortex-a15", "-mthumb"], &COMUNES);
+    comprueba(&["--target=armv7a-linux-gnueabihf", "-mcpu=cortex-a15", "-mthumb"], &[&COMUNES[..], &["fbucle", "cmpf"]].concat());
 }
 #[test]
 fn arm32_suave() {
