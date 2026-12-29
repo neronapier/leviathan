@@ -27,6 +27,7 @@ impl Azar {
     }
 }
 
+#[allow(dead_code)] // La prueba no usa las medidas; el contraste, sí.
 pub struct Paso {
     pub que: String,
     pub calculadas: usize,
