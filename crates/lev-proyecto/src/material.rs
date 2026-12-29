@@ -82,6 +82,8 @@ pub struct Funcion {
     pub origen_nombre: OrigenNombre,
     pub texto: String,
     pub estado: EstadoTexto,
+    /// Primera línea de su definición (`int f(int a)`), también si el texto no se da por bueno. Vacía si no se sabe.
+    pub firma: String,
     /// Número de parámetros; los accesos los citan por posición.
     pub parametros: u16,
     /// Verdadero si devuelve un valor en el registro entero.

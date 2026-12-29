@@ -133,10 +133,15 @@ pub fn unidad(i: &Indice, mods: &mut [Modulo], nombres: &[String], tr: &Traducci
     let cab: Vec<Option<String>> = (0..nm).map(|m| (compila[m] && mods[m].funciones.iter().filter_map(|d| i.pos.get(d)).any(|k| fuera[*k as usize] || exp.contains(&i.f[*k as usize].dir))).then(|| rutas.unica(&format!("{raiz}include/{}.h", mods[m].nombre)))).collect();
     let datos_h = (0..dat.len()).any(|k| casa[k] == nm).then(|| rutas.unica(&format!("{raiz}include/datos.h")));
     let corta = |r: &str| r.rsplit('/').next().unwrap_or(r).to_string();
+    // Quien la llama ya cuenta con su firma, aunque el cuerpo no se dé por bueno.
+    let sin_recuperar = |k: u32| {
+        let (f, e) = (i.f[k as usize], &esc[k as usize]);
+        if f.firma.is_empty() { format!("int64_t {}()", e.nombre) } else { renombrar(&f.firma, |n| tr.de(Some(k), n)) }
+    };
     let proto = |k: u32| match &esc[k as usize].cuerpo {
         Cuerpo::Definicion { proto, .. } => format!("{proto};"),
         // Sin firma conocida: declaración sin parámetros, que en C17 admite cualquier llamada.
-        Cuerpo::Comentario(_) => format!("int64_t {}(); /* firma desconocida */", esc[k as usize].nombre),
+        Cuerpo::Comentario(_) => format!("{};{}", sin_recuperar(k), if i.f[k as usize].firma.is_empty() { " /* firma desconocida */" } else { "" }),
     };
     let incluye = |s: &mut String, m: usize| {
         for o in &usa[m] {
@@ -200,7 +205,7 @@ pub fn unidad(i: &Indice, mods: &mut [Modulo], nombres: &[String], tr: &Traducci
                 Cuerpo::Comentario(t) => {
                     s.push_str(&comentar(t));
                     st.push((f.dir, ini, s.len() as u32, true));
-                    if compila[m] && es_nombre(&e.nombre) { let _ = writeln!(s, "int64_t {}() {{ __builtin_trap(); /* no recuperada: véase el comentario */ }}", e.nombre); }
+                    if compila[m] && es_nombre(&e.nombre) { let _ = writeln!(s, "{} {{ __builtin_trap(); /* no recuperada: véase el comentario */ }}", sin_recuperar(k)); }
                     s.push('\n');
                 }
             }
@@ -277,7 +282,7 @@ fn arranque(e: &Escrita) -> Option<String> {
 
 pub fn cabecera_tipos(ts: &[Tipo], usados: bool) -> String {
     let mut s = format!("/* Tipos deducidos de los accesos a memoria. {}\n   El tamaño es el mínimo visto; «relleno» es lo que ninguna función toca. */\n#ifndef LEV_TIPOS_H\n#define LEV_TIPOS_H\n#include <stddef.h>\n#include <stdint.h>\n\n", if usados { "El código los usa: cambiar un desplazamiento cambia lo que hace." } else { "El código no depende de ellos: documentan qué hay en cada desplazamiento." });
-    if usados { s.push_str("/* Las direcciones pasan de entero a puntero, y de un puntero a otro, sin conversión escrita. */\n#if defined(__GNUC__)\n#pragma GCC diagnostic ignored \"-Wint-conversion\"\n#pragma GCC diagnostic ignored \"-Wincompatible-pointer-types\"\n#endif\n\n") }
+    if usados { s.push_str("/* La misma dirección puede verse con dos tipos de puntero. Entre enteros y punteros la conversión se escribe siempre. */\n#if defined(__GNUC__)\n#pragma GCC diagnostic ignored \"-Wincompatible-pointer-types\"\n#endif\n\n") }
     for t in ts.iter().filter(|t| !matches!(t.clase, ClaseTipo::Enumeracion { .. })) { let _ = writeln!(s, "struct {};", t.nombre); }
     for t in ts {
         if let ClaseTipo::Enumeracion { valores } = &t.clase {
@@ -344,7 +349,7 @@ fn cmake(u: &Unidad, raiz: &str, juntas: &FxHashSet<String>, fuentes: &[String])
     let bib: BTreeSet<&str> = u.importaciones.iter().map(|i| &i.biblioteca).chain(&u.enlaza).filter(|b| !juntas.contains(&archivo(b))).filter_map(|b| b.strip_prefix("lib")?.split(".so").next()).filter(|b| !matches!(*b, "c" | "gcc_s") && !b.is_empty() && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-+.".contains(&c))).collect();
     let mut s = format!("cmake_minimum_required(VERSION 3.16)\nproject({n} C)\nset(CMAKE_C_STANDARD 17)\nset(CMAKE_C_EXTENSIONS ON)\n\n{}\n", match u.clase { ClaseUnidad::Ejecutable => format!("add_executable({n}"), ClaseUnidad::Biblioteca => format!("add_library({n} SHARED") });
     fuentes.iter().for_each(|f| { let _ = writeln!(s, "    {f}"); });
-    let _ = write!(s, ")\n{}target_include_directories({n} PRIVATE include)\n# El C recuperado supone enteros que dan la vuelta y accesos a memoria con cualquier tipo.\nif(CMAKE_C_COMPILER_ID MATCHES \"GNU|Clang\")\n    target_compile_options({n} PRIVATE -fwrapv -fno-strict-aliasing -fno-delete-null-pointer-checks -Wno-int-conversion -Wno-builtin-declaration-mismatch{})\nendif()\n", if u.clase == ClaseUnidad::Ejecutable { format!("# El original puede guardar direcciones en 32 bits: el programa debe quedar en posiciones bajas.\nset_target_properties({n} PROPERTIES POSITION_INDEPENDENT_CODE OFF)\nif(CMAKE_C_COMPILER_ID MATCHES \"GNU|Clang\" AND NOT APPLE)\n    target_link_options({n} PRIVATE -no-pie)\nendif()\n") } else { format!("# Cada binario usa sus propios datos y funciones aunque otro tenga los mismos nombres.\nset_target_properties({n} PROPERTIES PREFIX \"\")\nif(UNIX AND NOT APPLE)\n    target_link_options({n} PRIVATE -Wl,-Bsymbolic)\nendif()\n") }, if u.clase == ClaseUnidad::Ejecutable { " -fno-pie" } else { "" });
+    let _ = write!(s, ")\n{}target_include_directories({n} PRIVATE include)\n# El C recuperado supone enteros que dan la vuelta y accesos a memoria con cualquier tipo.\nif(CMAKE_C_COMPILER_ID MATCHES \"GNU|Clang\")\n    target_compile_options({n} PRIVATE -fwrapv -fno-strict-aliasing -fno-delete-null-pointer-checks -Wno-builtin-declaration-mismatch{})\nendif()\n", if u.clase == ClaseUnidad::Ejecutable { format!("# El original puede guardar direcciones en 32 bits: el programa debe quedar en posiciones bajas.\nset_target_properties({n} PROPERTIES POSITION_INDEPENDENT_CODE OFF)\nif(CMAKE_C_COMPILER_ID MATCHES \"GNU|Clang\" AND NOT APPLE)\n    target_link_options({n} PRIVATE -no-pie)\nendif()\n") } else { format!("# Cada binario usa sus propios datos y funciones aunque otro tenga los mismos nombres.\nset_target_properties({n} PROPERTIES PREFIX \"\")\nif(UNIX AND NOT APPLE)\n    target_link_options({n} PRIVATE -Wl,-Bsymbolic)\nendif()\n") }, if u.clase == ClaseUnidad::Ejecutable { " -fno-pie" } else { "" });
     if !bib.is_empty() { let _ = writeln!(s, "target_link_libraries({n} PRIVATE {})", bib.into_iter().collect::<Vec<_>>().join(" ")); }
     s
 }

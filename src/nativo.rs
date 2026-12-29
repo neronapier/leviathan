@@ -9,7 +9,7 @@ use iced_x86::{FlowControl, Formatter, IntelFormatter};
 use lev_binario::prototipos::{self, ClaseTipo, Plataforma, Prototipo};
 use lev_binario::{Abi, Arquitectura, Binario, ClaseCadena, Formato};
 use lev_nucleo::convenio::{Arq, Convenio, Instr, AAPCS64, APPLE64, ARM64_WIN, SYSV, WIN64, X86};
-use lev_nucleo::c::{FuncionC, Ty};
+use lev_nucleo::c::{Dest, FuncionC, Param, Ty};
 use lev_nucleo::func::{Ef, Entorno, FinB, Firma, Func, Lugar, Objetivo, Ret};
 use lev_nucleo::generar::{generar, Nombres};
 use lev_nucleo::ir::{masc, Nodo};
@@ -277,6 +277,24 @@ fn referencias(p: &Prog, f: &Func) -> Vec<Ref> {
     v
 }
 
+/// El segmento de datos por hilo de un ejecutable ELF de x86-64. Queda justo debajo de la base (FS): un bloque del mismo
+/// tamaño, redondeado a su alineación, conserva cada desplazamiento. Con direcciones dentro que ajustar no se emite.
+fn datos_de_hilo(b: &[u8]) -> Option<m::Dato> {
+    use object::{elf, read::elf::{ElfFile64, ProgramHeader}, Object};
+    let o = ElfFile64::<object::Endianness>::parse(b).ok().filter(|o| o.architecture() == object::Architecture::X86_64)?;
+    let e = o.endian();
+    let s = o.elf_program_headers().iter().find(|s| s.p_type(e) == elf::PT_TLS)?;
+    let (dir, alin) = (s.p_vaddr(e), s.p_align(e).max(1));
+    let tam = s.p_memsz(e).checked_next_multiple_of(alin).filter(|t| *t > 0 && *t < 1 << 24 && alin <= 4096)?;
+    if o.dynamic_relocations().into_iter().flatten().any(|r| r.0 >= dir && r.0 - dir < tam) {
+        return None;
+    }
+    let v = s.data(e, b).ok()?;
+    let util = v.iter().rposition(|x| *x != 0).map_or(0, |k| k + 1);
+    let declaracion = format!("_Thread_local _Alignas({alin}) uint8_t datos_hilo[{tam}]");
+    let valores = if util == 0 { String::new() } else { format!(" = {{{}}}", v[..util].iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")) };
+    Some(m::Dato { dir, tam, nombre: "datos_hilo".into(), definicion: format!("{declaracion}{valores};"), declaracion, bytes: v[..util].to_vec(), ..Default::default() })
+}
 /// Reescribe los modismos del compilador. Un fallo interno anula la función en lugar de dejarla a medias.
 fn saturada(f: &mut Func) -> Result<(), String> {
     catch_unwind(AssertUnwindSafe(|| { lev_saturacion::funcion::simplificar(f, &lev_saturacion::funcion::opciones()); })).map_err(|_| "fallo interno al reescribir modismos".into())
@@ -385,17 +403,12 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
                 if op.demostrar {
                     prueba = Some(demostrar(&p, &f, &c));
                 }
-                let t = c.escribir_con_origen();
                 arbol = Some(c);
-                Ok((t, r))
+                Ok(r)
             })).unwrap_or_else(|_| Err("fallo interno al generar o comparar".into()))
         });
         let r = match r {
-            Ok(((c, origen), r)) => {
-                fun.lineas = lineas(origen);
-                fun.c = Some(c);
-                Ok(r)
-            }
+            Ok(r) => Ok(r),
             Err(e) => { fun.error = Some(e.clone()); Err(e) }
         };
         let mut inf = Informe::nuevo(fun.nombre.clone(), d, r, op);
@@ -404,11 +417,10 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         }
         ctl.hechas.fetch_add(1, Relaxed);
         // Lo que el verificador da por incorrecto no se compila: queda como comentario.
-        mat.estado = if fun.c.is_some() && !inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial };
-        let mat_completa = mat.estado == m::EstadoTexto::Completo;
+        mat.estado = if arbol.is_some() && !inf.diverge { m::EstadoTexto::Completo } else { m::EstadoTexto::Parcial };
         mat.origen_nombre = if p.bin.funcion(d).is_some_and(|f| f.nombre.is_some()) { m::OrigenNombre::Real } else { m::OrigenNombre::Inventado };
         mat.fuente = p.bin.depuracion.as_ref().and_then(|x| x.archivos.get(x.funcion(d)?.archivo? as usize).cloned());
-        Some((fun, inf, usa, proto, mat, citados, arbol.filter(|_| mat_completa)))
+        Some((fun, inf, usa, proto, mat, citados, arbol))
     }).collect();
     ctl.comprobar()?;
     let mut usos: FxHashMap<u64, Vec<String>> = FxHashMap::default();
@@ -426,18 +438,42 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     ctl.fijar(format!("Aplicando los tipos recuperados en {nombre}"), hechas.len())?;
     let usa_tipos = hechas.par_iter_mut().map(|h| {
         if ctl.cancelar.load(Relaxed) { return false }
-        let r = h.6.take().and_then(|c| con_tipos(&p, &c, h.0.dir, &ts, &h.1, op));
         ctl.hechas.fetch_add(1, Relaxed);
-        let Some((c, i)) = r else { return false };
-        let (texto, origen) = c.escribir_con_origen();
-        (h.3, h.1, h.0.lineas) = (c.prototipo(), i, lineas(origen));
-        h.0.c = Some(texto);
+        if h.1.diverge { return false }
+        let Some((c, i)) = h.6.as_ref().and_then(|c| con_tipos(&p, c, h.0.dir, &ts, &h.1, op)) else { return false };
+        (h.3, h.1, h.6) = (c.prototipo(), i, Some(c));
         true
     }).reduce(|| false, |a, b| a | b);
     ctl.comprobar()?;
+    // Se escribe al final: hay que saber cómo ha quedado declarado lo que se llama.
+    let declaradas: FxHashMap<u64, Vec<Option<std::sync::Arc<str>>>> = hechas.iter().filter_map(|h| {
+        let c = h.6.as_ref().filter(|c| !c.variadica)?;
+        Some((h.0.dir, c.params.iter().map(|(n, _)| c.punteros.iter().find(|x| x.0 == *n).map(|x| x.1.clone())).collect()))
+    }).collect();
+    let hilo = datos_de_hilo(b);
+    // Sin datos propios, FS sigue señalando a los de la biblioteca de C.
+    let base_hilo = (p.bin.formato == Formato::Elf && p.bin.arquitectura == Arquitectura::X86_64).then(|| hilo.as_ref().map_or("(uint64_t)__builtin_thread_pointer()".to_string(), |h| format!("(uint64_t)datos_hilo + {}", h.tam)));
+    let firmas = |a: &Dest, k: usize| {
+        let importada = match a { Dest::Func(d, _) => p.trampolines.get(d), Dest::Ranura(d, _) => p.ranuras.get(d), _ => None };
+        if let Some(i) = importada { return if p.protos[*i].as_ref().is_some_and(|f| !f.variadica) { Param::Entero } else { Param::Libre } }
+        match a { Dest::Func(d, _) => declaradas.get(d), _ => None }.map_or(Param::Libre, |v| v.get(k).cloned().flatten().map_or(Param::Entero, Param::Puntero))
+    };
+    // La firma con que la llaman las demás vale también para la que no se da por buena.
+    let definiciones: Vec<String> = hechas.iter().map(|h| h.6.as_ref().map_or(String::new(), |c| c.definicion())).collect();
+    hechas.par_iter_mut().for_each(|h| if let Some(mut c) = h.6.take() {
+        c.base_hilo = base_hilo.clone();
+        let (texto, origen) = c.escribir_con_origen(&firmas);
+        (h.0.c, h.0.lineas) = (Some(texto), lineas(origen));
+    });
+    ctl.comprobar()?;
     let textos: Vec<&str> = hechas.iter().filter_map(|h| h.0.c.as_deref()).collect();
-    let glob = material::globales(&p, &datos, &citados, &textos, &mats, &dirs.iter().copied().collect());
+    let mut glob = material::globales(&p, &datos, &citados, &textos, &mats, &dirs.iter().copied().collect());
     drop(textos);
+    if let Some(d) = hilo.filter(|_| hechas.iter().any(|h| h.0.c.as_ref().is_some_and(|c| c.contains("datos_hilo")))) {
+        glob.declaraciones += &format!("\n/* Datos propios de cada hilo; al final está la base que usa el código. */\nextern {};\n", d.declaracion);
+        glob.definiciones += &format!("\n{}\n", d.definicion);
+        glob.datos.push(d);
+    }
     let cabecera = material::cabecera(&p, &datos, &glob, &mats) + &glob.declaraciones;
     let mut cabecera = cabecera;
     // Destinos de llamada que no figuran como función: el arranque de la tabla de enlace, sobre todo.
@@ -448,9 +484,10 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     if usa_tipos { cabecera += &format!("\n{}", lev_proyecto::declarar_tipos(&tipos, true)) }
     cabecera += "\n/* Funciones del programa */\n";
     let mut fs = vec![];
-    for ((mut f, i, usa, proto, ..), mut mat) in hechas.into_iter().zip(mats) {
+    for (((mut f, i, usa, proto, ..), mut mat), definicion) in hechas.into_iter().zip(mats).zip(definiciones) {
         f.c = f.c.map(|c| material::aclarar(&c, &glob));
         mat.texto = f.c.clone().unwrap_or_default();
+        if !definicion.is_empty() { mat.firma = definicion }
         fs.push(mat);
         for c in usa.into_iter().collect::<BTreeSet<_>>() {
             usos.entry(c).or_default().push(hexa(f.dir));

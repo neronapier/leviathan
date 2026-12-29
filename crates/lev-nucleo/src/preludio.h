@@ -1,5 +1,5 @@
 /* Tipos y ayudas del código recuperado por Leviathan.
-   Compilar con: -std=gnu17 -fwrapv -fno-strict-aliasing -Wno-int-conversion */
+   Compilar con: -std=gnu17 -fwrapv -fno-strict-aliasing */
 #ifndef LEVIATHAN_PRELUDIO
 #define LEVIATHAN_PRELUDIO
 #include <stdbool.h>
@@ -7,6 +7,8 @@
 
 /* Resultado devuelto en dos registros. */
 typedef struct { uint64_t a, b; } par64;
+/* Lo mismo en dos registros de coma flotante. */
+typedef struct { double a, b; } par_doble;
 /* Valor del puntero de pila al entrar en la función (x86-64). */
 #define pila_al_entrar ((uint64_t)__builtin_dwarf_cfa() - 8)
 /* Función de la que no se conoce la firma. */
