@@ -280,6 +280,22 @@ fn referencias_y_grafo() {
     h.get_by_label("2").click();
     h.run_steps(4);
     capturar(&mut h, "grafo_2");
+    // Con la ventana ancha caben las cinco columnas; con la pequeña, los bordes dicen cuántos quedan y llevan a ellos.
+    assert_eq!(h.query_all_by_label_contains("más a la").count(), 0, "todo a la vista");
+    h.set_size([960.0, 600.0].into());
+    h.run_steps(4);
+    capturar(&mut h, "grafo_2_pequeno");
+    for lado in ["a la izquierda", "a la derecha"] {
+        for _ in 0..4 {
+            let Some(b) = h.query_by_label_contains(lado) else { break };
+            b.click();
+            h.run_steps(3);
+        }
+        assert!(h.query_by_label_contains(lado).is_none(), "se llega al final {lado}");
+    }
+    capturar(&mut h, "grafo_2_derecha");
+    h.set_size([1440.0, 900.0].into());
+    h.run_steps(4);
     ctx.set_theme(eframe::egui::Theme::Light);
     h.run_steps(4);
     capturar(&mut h, "grafo_claro");
