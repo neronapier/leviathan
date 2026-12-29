@@ -2,7 +2,7 @@
 //! de modo que un archivo sin tabla de secciones se lee igual; las secciones solo aportan nombres y permisos finos.
 
 use crate::carga::{Carga, seccion_dwarf};
-use crate::lectura::{cadena, trozo, u16, u32, u64};
+use crate::lectura::{Orden, cadena, trozo};
 use crate::modelo::*;
 use object::{Object, ObjectSection};
 use rayon::prelude::*;
@@ -38,42 +38,44 @@ struct Sim {
 
 struct Elf<'a> {
     b: &'a [u8],
+    o: Orden,
     es64: bool,
     segs: Vec<Seg>,
     secs: Vec<Sec>,
 }
 
 pub fn es_relocalizable(b: &[u8]) -> bool {
-    u16(b, 16) == Some(1)
+    orden(b).u16(b, 16) == Some(1)
+}
+fn orden(b: &[u8]) -> Orden {
+    Orden { mayor: b.get(5) == Some(&2) }
 }
 
 impl<'a> Elf<'a> {
     fn palabra(&self, p: usize) -> Option<u64> {
-        if self.es64 { u64(self.b, p) } else { u32(self.b, p).map(u64::from) }
+        if self.es64 { self.o.u64(self.b, p) } else { self.o.u32(self.b, p).map(u64::from) }
     }
 
     fn leer(b: &'a [u8]) -> Result<Self, String> {
         let es64 = b.get(4) == Some(&2);
-        if b.get(5) != Some(&1) {
-            return Err("ELF big endian: arquitectura no admitida".into());
-        }
-        let mut e = Elf { b, es64, segs: vec![], secs: vec![] };
+        let o = orden(b);
+        let mut e = Elf { b, o, es64, segs: vec![], secs: vec![] };
         let corto = || "cabecera ELF truncada".to_string();
         let (ph, sh, resto) = if es64 { (32, 40, 54) } else { (28, 32, 42) };
         let (phoff, shoff) = (e.palabra(ph).ok_or_else(corto)?, e.palabra(sh).ok_or_else(corto)?);
-        let campo = |i: usize| u16(b, resto + 2 * i).map(usize::from);
+        let campo = |i: usize| o.u16(b, resto + 2 * i).map(usize::from);
         let (phtam, phn, shtam, shn, shstr) =
             (|| Some((campo(0)?, campo(1)?, campo(2)?, campo(3)?, campo(4)?)))().ok_or_else(corto)?;
         for i in 0..phn {
             let Some(p) = usize::try_from(phoff).ok().and_then(|o| o.checked_add(i * phtam)) else { break };
             let s = (|| {
-                let tipo = u32(b, p)?;
+                let tipo = o.u32(b, p)?;
                 Some(if es64 {
-                    let v = |k| u64(b, p + k);
-                    Seg { tipo, marcas: u32(b, p + 4)?, pos: v(8)?, dir: v(16)?, en_archivo: v(32)?, tam: v(40)? }
+                    let v = |k| o.u64(b, p + k);
+                    Seg { tipo, marcas: o.u32(b, p + 4)?, pos: v(8)?, dir: v(16)?, en_archivo: v(32)?, tam: v(40)? }
                 } else {
-                    let v = |k| u32(b, p + k).map(u64::from);
-                    Seg { tipo, marcas: u32(b, p + 24)?, pos: v(4)?, dir: v(8)?, en_archivo: v(16)?, tam: v(20)? }
+                    let v = |k| o.u32(b, p + k).map(u64::from);
+                    Seg { tipo, marcas: o.u32(b, p + 24)?, pos: v(4)?, dir: v(8)?, en_archivo: v(16)?, tam: v(20)? }
                 })
             })();
             match s {
@@ -85,14 +87,14 @@ impl<'a> Elf<'a> {
         for i in 0..shn {
             let Some(p) = usize::try_from(shoff).ok().filter(|o| *o != 0).and_then(|o| o.checked_add(i * shtam)) else { break };
             let s = (|| {
-                nombres.push(u32(b, p)? as usize);
-                let tipo = u32(b, p + 4)?;
+                nombres.push(o.u32(b, p)? as usize);
+                let tipo = o.u32(b, p + 4)?;
                 Some(if es64 {
-                    let v = |k| u64(b, p + k);
-                    Sec { nombre: String::new(), tipo, marcas: v(8)?, dir: v(16)?, pos: v(24)?, tam: v(32)?, enlace: u32(b, p + 40)? }
+                    let v = |k| o.u64(b, p + k);
+                    Sec { nombre: String::new(), tipo, marcas: v(8)?, dir: v(16)?, pos: v(24)?, tam: v(32)?, enlace: o.u32(b, p + 40)? }
                 } else {
-                    let v = |k| u32(b, p + k).map(u64::from);
-                    Sec { nombre: String::new(), tipo, marcas: v(8)?, dir: v(12)?, pos: v(16)?, tam: v(20)?, enlace: u32(b, p + 24)? }
+                    let v = |k| o.u32(b, p + k).map(u64::from);
+                    Sec { nombre: String::new(), tipo, marcas: v(8)?, dir: v(12)?, pos: v(16)?, tam: v(20)?, enlace: o.u32(b, p + 24)? }
                 })
             })();
             match s {
@@ -121,13 +123,13 @@ impl<'a> Elf<'a> {
         let (n, info, seccion, valor, tam);
         if self.es64 {
             let p = i.checked_mul(24)?;
-            (n, info, seccion) = (u32(tabla, p)?, *tabla.get(p + 4)?, u16(tabla, p + 6)?);
-            (valor, tam) = (u64(tabla, p + 8)?, u64(tabla, p + 16)?);
+            (n, info, seccion) = (self.o.u32(tabla, p)?, *tabla.get(p + 4)?, self.o.u16(tabla, p + 6)?);
+            (valor, tam) = (self.o.u64(tabla, p + 8)?, self.o.u64(tabla, p + 16)?);
         } else {
             let p = i.checked_mul(16)?;
-            n = u32(tabla, p)?;
-            (valor, tam) = (u64::from(u32(tabla, p + 4)?), u64::from(u32(tabla, p + 8)?));
-            (info, seccion) = (*tabla.get(p + 12)?, u16(tabla, p + 14)?);
+            n = self.o.u32(tabla, p)?;
+            (valor, tam) = (u64::from(self.o.u32(tabla, p + 4)?), u64::from(self.o.u32(tabla, p + 8)?));
+            (info, seccion) = (*tabla.get(p + 12)?, self.o.u16(tabla, p + 14)?);
         }
         Some(Sim { nombre: cadena(textos, n as usize).unwrap_or_default(), info, seccion, valor, tam, version: None })
     }
@@ -183,13 +185,21 @@ fn cortar_segmentos(c: &mut Carga, e: &Elf) {
 pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
     let e = Elf::leer(b)?;
     c.bin.formato = Formato::Elf;
-    (c.bin.arquitectura, c.bin.abi) = match (u16(b, 18), e.es64) {
+    let marcas = e.o.u32(b, if e.es64 { 48 } else { 36 }).unwrap_or(0);
+    (c.bin.arquitectura, c.bin.abi) = match (e.o.u16(b, 18), e.es64) {
         (Some(62), true) => (Arquitectura::X86_64, Abi::SysV),
         (Some(3), false) => (Arquitectura::X86, Abi::SysV32),
         (Some(183), true) => (Arquitectura::Arm64, Abi::Aapcs64),
+        // Los bits 1 y 2 de las marcas dicen qué reales van en registros: ninguno, `float`, `double` o más.
+        (Some(243), true) => (Arquitectura::Riscv64, if marcas & 6 == 4 { Abi::Lp64d } else if marcas & 6 == 0 { Abi::Lp64 } else { return Err("RISC-V con un convenio de coma flotante no admitido".into()) }),
+        (Some(243), false) => (Arquitectura::Riscv32, if marcas & 6 == 4 { Abi::Ilp32d } else if marcas & 6 == 0 { Abi::Ilp32 } else { return Err("RISC-V con un convenio de coma flotante no admitido".into()) }),
         (m, _) => return Err(format!("ELF de arquitectura no admitida (e_machine {})", m.unwrap_or(0))),
     };
-    c.bin.clase = if e.segs.iter().any(|s| s.tipo == 3) || u16(b, 16) == Some(2) { Clase::Ejecutable } else { Clase::Biblioteca };
+    if e.o.mayor {
+        return Err("ELF big endian: arquitectura no admitida".into());
+    }
+    c.bin.mayor = e.o.mayor;
+    c.bin.clase = if e.segs.iter().any(|s| s.tipo == 3) || e.o.u16(b, 16) == Some(2) { Clase::Ejecutable } else { Clase::Biblioteca };
     c.bin.base = e.segs.iter().filter(|s| s.tipo == 1).map(|s| s.dir).min().unwrap_or(0);
     c.bin.entrada = e.palabra(24).filter(|v| *v != 0);
     cortar_segmentos(c, &e);
@@ -298,6 +308,7 @@ pub fn es_trozo(nombre: &str) -> bool {
 }
 
 fn dinamico(c: &mut Carga, e: &Elf) {
+    let o = e.o;
     let Some(d) = e.segs.iter().find(|s| s.tipo == 2) else {
         return reubicaciones_sin_dinamico(c, e);
     };
@@ -307,9 +318,9 @@ fn dinamico(c: &mut Carga, e: &Elf) {
     let (mut relr, mut relrsz, mut gnu_hash, mut versym, mut verneed, mut verneednum) = (0, 0, 0, 0, 0, 0);
     for t in tabla.chunks_exact(paso) {
         let (k, x) = if e.es64 {
-            (u64(t, 0).unwrap_or(0), u64(t, 8).unwrap_or(0))
+            (o.u64(t, 0).unwrap_or(0), o.u64(t, 8).unwrap_or(0))
         } else {
-            (u32(t, 0).unwrap_or(0).into(), u32(t, 4).unwrap_or(0).into())
+            (o.u32(t, 0).unwrap_or(0).into(), o.u32(t, 4).unwrap_or(0).into())
         };
         match k {
             0 => break,
@@ -327,7 +338,7 @@ fn dinamico(c: &mut Carga, e: &Elf) {
     let [pltrelsz, pltgot, hash, strtab, symtab, rela, relasz] = [v[2], v[3], v[4], v[5], v[6], v[7], v[8]];
     let (strsz, init, fini, rel, relsz, pltrel, jmprel) = (v[10], v[12], v[13], v[17], v[18], v[20], v[23]);
     let puntero = c.bin.arquitectura.bytes_puntero() as u64;
-    c.punteros_precisos = c.bin.clase == Clase::Biblioteca || u16(e.b, 16) == Some(3);
+    c.punteros_precisos = c.bin.clase == Clase::Biblioteca || o.u16(e.b, 16) == Some(3);
     if pltgot != 0 {
         c.got = Some(pltgot);
     }
@@ -340,11 +351,11 @@ fn dinamico(c: &mut Carga, e: &Elf) {
         let n = if e.es64 { if con_sumando { 24 } else { 16 } } else if con_sumando { 12 } else { 8 };
         relocs.par_extend(t.par_chunks_exact(n).filter_map(|r| {
             Some(if e.es64 {
-                let i = u64(r, 8)?;
-                (u64(r, 0)?, (i & 0xffff_ffff) as u32, (i >> 32) as usize, u64(r, 16))
+                let i = o.u64(r, 8)?;
+                (o.u64(r, 0)?, (i & 0xffff_ffff) as u32, (i >> 32) as usize, o.u64(r, 16))
             } else {
-                let i = u32(r, 4)?;
-                (u32(r, 0)?.into(), i & 0xff, (i >> 8) as usize, u32(r, 8).map(u64::from))
+                let i = o.u32(r, 4)?;
+                (o.u32(r, 0)?.into(), i & 0xff, (i >> 8) as usize, o.u32(r, 8).map(u64::from))
             })
         }));
     };
@@ -355,7 +366,7 @@ fn dinamico(c: &mut Carga, e: &Elf) {
     // Ninguna entrada da el número de símbolos: se toma el mayor que citan las tablas hash y las reubicaciones.
     let tabla = e.en(symtab);
     let tam_sim = if e.es64 { 24 } else { 16 };
-    let mut n = u32(e.en(hash), 4).filter(|_| hash != 0).unwrap_or(0) as usize;
+    let mut n = o.u32(e.en(hash), 4).filter(|_| hash != 0).unwrap_or(0) as usize;
     if gnu_hash != 0 {
         n = n.max(contar_gnu_hash(e, gnu_hash).unwrap_or(0));
     }
@@ -366,7 +377,7 @@ fn dinamico(c: &mut Carga, e: &Elf) {
         .into_par_iter()
         .map(|i| {
             let mut s = e.simbolo(tabla, textos, i).unwrap_or(Sim { nombre: String::new(), info: 0, seccion: 0, valor: 0, tam: 0, version: None });
-            s.version = u16(vs, i * 2).filter(|_| versym != 0).map(|v| v & 0x7fff);
+            s.version = o.u16(vs, i * 2).filter(|_| versym != 0).map(|v| v & 0x7fff);
             s
         })
         .collect();
@@ -410,6 +421,7 @@ fn dinamico(c: &mut Carga, e: &Elf) {
 
 /// Ejecutable estático: solo tiene, si acaso, reubicaciones IRELATIVE en una sección suelta.
 fn reubicaciones_sin_dinamico(c: &mut Carga, e: &Elf) {
+    let o = e.o;
     let maquina = c.bin.arquitectura;
     for s in e.secs.iter().filter(|s| matches!(s.tipo, 4 | 9) && s.marcas & 2 != 0) {
         let n = match (e.es64, s.tipo == 4) {
@@ -420,9 +432,9 @@ fn reubicaciones_sin_dinamico(c: &mut Carga, e: &Elf) {
         };
         for r in trozo(e.b, s.pos, s.tam).chunks_exact(n) {
             let (dir, tipo, a) = if e.es64 {
-                (u64(r, 0).unwrap_or(0), u64(r, 8).unwrap_or(0) as u32, u64(r, 16))
+                (o.u64(r, 0).unwrap_or(0), o.u64(r, 8).unwrap_or(0) as u32, o.u64(r, 16))
             } else {
-                (u32(r, 0).unwrap_or(0).into(), u32(r, 4).unwrap_or(0) & 0xff, u32(r, 8).map(u64::from))
+                (o.u32(r, 0).unwrap_or(0).into(), o.u32(r, 4).unwrap_or(0) & 0xff, o.u32(r, 8).map(u64::from))
             };
             let a = a.unwrap_or_else(|| c.bin.puntero(dir).unwrap_or(0));
             aplicar(c, maquina, dir, tipo, None, a, &|_| String::new());
@@ -456,15 +468,17 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     use Que::*;
     let que = match (m, tipo) {
         (_, 0) => return,
-        (X86_64 | X86, 8) | (Arm64, 1027) => Relativa,
+        (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) => Relativa,
         (X86_64, 1) => Simbolo { con_sumando: true, ranura: false },
         (X86, 1) => Simbolo { con_sumando: true, ranura: false },
         (Arm64, 257) => Simbolo { con_sumando: true, ranura: false },
+        (Riscv64, 2) | (Riscv32, 1) => Simbolo { con_sumando: true, ranura: false },
+        (Riscv64 | Riscv32, 5) => Simbolo { con_sumando: true, ranura: true },
         (X86_64 | X86, 6 | 7) => Simbolo { con_sumando: false, ranura: true },
         (Arm64, 1025 | 1026) => Simbolo { con_sumando: false, ranura: true },
-        (X86_64 | X86, 5) | (Arm64, 1024) => Copia,
-        (X86_64, 37) | (X86, 42) | (Arm64, 1032) => Resolutor,
-        (X86_64, 16..=18 | 36) | (X86, 14 | 35..=37 | 41) | (Arm64, 1028..=1031) => Tls,
+        (X86_64 | X86, 5) | (Arm64, 1024) | (Riscv64 | Riscv32, 4) => Copia,
+        (X86_64, 37) | (X86, 42) | (Arm64, 1032) | (Riscv64 | Riscv32, 58) => Resolutor,
+        (X86_64, 16..=18 | 36) | (X86, 14 | 35..=37 | 41) | (Arm64, 1028..=1031) | (Riscv64 | Riscv32, 6..=12) => Tls,
         _ => Otra,
     };
     match que {
@@ -512,7 +526,7 @@ fn aplicar_relr(c: &mut Carga, e: &Elf, dir: u64, tam: u64) {
     let n = if e.es64 { 8 } else { 4 };
     let mut p = 0u64;
     for w in trozo(e.en(dir), 0, tam).chunks_exact(n) {
-        let w = if e.es64 { u64(w, 0) } else { u32(w, 0).map(u64::from) }.unwrap_or(0);
+        let w = if e.es64 { e.o.u64(w, 0) } else { e.o.u32(w, 0).map(u64::from) }.unwrap_or(0);
         if w & 1 == 0 {
             c.punteros.extend(c.bin.puntero(w));
             p = w.wrapping_add(n as u64);
@@ -529,15 +543,15 @@ fn aplicar_relr(c: &mut Carga, e: &Elf, dir: u64, tam: u64) {
 
 fn contar_gnu_hash(e: &Elf, dir: u64) -> Option<usize> {
     let t = e.en(dir);
-    let (cubos, inicio, filtro) = (u32(t, 0)? as usize, u32(t, 4)? as usize, u32(t, 8)? as usize);
+    let (cubos, inicio, filtro) = (e.o.u32(t, 0)? as usize, e.o.u32(t, 4)? as usize, e.o.u32(t, 8)? as usize);
     let p = 16 + filtro.checked_mul(if e.es64 { 8 } else { 4 })?;
-    let mayor = trozo(t, p as u64, cubos as u64 * 4).as_chunks::<4>().0.iter().map(|x| u32::from_le_bytes(*x)).max()? as usize;
+    let mayor = trozo(t, p as u64, cubos as u64 * 4).as_chunks::<4>().0.iter().filter_map(|x| e.o.u32(x, 0)).max()? as usize;
     if mayor < inicio {
         return Some(inicio);
     }
     let cadenas = p.checked_add(cubos.checked_mul(4)?)?;
     let mut i = mayor;
-    while u32(t, cadenas.checked_add((i - inicio).checked_mul(4)?)?)? & 1 == 0 {
+    while e.o.u32(t, cadenas.checked_add((i - inicio).checked_mul(4)?)?)? & 1 == 0 {
         i += 1;
     }
     Some(i + 1)
@@ -547,11 +561,11 @@ fn contar_gnu_hash(e: &Elf, dir: u64) -> Option<usize> {
 fn leer_versiones(e: &Elf, dir: u64, n: u64, textos: &[u8]) -> Vec<(u16, String)> {
     let (t, mut v, mut p) = (e.en(dir), vec![], 0usize);
     for _ in 0..n.min(4096) {
-        let Some((cuantas, archivo, aux, sig)) = (|| Some((u16(t, p + 2)?, u32(t, p + 4)?, u32(t, p + 8)?, u32(t, p + 12)?)))() else { break };
+        let Some((cuantas, archivo, aux, sig)) = (|| Some((e.o.u16(t, p + 2)?, e.o.u32(t, p + 4)?, e.o.u32(t, p + 8)?, e.o.u32(t, p + 12)?)))() else { break };
         let nombre = cadena(textos, archivo as usize).unwrap_or_default();
         let mut q = p.saturating_add(aux as usize);
         for _ in 0..cuantas {
-            let Some((id, paso)) = (|| Some((u16(t, q.checked_add(6)?)?, u32(t, q.checked_add(12)?)?)))() else { break };
+            let Some((id, paso)) = (|| Some((e.o.u16(t, q.checked_add(6)?)?, e.o.u32(t, q.checked_add(12)?)?)))() else { break };
             v.push((id & 0x7fff, nombre.clone()));
             if paso == 0 || v.len() > 1 << 16 {
                 break;

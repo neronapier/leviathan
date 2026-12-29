@@ -1,6 +1,7 @@
 //! Recorrido del código de una función: bloques, llamadas, saltos, tablas de salto y direcciones citadas.
 
 use crate::modelo::*;
+use crate::valores::Registros;
 use iced_x86::{Code, ConditionCode, Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind, Register};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -59,7 +60,7 @@ impl Analisis {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Flujo {
+pub(crate) enum Flujo {
     Sigue,
     Salto(u64),
     Condicional(u64),
@@ -74,7 +75,7 @@ enum Flujo {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Tabla {
+pub(crate) enum Tabla {
     /// Puntero completo en cada entrada.
     Absoluta { dir: u64, limite: Option<u32> },
     /// Entero de `ancho` bytes, desplazado y sumado a `base`.
@@ -89,17 +90,17 @@ impl Tabla {
     }
 }
 
-struct Paso {
-    largo: u32,
-    flujo: Flujo,
-    cita: Option<u64>,
-    pila: Pila,
-    rara: bool,
+pub(crate) struct Paso {
+    pub largo: u32,
+    pub flujo: Flujo,
+    pub cita: Option<u64>,
+    pub pila: Pila,
+    pub rara: bool,
 }
 
 /// Efecto sobre el puntero de pila.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Pila {
+pub(crate) enum Pila {
     Igual,
     /// Bytes que se reservan (positivo) o se liberan.
     Mueve(i64),
@@ -134,6 +135,7 @@ impl Bits {
 enum Maquina<'a> {
     X86 { d: Decoder<'a>, i: Instruction, bits64: bool, e: Box<Estado> },
     Arm { r: Box<[Option<Valor>; 32]>, cmp: Option<u32>, b: &'a [u8], ini: u64, pos: usize },
+    Otra { r: Box<Registros>, b: &'a [u8], ini: u64 },
 }
 
 /// Lo que se recuerda en x86 para reconocer las tablas de salto.
@@ -292,7 +294,11 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                         if dentro(d) && !cola { pendientes.push((d, altura, cruce)) } else { a.saltos.push((d, con_marco)); vuelve(cruce, Some(d)); }
                     }
                     Flujo::SaltoRanura(d) => {
-                        let forma = if cx.bin.arquitectura == Arquitectura::Arm64 { trampolin_arm(cx.bin, ini) == Some(d) } else { a.instrucciones <= 2 };
+                        let forma = match cx.bin.arquitectura {
+                            Arquitectura::X86_64 | Arquitectura::X86 => a.instrucciones <= 2,
+                            Arquitectura::Arm64 => trampolin_arm(cx.bin, ini) == Some(d),
+                            Arquitectura::Riscv64 | Arquitectura::Riscv32 => a.instrucciones == 3 && crate::riscv::es_plt(cx.bin, ini),
+                        };
                         if forma {
                             a.trampolin = cx.ranuras.contains_key(&d).then_some(d);
                         }
@@ -379,7 +385,7 @@ fn barrer_huecos(cx: &Contexto, m: &mut Maquina, a: &mut Analisis, ini: u64, top
     ocupado.extend_from_slice(&a.tablas);
     fundir(&mut ocupado);
     ocupado.push((tope, tope));
-    let paso = if matches!(m, Maquina::Arm { .. }) { 4 } else { 1 };
+    let paso = cx.bin.arquitectura.alineacion();
     let mut p = ini;
     let mut sin_uso = vec![];
     for (z, sig) in ocupado {
@@ -428,8 +434,8 @@ fn parece_cola(cx: &Contexto, ini: u64, destino: u64, tope: u64) -> bool {
 
 /// Alineada, o precedida de relleno o de una instrucción que no continúa.
 pub fn parece_inicio(bin: &Binario, dir: u64) -> bool {
-    if bin.arquitectura == Arquitectura::Arm64 {
-        return dir.is_multiple_of(4);
+    if !bin.arquitectura.es_x86() {
+        return dir.is_multiple_of(bin.arquitectura.alineacion());
     }
     dir.is_multiple_of(16)
         || bin.region(dir).is_some_and(|r| r.dir == dir)
@@ -470,10 +476,10 @@ fn leer_tabla(cx: &Contexto, t: Tabla, ini: u64, tope: u64, cerrado: bool, limit
         Tabla::Absoluta { .. } => cx.bin.arquitectura.bytes_puntero() as u64,
         Tabla::Relativa { ancho, .. } => ancho.into(),
     };
-    let arm = cx.bin.arquitectura == Arquitectura::Arm64;
+    let fija = cx.bin.arquitectura.alineacion();
     let maximo = match t {
         // En x86 la cota se deduce de instrucciones cercanas: con el final declarado no hace falta arriesgarse.
-        Tabla::Absoluta { limite: Some(n), .. } | Tabla::Relativa { limite: Some(n), .. } if arm || !cerrado => n.min(1 << 16),
+        Tabla::Absoluta { limite: Some(n), .. } | Tabla::Relativa { limite: Some(n), .. } if fija > 1 || !cerrado => n.min(1 << 16),
         // Con entradas de uno o dos bytes casi cualquier valor parece válido.
         Tabla::Relativa { ancho: 1 | 2, .. } => return,
         _ => 1 << 16,
@@ -492,14 +498,14 @@ fn leer_tabla(cx: &Contexto, t: Tabla, ini: u64, tope: u64, cerrado: bool, limit
             Tabla::Relativa { ancho, signo, desp, base, .. } => {
                 let v = match ancho {
                     1 => cx.bin.leer::<1>(p).map(|b| if signo { b[0] as i8 as u64 } else { b[0].into() }),
-                    2 => cx.bin.leer::<2>(p).map(|b| if signo { i16::from_le_bytes(b) as u64 } else { u16::from_le_bytes(b).into() }),
+                    2 => cx.bin.u16(p).map(|v| if signo { v as i16 as u64 } else { v.into() }),
                     _ => cx.bin.u32(p).map(|v| if signo { v as i32 as u64 } else { v.into() }),
                 };
-                v.map(|v| base.wrapping_add(v << desp) & if cx.bin.arquitectura == Arquitectura::X86 { 0xffff_ffff } else { u64::MAX })
+                v.map(|v| base.wrapping_add(v << desp) & if cx.bin.arquitectura.bytes_puntero() == 4 { 0xffff_ffff } else { u64::MAX })
             }
         };
         match d {
-            Some(d) if d >= ini && d < tope && !(arm && d % 4 != 0) => destinos.push((d, None, cruce)),
+            Some(d) if d >= ini && d < tope && d.is_multiple_of(fija) => destinos.push((d, None, cruce)),
             // Con el número de casos conocido, un destino algo más allá del límite delata que el límite es falso.
             Some(d) if acotada && d > ini && d - ini < 1 << 16 && cx.bin.es_codigo(d) => fuera.push(d),
             _ => break,
@@ -519,6 +525,7 @@ impl<'a> Maquina<'a> {
     fn nueva(bin: &Binario, b: &'a [u8], ini: u64) -> Self {
         match bin.arquitectura {
             Arquitectura::Arm64 => Maquina::Arm { r: Box::new([None; 32]), cmp: None, b, ini, pos: 0 },
+            a if !a.es_x86() => Maquina::Otra { r: Box::new(Registros::nuevo(8 * a.bytes_puntero() as u8)), b, ini },
             a => {
                 let bits64 = a == Arquitectura::X86_64;
                 Maquina::X86 { d: Decoder::with_ip(if bits64 { 64 } else { 32 }, b, ini, DecoderOptions::NONE), i: Instruction::default(), bits64, e: Box::default() }
@@ -542,6 +549,10 @@ impl<'a> Maquina<'a> {
                 *pos = (dir - *ini) as usize;
                 dir.is_multiple_of(4)
             }
+            Maquina::Otra { r, .. } => {
+                r.olvida();
+                true
+            }
         }
     }
 
@@ -562,6 +573,10 @@ impl<'a> Maquina<'a> {
                     None => Paso { largo: 4, flujo: Flujo::Invalida, cita: None, pila: Pila::Igual, rara: false },
                 }
             }
+            Maquina::Otra { r, b, ini } => {
+                let b = b.get((dir - *ini) as usize..).unwrap_or(&[]);
+                crate::riscv::paso(cx, b, dir, cx.bin.arquitectura == Arquitectura::Riscv64, r, tablas)
+            }
         }
     }
 }
@@ -570,6 +585,16 @@ impl<'a> Maquina<'a> {
 pub fn saltar_relleno(bin: &Binario, dir: u64) -> u64 {
     let Some(b) = bin.desde(dir) else { return dir };
     let mut p = 0;
+    if matches!(bin.arquitectura, Arquitectura::Riscv64 | Arquitectura::Riscv32) {
+        // `nop`, comprimido o no, y ceros.
+        loop {
+            match (crate::lectura::u16(b, p), crate::lectura::u32(b, p)) {
+                (Some(0 | 1), _) => p += 2,
+                (_, Some(0x13)) => p += 4,
+                _ => return dir + p as u64,
+            }
+        }
+    }
     if bin.arquitectura == Arquitectura::Arm64 {
         while let Some(0xd503_201f | 0 | 0xd43e_0000) = crate::lectura::u32(b, p) {
             p += 4;

@@ -129,7 +129,7 @@ impl<'a> Carga<'a> {
 
     pub fn escribir_puntero(&mut self, dir: u64, v: u64) -> bool {
         let n = self.bin.arquitectura.bytes_puntero();
-        self.escribir(dir, &v.to_le_bytes()[..n])
+        if self.bin.mayor { self.escribir(dir, &v.to_be_bytes()[8 - n..]) } else { self.escribir(dir, &v.to_le_bytes()[..n]) }
     }
 
     pub fn semilla(&mut self, dir: u64, fin: Option<u64>, origen: Origen) {

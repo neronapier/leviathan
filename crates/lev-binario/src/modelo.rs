@@ -26,11 +26,24 @@ pub enum Arquitectura {
     X86_64,
     X86,
     Arm64,
+    Riscv64,
+    Riscv32,
 }
 
 impl Arquitectura {
+    /// Las instrucciones empiezan siempre en múltiplos de estos bytes.
+    pub fn alineacion(self) -> u64 {
+        match self {
+            Self::X86_64 | Self::X86 => 1,
+            Self::Arm64 => 4,
+            Self::Riscv64 | Self::Riscv32 => 2,
+        }
+    }
+    pub(crate) fn es_x86(self) -> bool {
+        matches!(self, Self::X86_64 | Self::X86)
+    }
     pub fn bytes_puntero(self) -> usize {
-        if self == Self::X86 { 4 } else { 8 }
+        if matches!(self, Self::X86 | Self::Riscv32) { 4 } else { 8 }
     }
 }
 
@@ -50,6 +63,13 @@ pub enum Abi {
     WinArm64,
     /// Apple sobre ARM64: las variádicas viajan siempre en la pila.
     AppleArm64,
+    /// RISC-V de 64 bits con los `double` en registros de coma flotante.
+    Lp64d,
+    /// RISC-V de 64 bits sin registros de coma flotante para los argumentos.
+    Lp64,
+    /// RISC-V de 32 bits, con y sin argumentos en coma flotante.
+    Ilp32d,
+    Ilp32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -190,6 +210,10 @@ pub struct Binario {
     pub clase: Clase,
     pub arquitectura: Arquitectura,
     pub abi: Abi,
+    /// Orden de bytes de los datos: verdadero si va primero el de más peso.
+    pub mayor: bool,
+    /// Valor del registro de datos globales (`gp`), fijo en todo el programa.
+    pub gp: Option<u64>,
     pub base: u64,
     pub entrada: Option<u64>,
     /// Ordenadas por dirección y sin solaparse.
@@ -235,16 +259,24 @@ impl Binario {
         Some(b)
     }
     pub fn u32(&self, dir: u64) -> Option<u32> {
-        self.leer(dir).map(u32::from_le_bytes)
+        self.leer(dir).map(if self.mayor { u32::from_be_bytes } else { u32::from_le_bytes })
+    }
+    pub fn u16(&self, dir: u64) -> Option<u16> {
+        self.leer(dir).map(if self.mayor { u16::from_be_bytes } else { u16::from_le_bytes })
     }
     pub fn u64(&self, dir: u64) -> Option<u64> {
-        self.leer(dir).map(u64::from_le_bytes)
+        self.leer(dir).map(if self.mayor { u64::from_be_bytes } else { u64::from_le_bytes })
     }
     pub fn puntero(&self, dir: u64) -> Option<u64> {
-        if self.arquitectura == Arquitectura::X86 { self.u32(dir).map(u64::from) } else { self.u64(dir) }
+        if self.arquitectura.bytes_puntero() == 4 { self.u32(dir).map(u64::from) } else { self.u64(dir) }
     }
     pub fn es_codigo(&self, dir: u64) -> bool {
         self.region(dir).is_some_and(|r| r.x && dir - r.dir < r.datos.len() as u64)
+    }
+    /// Registros generales que siempre valen lo mismo al entrar en la función de `dir`.
+    pub fn valores_de_entrada(&self, _dir: u64) -> Vec<(u8, u64)> {
+        // En RISC-V, `gp` es x3.
+        self.gp.map(|v| (3, v)).into_iter().collect()
     }
     pub fn funcion(&self, dir: u64) -> Option<&Candidata> {
         self.funciones.binary_search_by_key(&dir, |f| f.dir).ok().map(|i| &self.funciones[i])

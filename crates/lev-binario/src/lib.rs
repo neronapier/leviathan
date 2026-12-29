@@ -21,10 +21,14 @@ mod objeto;
 mod pdb;
 mod pe;
 pub mod prototipos;
+mod riscv;
 mod swift;
+mod valores;
 
 pub use analisis::{desensamblar_arm64, TextoArm64};
 pub use modelo::*;
+pub use riscv::texto as desensamblar_riscv;
+pub use valores::Texto;
 
 use carga::Carga;
 use rustc_hash::FxHashMap;
@@ -107,6 +111,9 @@ fn completar(c: &mut Carga, pdb: Option<&[u8]>) {
     // Go y LC_FUNCTION_STARTS enumeran todo: deducir más solo añadiría errores.
     let con_c = c.bin.importaciones.iter().any(|i| i.original.contains("libc_start_main"));
     let exhaustivo = (!de_go.is_empty() && !con_c) || c.semillas.iter().any(|s| s.origen == Origen::FunctionStarts);
+    if matches!(c.bin.arquitectura, Arquitectura::Riscv64 | Arquitectura::Riscv32) {
+        c.bin.gp = riscv::gp(&c.bin);
+    }
     funciones::buscar(c, exhaustivo);
 
     let s = &mut c.bin.simbolos;

@@ -96,7 +96,7 @@ impl Motor<'_> {
     fn admisible(&self, dir: u64) -> bool {
         let en = |v: &[(u64, u64)]| v.iter().any(|z| dir >= z.0 && dir < z.1);
         self.c.bin.es_codigo(dir)
-            && (self.c.bin.arquitectura != Arquitectura::Arm64 || dir.is_multiple_of(4))
+            && dir.is_multiple_of(self.c.bin.arquitectura.alineacion())
             && !en(&self.c.trampolines)
             && !en(&self.c.no_codigo)
     }
@@ -373,6 +373,7 @@ impl Motor<'_> {
             tablas.extend(self.tablas_absolutas());
             fundir(&mut tablas);
             let tablas = &tablas;
+            let orden = crate::lectura::Orden { mayor: bin.mayor };
             let hallados: Vec<u64> = bin
                 .regiones
                 .par_iter()
@@ -380,7 +381,7 @@ impl Motor<'_> {
                 .flat_map_iter(|r| {
                     let salto = (r.dir.wrapping_neg() % n as u64) as usize;
                     r.datos.get(salto..).unwrap_or(&[]).chunks_exact(n).enumerate().filter_map(move |(i, t)| {
-                        let v = if n == 8 { crate::lectura::u64(t, 0) } else { crate::lectura::u32(t, 0).map(u64::from) }?;
+                        let v = if n == 8 { orden.u64(t, 0) } else { orden.u32(t, 0).map(u64::from) }?;
                         (v >= min && v < max && tramo(tablas, r.dir + (salto + i * n) as u64).is_none()).then_some(v)
                     })
                 })
@@ -396,7 +397,7 @@ impl Motor<'_> {
     fn tablas_absolutas(&self) -> Vec<(u64, u64)> {
         let bin = &self.c.bin;
         let n = bin.arquitectura.bytes_puntero() as u64;
-        if bin.arquitectura == Arquitectura::Arm64 {
+        if !bin.arquitectura.es_x86() {
             return vec![];
         }
         let escala = if n == 8 { 0xc5 } else { 0x85 };
@@ -550,7 +551,7 @@ impl Motor<'_> {
             }
         }
         let cx = self.contexto();
-        let arm = self.c.bin.arquitectura == Arquitectura::Arm64;
+        let fija = self.c.bin.arquitectura.alineacion();
         let nuevas: Vec<u64> = huecos
             .par_iter()
             .flat_map_iter(|&(ini, fin)| {
@@ -585,8 +586,8 @@ impl Motor<'_> {
                         continue;
                     }
                     tope = (tope / 2).max(300);
-                    if arm {
-                        p = z.max(q + 4);
+                    if fija > 1 {
+                        p = z.max(q + fija);
                     } else {
                         p = z.max(q + 1).next_multiple_of(16);
                     }
