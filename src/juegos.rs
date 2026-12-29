@@ -52,15 +52,39 @@ pub fn propio(ruta: &str) -> bool {
 }
 
 /// ¿Lo ha entregado ya el motor del juego? Entonces no se decompila otra vez por su cuenta.
-pub fn entregado(ms: &[Motor], b: &[u8]) -> bool {
+pub fn entregado(ds: &[Deteccion], b: &[u8]) -> bool {
+    let hay = |v: &[Motor]| ds.iter().any(|d| v.contains(&d.motor));
     match crate::motores::reconocer(b) {
         Some((m, _)) => match m.nombre {
-            "lev-js" => ms.iter().any(|m| matches!(m, Motor::RpgMaker | Motor::Cocos)),
-            "lev-lua" => ms.iter().any(|m| matches!(m, Motor::Cocos | Motor::Source | Motor::CryEngine)),
+            "lev-js" => hay(&[Motor::RpgMaker, Motor::Cocos]),
+            "lev-lua" => hay(&[Motor::Cocos, Motor::Source, Motor::CryEngine]),
             _ => false,
         },
         None => false,
     }
+}
+
+/// Un programa nativo mayor que esto se señala, pero no se decompila junto con el juego: tardaría horas.
+pub const MAX_NATIVO: u64 = 8 << 20;
+/// ¿Es un programa nativo con código del propio juego? Por el sitio y el nombre que le da cada motor.
+pub fn nativo_propio(ds: &[Deteccion], ruta: &str) -> bool {
+    let baja = ruta.to_lowercase();
+    let h = baja.rsplit('/').next().unwrap_or(&baja);
+    let t = h.split('.').next().unwrap_or(h);
+    let t = t.strip_prefix("lib").unwrap_or(t);
+    ds.iter().any(|d| match d.motor {
+        // El motor solo carga estas dos, y los sombreadores, de la carpeta de cada juego.
+        Motor::Source => (matches!(t, "client" | "server") || t.starts_with("game_shader")) && baja.contains("bin/"),
+        Motor::CryEngine => baja.contains("bin") && (t.starts_with("game") || t.starts_with("crygame") || t.ends_with("game")) && !["gamelauncher", "gameserver", "crygameplatform"].contains(&t),
+        // Con guiones, la biblioteca es solo el motor.
+        Motor::Cocos => d.variante.is_none() && matches!(t, "cocos2dcpp" | "mygame" | "game" | "hellocpp"),
+        Motor::GameMaker => d.variante.is_some_and(|v| v.starts_with("YYC")) && (t == "yoyo" || h.ends_with(".exe")),
+        Motor::Unreal => matches!(h, "libue4.so" | "libunreal.so") || baja.split_once("/binaries/").is_some_and(|(p, r)| {
+            let p = p.rsplit('/').next().unwrap_or(p);
+            r.matches('/').count() == 1 && p != "engine" && t.strip_prefix(p).is_some_and(|r| r.is_empty() || r.starts_with('-'))
+        }),
+        _ => false,
+    })
 }
 
 /// Extrae el juego en `destino`, archivo a archivo: puede ocupar mucho más que la memoria.

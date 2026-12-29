@@ -164,3 +164,46 @@ fn cryengine() {
         assert!(lee(f, "Assets/datos.pak/Libs/luz.xml.texto.xml").contains("<Nota>hola</Nota>"));
     });
 }
+
+/// El código nativo del propio juego va al núcleo; el del motor solo se señala.
+#[test]
+fn nativo_del_juego() {
+    if std::process::Command::new("gcc").arg("--version").output().is_err() {
+        eprintln!("sin gcc: se omite");
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let c = d.path().join("faro.c");
+    std::fs::write(&c, "int puntos(int a, int b) { return a * 3 + b; }\n").unwrap();
+    let so = d.path().join("faro.so");
+    assert!(std::process::Command::new("gcc").args(["-shared", "-fPIC", "-O1", "-o"]).arg(&so).arg(&c).status().unwrap().success());
+    let b = std::fs::read(so).unwrap();
+    let nativos = |docs: &[Documento]| docs.iter().filter(|d| matches!(d.contenido, Contenido::Nativo { .. })).map(|d| d.nombre.clone()).collect::<Vec<_>>();
+    carpeta_y_zip(&[("Faro.cryproject", cry::PROYECTO.to_vec()), ("bin/linux_x64/libGame.so", b.clone()), ("bin/linux_x64/libCryAction.so", b.clone())], &|docs, _| {
+        assert_eq!(nativos(docs), ["libGame.so"]);
+        assert!(notas(&docs[0]).iter().any(|n| n.starts_with("1 programas nativos")), "{:?}", notas(&docs[0]));
+    });
+    carpeta_y_zip(&[("faro/gameinfo.txt", so::FICHA.to_vec()), ("faro/bin/linux64/server.so", b.clone()), ("bin/linux64/engine.so", b)], &|docs, _| assert_eq!(nativos(docs), ["server.so"]));
+}
+#[test]
+fn quien_es_del_juego() {
+    use leviathan::juegos::nativo_propio;
+    use lev_juegos::{Deteccion, Motor};
+    let d = |motor, variante| [Deteccion { motor, version: String::new(), variante, evidencias: vec![], cifrado: vec![] }];
+    for (m, v, r, es) in [
+        (Motor::Unreal, None, "Faro/Binaries/Win64/Faro-Win64-Shipping.exe", true),
+        (Motor::Unreal, None, "Faro/Binaries/Win64/tbb12.dll", false),
+        (Motor::Unreal, None, "Engine/Binaries/Win64/Engine.dll", false),
+        (Motor::GameMaker, Some("YYC (código nativo)"), "lib/arm64-v8a/libyoyo.so", true),
+        (Motor::GameMaker, Some("código intermedio"), "lib/arm64-v8a/libyoyo.so", false),
+        (Motor::Cocos, None, "lib/armeabi/libcocos2dcpp.so", true),
+        (Motor::Cocos, None, "lib/armeabi/libcocos2dlua.so", false),
+        (Motor::Source, None, "faro/bin/client.dll", true),
+        (Motor::Source, None, "bin/engine.dll", false),
+        (Motor::CryEngine, None, "Bin64/CrySystem.dll", false),
+        (Motor::Unity, Some("IL2CPP"), "GameAssembly.dll", false),
+        (Motor::Godot, None, "bin/game.dll", false),
+    ] {
+        assert_eq!(nativo_propio(&d(m, v), r), es, "{r}");
+    }
+}

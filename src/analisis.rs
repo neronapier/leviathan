@@ -11,6 +11,7 @@ use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
 use lev_proyecto::proyecto::Proyecto;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -179,6 +180,12 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
             if juego.is_some() {
                 // Del motor del juego no interesa su código, que es siempre el mismo.
                 match identificar_bytes(&a.trozo(r, 0, 1 << 20)).clase {
+                    Clase::Nativo if juegos::nativo_propio(&ms, r) => {
+                        if a.largo(r) > juegos::MAX_NATIVO {
+                            avisos.push(grande(r, a.largo(r)));
+                            continue;
+                        }
+                    }
                     Clase::Nativo if a.leer(r).is_some_and(|b| identificar_bytes(&b).clase == Clase::Nativo) => { nativos += 1; continue }
                     Clase::Nativo | Clase::Bytecode if juegos::propio(r) && !a.leer(r).is_some_and(|b| juegos::entregado(&ms, &b)) => {}
                     _ => continue,
@@ -208,7 +215,21 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                     if identificar_bytes(&b).clase == Clase::Bytecode {
                         desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
                         // Unity con Mono lleva sus ensamblados de .NET dentro del APK.
-                        for (r, d) in a.soltar().filter(|(r, d)| juego.is_some() && d.starts_with(b"MZ") && juegos::propio(r)) {
+                        let mut nativos = HashSet::new();
+                        for (r, d) in a.soltar().filter(|(r, _)| juego.is_some() && juegos::propio(r)) {
+                            if juegos::nativo_propio(&ms, &r) && identificar_bytes(&d).clase == Clase::Nativo {
+                                // La misma biblioteca va una vez por procesador: basta una, y la primera es la de arm64.
+                                if !nativos.insert(r.rsplit('/').next().unwrap_or(&r).to_string()) {
+                                } else if d.len() as u64 > juegos::MAX_NATIVO {
+                                    avisos.push(grande(&r, d.len() as u64));
+                                } else {
+                                    desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                                }
+                                continue;
+                            }
+                            if !d.starts_with(b"MZ") {
+                                continue;
+                            }
                             if identificar_bytes(&d).clase == Clase::Bytecode {
                                 desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
                             }
@@ -220,6 +241,12 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                             if juego.is_some() {
                                 match identificar_bytes(&d).clase {
                                     Clase::Bytecode if juegos::propio(&r) && !juegos::entregado(&ms, &d) => {}
+                                    Clase::Nativo if juegos::nativo_propio(&ms, &r) => {
+                                        if d.len() as u64 > juegos::MAX_NATIVO {
+                                            avisos.push(grande(&r, d.len() as u64));
+                                            continue;
+                                        }
+                                    }
                                     Clase::Nativo => { nativos += 1; continue }
                                     _ => continue,
                                 }
@@ -292,12 +319,15 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     Ok((docs, proyecto))
 }
 
+fn grande(r: &str, n: u64) -> String {
+    format!("{r}: contiene código propio del juego, pero ocupa {} MB; no se decompila con el resto porque tardaría mucho: ábrelo suelto", n >> 20)
+}
 /// `None` si ningún motor de juegos reconoce el conjunto.
-fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control, motores: &mut Vec<lev_juegos::Motor>) -> Result<Option<Documento>> {
+fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control, vistos: &mut Vec<lev_juegos::Deteccion>) -> Result<Option<Documento>> {
     ctl.fijar("Buscando un motor de juegos", 0)?;
     let ds = lev_juegos::detectar(a);
     let Some(d) = ds.first() else { return Ok(None) };
-    motores.extend(ds.iter().map(|d| d.motor));
+    vistos.extend(ds.iter().cloned());
     ctl.fijar(format!("Extrayendo el juego de {}", juegos::nombre(d.motor)), 0)?;
     let dir = salida.join("juego");
     let contenido = juegos::extraer(a, &ds, &dir.join("fuentes"), ctl).map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Fuentes);
