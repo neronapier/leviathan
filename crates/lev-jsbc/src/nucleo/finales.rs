@@ -137,7 +137,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     if !arg.is_empty() || prop(&k, "iterator").is_none() { return mal!()  }
     for x in &reg { for o in &b[*x as usize].ops { if let Op::Haz(Ex::Asigna(a, _)) = o && let Ex::Casilla(a, k) = **a && propias.contains(&(a, k)) && matches!(d.valor(&Ex::Casilla(a, k)), Ex::LlamaCon(..) | Ex::Prop(..)) { return mal!() } } }
     for y in otras {
-        let mut p = Par { b, exc: Var::MAX, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default(), mismas: FxHashSet::default() };
+        let mut p = Par { b, exc: Var::MAX, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default(), mismas: FxHashSet::default(), llegadas: FxHashMap::default(), hechas: FxHashSet::default() };
         if !p.casa((sale, 0), (y, 0)) { return mal!() }
     }
     let man = b[s].man.clone();
@@ -287,6 +287,9 @@ struct Par<'a> {
     vistos: FxHashSet<(Pos, Pos)>,
     /// Variables a las que la copia y el manejador dan el mismo valor.
     mismas: FxHashSet<Var>,
+    /// Veces que se llega a cada punto del manejador, y en cuáles la copia hace cada asignación de `extra`.
+    llegadas: FxHashMap<Pos, u32>,
+    hechas: FxHashSet<(Pos, Var, u32)>,
 }
 
 impl Par<'_> {
@@ -300,13 +303,22 @@ impl Par<'_> {
         });
         e
     }
+    fn apunta(&mut self, f: Pos, w: Var, e: Extra) {
+        self.hechas.insert((f, w, self.llegadas.get(&f).copied().unwrap_or(0)));
+        self.extra.push((f, w, e));
+    }
+    /// Si la copia hace esa asignación en todos los caminos que llegan ahí.
+    fn siempre(&self, f: Pos, w: Var) -> bool { (1..=self.llegadas.get(&f).copied().unwrap_or(0)).all(|n| self.hechas.contains(&(f, w, n))) }
     fn casa(&mut self, f: Pos, c: Pos) -> bool {
         let mut pend = vec![(f, c)];
         while let Some((f, c)) = pend.pop() {
-            let (mut f, mut c) = (avanza(self.b, f), avanza(self.b, c));
-            if !self.vistos.insert((f, c)) { continue }
+            let (mut f, mut c) = (f, c);
+            if !self.vistos.insert((avanza(self.b, f), avanza(self.b, c))) { continue }
+            let mut ultima = None;
             loop {
+                let (f0, c0) = (f, c);
                 f = avanza(self.b, f);
+                for p in [f0, f] { if ultima != Some(p) { ultima = Some(p); *self.llegadas.entry(p).or_default() += 1 } }
                 let (x, _) = (&self.b[f.0 as usize], 0);
                 if f.1 == x.ops.len() && matches!(&x.fin, Fin::Lanza(Ex::Var(v)) if *v == self.exc) {
                     // Lo que quede de asignaciones simples en la copia ya es de la continuación.
@@ -329,14 +341,21 @@ impl Par<'_> {
                     (Some(Op::Pon(v, e)), Some(Op::Pon(w, g))) if self.pasa(g) == *e => {
                         if v != w {
                             self.var.insert(*w, *v);
-                            self.extra.push((f, *w, Extra::Destino));
+                            self.apunta(f, *w, Extra::Destino);
                         } else { self.mismas.insert(*v); }
                     }
-                    (Some(Op::Haz(e)), Some(Op::Pon(w, g))) if self.pasa(g) == *e => self.extra.push((f, *w, Extra::Resultado)),
+                    (Some(Op::Haz(e)), Some(Op::Pon(w, g))) if self.pasa(g) == *e => self.apunta(f, *w, Extra::Resultado),
                     (Some(Op::Haz(e)), Some(Op::Haz(g))) if self.pasa(g) == *e => {}
                     (Some(Op::Ambito(n, e)), Some(Op::Ambito(m, g))) if self.pasa(g) == *e => { self.amb.insert(*m, *n); }
                     (Some(Op::Depura), Some(Op::Depura)) => {}
-                    (_, Some(Op::Pon(w, g))) if puro(g) => { let g = self.pasa(g); self.extra.push((f, *w, Extra::Valor(g))); c.1 += 1; continue }
+                    (_, Some(Op::Pon(w, g))) if puro(g) => {
+                        // Si el manejador ya ha saltado y la copia no, la asignación es solo de esta rama: va antes del salto.
+                        if c == c0 && f != f0 { if let Some(n) = self.llegadas.get_mut(&f) { *n -= 1 } f = f0; ultima = Some(f0) }
+                        let g = self.pasa(g);
+                        self.apunta(f, *w, Extra::Valor(g));
+                        c.1 += 1;
+                        continue;
+                    }
                     (None, None) => {
                         let mut ig = |a: &[u32], z: &[u32]| { if a.len() != z.len() { return false } for (a, z) in a.iter().zip(z) { pend.push(((*a, 0), (*z, 0))) } true };
                         let (mut l, mut m) = (vec![], vec![]);
@@ -448,7 +467,7 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
     let mut comunes: FxHashSet<Var> = FxHashSet::default();
     let mut por_salida: Vec<(Vec<(Pos, Var, Extra)>, Pos)> = vec![];
     for &y in &sal {
-        let mut p = Par { b, exc, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default(), mismas: FxHashSet::default() };
+        let mut p = Par { b, exc, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default(), mismas: FxHashSet::default(), llegadas: FxHashMap::default(), hechas: FxHashSet::default() };
         if !p.casa((h, 1), (y, 0)) { return false }
         let Some(k) = p.fin else { return false };
         // Solo importan las asignaciones que se leen después de la copia.
@@ -469,6 +488,7 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
             for (_, w, e) in &p.extra { if let Extra::Valor(e) = e && hace_falta.contains(w) { e.cada(&mut |e| if let Ex::Var(x) = e { hace_falta.insert(*x); }) } }
             if hace_falta.len() == n { break }
         }
+        if p.extra.iter().any(|e| hace_falta.contains(&e.1) && !p.siempre(e.0, e.1)) { return false }
         let ex: Vec<_> = p.extra.into_iter().filter(|e| hace_falta.contains(&e.1)).collect();
         por_salida.push((ex.clone(), k));
         for (q, w, e) in ex { let n = extras.len(); if extras.entry((q, w)).or_insert_with(|| (n, e.clone())).1 != e { return false } }

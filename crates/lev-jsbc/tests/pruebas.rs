@@ -32,7 +32,12 @@ fn corre(js: &Path) -> Option<String> {
 }
 
 /// Compiladores oficiales disponibles, con la versión de bytecode que escriben.
+/// Se busca una sola vez: dos pruebas a la vez se pisarían el archivo con el que se mira la versión.
 fn compiladores() -> Vec<(u32, PathBuf)> {
+    static V: std::sync::OnceLock<Vec<(u32, PathBuf)>> = std::sync::OnceLock::new();
+    V.get_or_init(busca_compiladores).clone()
+}
+fn busca_compiladores() -> Vec<(u32, PathBuf)> {
     let Some(d) = std::env::var_os("LEV_HERMESC") else { println!("OMITIDA: falta LEV_HERMESC, la carpeta con los compiladores de Hermes"); return vec![] };
     let t = carpeta("versiones");
     std::fs::write(t.join("a.js"), "print(1);").unwrap();

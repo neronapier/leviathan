@@ -160,7 +160,11 @@ impl G {
         if k > 0 && self.a.si(4) { let e = self.a.n(9); ps[k - 1] = format!("{} = {e}", ps[k - 1]) }
         let (gen_, asi) = (q == 2 && self.a.si(2), q == 2 && self.asinc && self.a.si(2));
         let asi = asi && !gen_;
-        match q { 1 => self.l(&format!("const {f} = ({}) => {{", ps.join(", "))), _ => self.l(&format!("{}function{} {f}({}) {{", if asi { "async " } else { "" }, if gen_ { "*" } else { "" }, ps.join(", "))) }
+        // Hermes hasta la 96 saca del `catch` las funciones que se declaran en él, y ahí la variable del `catch` pasa a ser
+        // una global que no existe: el fallo ya está en el bytecode. Dentro de un `catch` van como expresión.
+        let expresion = q != 1 && self.fijas.iter().any(|x| x.starts_with("m("));
+        let (pre, est, ps) = (if asi { "async " } else { "" }, if gen_ { "*" } else { "" }, ps.join(", "));
+        self.l(&if q == 1 { format!("const {f} = ({ps}) => {{") } else if expresion { format!("const {f} = {pre}function{est} ({ps}) {{") } else { format!("{pre}function{est} {f}({ps}) {{") });
         let v = std::mem::replace(&mut self.bucles, vec![]);
         let g = (self.en_gen, self.en_asinc, self.en_fun, self.en_final, self.this, self.prof);
         // Dentro de otra función solo se leen, y a veces se cambian, las de fuera.
@@ -178,7 +182,7 @@ impl G {
         let e = self.ex(2);
         self.l(&format!("return {e};"));
         self.sangria -= 1;
-        self.l(if q == 1 { "};" } else { "}" });
+        self.l(if q == 1 || expresion { "};" } else { "}" });
         self.vars = nv; self.fijas = nf; self.funs.truncate(nn); self.gens.truncate(ng);
         (self.en_gen, self.en_asinc, self.en_fun, self.en_final, self.this, self.prof) = g;
         self.bucles = v;

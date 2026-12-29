@@ -27,3 +27,29 @@ print(String(cuenta(1)));
 modo = 0;
 print(String(cuenta()), modo);
 print(String(cuenta(2)), modo);
+
+// Aquí la copia normal escribe `c` solo en una rama del `finally`.
+var h;
+function rama(a, b, c) {
+  if (b) {
+    try {
+      if (anota(1, b)) {
+      } else if (++a) {
+      } else {
+        h = 1;
+        c = anota(2, 5);
+      }
+    } finally {
+      anota(67, (c ||= ++a));
+    }
+  }
+  if (anota(1, 1) < (a || 8)) {
+    anota(3, a);
+  } else if (c) {
+    anota(4, c);
+  }
+  return 0;
+}
+rama(1, 3, 5);
+rama(1, 3, 0);
+rama(-1, 0, 0);
