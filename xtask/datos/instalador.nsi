@@ -8,6 +8,8 @@ ManifestDPIAware true
 Name "Leviathan"
 OutFile "${SALIDA}"
 RequestExecutionLevel user
+; Sin fechas: el mismo commit da siempre el mismo instalador.
+SetDateSave off
 SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 InstallDir "$LOCALAPPDATA\Programs\Leviathan"
