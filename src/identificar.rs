@@ -85,7 +85,9 @@ fn nativo(b: &[u8]) -> Option<Tipo> {
                 62 => "x86-64".into(),
                 3 => "x86".into(),
                 183 => "ARM64".into(),
-                40 => "ARM".into(),
+                // `BE8` y las de orden mayor aún no se admiten.
+                40 if e.little_endian => "ARM de 32 bits".into(),
+                40 => "ARM de 32 bits, big endian".into(),
                 243 => if e.is_64 { "RISC-V de 64 bits".into() } else { "RISC-V de 32 bits".into() },
                 8 => "MIPS".into(),
                 20 => "PowerPC".into(),
