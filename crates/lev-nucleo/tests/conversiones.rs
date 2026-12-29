@@ -113,3 +113,9 @@ fn lo_que_c_no_define_no_equivale_a_detenerse() {
     m.cuerpo = vec![S::Asigna("v".into(), i, E::Div { resto: false, t: i, a: bx(E::Num(1, i)), b: bx(E::Num(0, i)) }, 0), S::Trampa];
     assert!(comparar(&p, BASE, &f, &m, 200).dif.is_some(), "{}", m.escribir());
 }
+#[test]
+fn sumar_un_bit_es_cambiarlo() {
+    let v = || bx(E::Var("v".into(), Ty::Bool));
+    let c = FuncionC { nombre: "f".into(), ret: Some(Ty::Bool), par: false, largo: false, variadica: false, params: vec![("v".into(), Ty::Bool)], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(E::Bin(B::Add, Ty::Bool, v(), bx(E::Num(1, Ty::Bool)))))] };
+    assert!(c.escribir().contains("v != true"), "{}", c.escribir());
+}

@@ -300,7 +300,8 @@ pub fn esc(e: &E, p: u8) -> String {
                 let (s, q) = match op {
                     B::And => ("&&", 4),
                     B::Or => ("||", 3),
-                    B::Xor => ("!=", 8),
+                    // Sumar o restar un bit es lo mismo que cambiarlo.
+                    B::Xor | B::Add | B::Sub => ("!=", 8),
                     _ => ("==", 8),
                 };
                 (format!("{} {s} {}", esc(a, if *op == B::Or { 5 } else { q }), esc(b, if *op == B::Or { 5 } else { q + 1 })), q)

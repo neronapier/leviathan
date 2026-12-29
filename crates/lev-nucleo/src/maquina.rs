@@ -274,7 +274,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 let c = comun(tx, ty);
                 let (x, y, w, fl) = (convierte(x, tx, c), convierte(y, ty, c), c.bits(), flota(c));
                 // Entre condiciones, el texto es `==` o `!=`.
-                let op = match op { B::Xor if *ta == Ty::Bool => { return Some(int(emular::bin(if fl { B::FEq } else { B::Eq }, x, y, w) == 0)) } _ if *ta == Ty::Bool => B::Eq, o => *o };
+                let op = match op { B::Xor | B::Add | B::Sub if *ta == Ty::Bool => { return Some(int(emular::bin(if fl { B::FEq } else { B::Eq }, x, y, w) == 0)) } _ if *ta == Ty::Bool => B::Eq, o => *o };
                 match op {
                     B::Eq | B::FEq => int(emular::bin(if fl { B::FEq } else { B::Eq }, x, y, w) != 0),
                     B::Ult | B::Slt | B::FLt => int(emular::bin(if fl { B::FLt } else if matches!(c, Ty::I(_)) { B::Slt } else { B::Ult }, x, y, w) != 0),

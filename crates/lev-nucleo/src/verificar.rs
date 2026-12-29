@@ -1650,8 +1650,13 @@ fn dudas(f: &Func) -> Vec<String> {
 /// Con esto empiezan los motivos que son un fallo de Leviathan: ni una demostración los borra.
 pub const ERROR_INTERNO: &str = "error interno";
 /// Errores de tipos en el C: impiden certificar aunque ninguna entrada los note.
-fn incoherencias(f: &Func, c: &FuncionC) -> Vec<String> {
+pub fn incoherencias(f: &Func, c: &FuncionC) -> Vec<String> {
     let mut v = crate::maquina::incoherencias(c);
+    // Lo mismo con el resultado: el prototipo dice en qué registro se recoge.
+    let clase = match f.ret { Ret::Flotante(_) => Some(true), Ret::Entero(_) => Some(false), _ => None };
+    if let (Some(k), Some(t)) = (clase, c.ret) && k != matches!(t, Ty::F(_)) {
+        v.push(format!("se declara que devuelve {} y el original devuelve {:?}", t.nombre(), f.ret));
+    }
     // Quien llama ve en el prototipo un flotante solo en los registros de flotantes.
     for ((n, t), (l, w)) in c.params.iter().zip(f.parametros()) {
         if w != 0 && matches!(t, Ty::F(_)) != matches!(l, Lugar::Flotante(_)) {
