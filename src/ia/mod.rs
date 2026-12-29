@@ -371,15 +371,13 @@ pub struct Respondidas {
     /// Qué no se ha podido y por qué; siguen esperando.
     pub fallos: Vec<(String, String)>,
 }
-pub fn rechazar(salida: &Path, huella: &str, cuales: &[(u64, String)]) -> Result<(), String> {
-    let mut ps = Propuestas::cargar(salida);
+pub fn rechazar(ps: &mut Propuestas, salida: &Path, huella: &str, cuales: &[(u64, String)]) -> Result<(), String> {
     cuales.iter().for_each(|(d, de)| ps.responder(huella, *d, de, Estado::Rechazada));
     ps.guardar(salida)
 }
 /// Aplica lo aceptado por el mismo camino que lo que corrige el usuario, y marcado con su origen.
-pub fn aceptar(v: &mut Vista, salida: &Path, cuales: &[(u64, String)]) -> Result<Respondidas, String> {
+pub fn aceptar(v: &mut Vista, ps: &mut Propuestas, salida: &Path, cuales: &[(u64, String)]) -> Result<Respondidas, String> {
     let huella = v.programa().map(|p| p.huella.clone()).ok_or("Esto no es un programa nativo.")?;
-    let mut ps = Propuestas::cargar(salida);
     let mut r = Respondidas::default();
     let todas: Vec<(u64, String, String, Propuesta)> = ps.pendientes(&huella).into_iter().map(|(d, f, p)| (d, f.modelo.clone(), f.forma.clone(), p.clone())).collect();
     let (mut hechas, mut guardadas) = (vec![], vec![]);

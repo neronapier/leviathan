@@ -879,7 +879,7 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
     }
     let responde = o.aceptar_todas || o.rechazar_todas || !o.aceptar.is_empty() || !o.rechazar.is_empty();
     if responde {
-        let ps = ia::Propuestas::cargar(&que.salida);
+        let mut ps = ia::Propuestas::cargar(&que.salida);
         let (dichas, acepta) = if o.aceptar_todas || !o.aceptar.is_empty() { (&o.aceptar, true) } else { (&o.rechazar, false) };
         let (mut hechas, mut repetir, mut fallos, mut faltan) = (0, false, vec![], dichas.clone());
         for v in &mut vs {
@@ -888,12 +888,12 @@ fn proponer(que: &Que, o: &Ia) -> Result<Dicho, Fin> {
             faltan.retain(|x| !cuales.iter().any(|(d, de)| *x == format!("{}/{de}", clave(*d))));
             if cuales.is_empty() { continue }
             if acepta {
-                let r = ia::aceptar(v, &que.salida, &cuales).map_err(mal)?;
+                let r = ia::aceptar(v, &mut ps, &que.salida, &cuales).map_err(mal)?;
                 hechas += r.hechas;
                 repetir |= r.repetir;
                 fallos.extend(r.fallos);
             } else {
-                ia::rechazar(&que.salida, &huella, &cuales).map_err(mal)?;
+                ia::rechazar(&mut ps, &que.salida, &huella, &cuales).map_err(mal)?;
                 hechas += cuales.len();
             }
         }
