@@ -29,7 +29,7 @@ struct Ent {
 fn directorio(b: &[u8]) -> Res<Vec<Ent>> {
     // El final va seguido de un comentario de hasta 64 KiB.
     let desde = b.len().saturating_sub(22 + 65535);
-    let fin = memchr::memmem::rfind(&b[desde..], b"PK\x05\x06").ok_or("ZIP cortado: falta el directorio central, que va al final")? + desde;
+    let fin = memchr::memmem::rfind(&b[desde..], b"PK\x05\x06").ok_or("archivo cortado: falta el directorio central, que va al final")? + desde;
     let (mut n, mut tam, mut pos) = (le16(b, fin + 10)? as u64, le32(b, fin + 12)? as u64, le32(b, fin + 16)? as u64);
     let mut corte = fin;
     if let Some(l) = fin.checked_sub(20).filter(|l| b[*l..].starts_with(b"PK\x06\x07")) {

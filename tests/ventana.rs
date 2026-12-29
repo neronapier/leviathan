@@ -552,7 +552,7 @@ fn cada_familia() {
         ("nota.txt", b"hola, soy texto\n".to_vec(), "No se pudo abrir nota.txt: es un archivo de texto, no un programa compilado."),
         ("cortado", elf[..9000].to_vec(), "No se pudo abrir cortado: empieza como un programa ELF, pero está cortado o dañado"),
         ("cortado.exe", [&b"MZ"[..], &[0; 58], &[0x80, 0, 0, 0], &[0; 64], b"PE\0\0\x64\x86"].concat(), "No se pudo abrir cortado.exe: empieza como un programa de Windows, pero está cortado o dañado"),
-        ("cortado.zip", b"PK\x03\x04\x14\0\0\0\x08\0aaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_vec(), "No se pudo abrir cortado.zip: ZIP cortado: falta el directorio central"),
+        ("cortado.zip", b"PK\x03\x04\x14\0\0\0\x08\0aaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_vec(), "No se pudo abrir cortado.zip: ZIP: archivo cortado: falta el directorio central"),
         ("enorme.bin", vec![], "No se pudo abrir enorme.bin: ocupa 5.0 GB y el máximo es de 4 GB."),
         ("no_esta", vec![], "No se pudo abrir no_esta: no existe"),
         // Estos sí se reconocen: el programa se abre y dice qué le pasa.
