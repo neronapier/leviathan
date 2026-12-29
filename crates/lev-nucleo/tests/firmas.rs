@@ -167,13 +167,14 @@ fn reenviar_una_llamada_no_descarta_un_real() {
 }
 
 /// Un programa de ARM64: cada función, con sus instrucciones ya codificadas.
-fn arm64(funs: &[&[u32]], exportada: Option<usize>) -> Prog {
+fn arm64(funs: &[&[u32]], exportada: Option<usize>) -> Prog { palabras(funs, exportada, &AAPCS64) }
+fn palabras(funs: &[&[u32]], exportada: Option<usize>, conv: &'static Convenio) -> Prog {
     let (mut cod, mut dirs) = (vec![], vec![]);
     for f in funs {
         dirs.push(BASE + cod.len() as u64);
         f.iter().for_each(|i| cod.extend(i.to_le_bytes()));
     }
-    let p = Prog { cod, exportada: exportada.map(|k| dirs[k]), dirs, firmas: Default::default(), exigidos: Default::default(), conv: &AAPCS64 };
+    let p = Prog { cod, exportada: exportada.map(|k| dirs[k]), dirs, firmas: Default::default(), exigidos: Default::default(), conv };
     assert!(estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos) < 50);
     p
 }
@@ -260,4 +261,144 @@ fn lo_que_no_es_suyo_no_se_devuelve_aunque_lo_pidan() {
     estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
     let (f, c) = texto(&p, 0);
     assert!(f.ret == Ret::Nada && f.parametros().iter().all(|x| !matches!(x.0, Lugar::Flotante(_))), "{:?} {c}", f.ret);
+}
+
+/// Funciones de x86 de 32 bits, una tras otra; `dir` es la de cada una.
+fn x86(funs: &[&dyn Fn(&mut CodeAssembler, &[CodeLabel])]) -> Prog {
+    let mut a = CodeAssembler::new(32).unwrap();
+    let mut ets: Vec<CodeLabel> = funs.iter().map(|_| a.create_label()).collect();
+    for (k, f) in funs.iter().enumerate() {
+        let copia = ets.clone();
+        a.set_label(&mut ets[k]).unwrap();
+        f(&mut a, &copia);
+    }
+    let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
+    let dirs = ets.iter().map(|f| r.label_ip(f).unwrap()).collect();
+    let p = Prog { cod: r.inner.code_buffer, dirs, firmas: Default::default(), exigidos: Default::default(), conv: &X86, exportada: None };
+    estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    p
+}
+#[test]
+#[cfg(feature = "ampliado")]
+fn un_float_en_la_x87_no_es_un_double() {
+    let p = x86(&[&|a, _| { a.fld(dword_ptr(esp + 4)).unwrap(); a.ret().unwrap() }]);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+}
+/// `double f(double x) { double r = g(x); if (r > 0) errno = 1; return r; }`, sin conocer `g`: lo que se usa de ella es su
+/// resultado, y sigue en la x87 al volver.
+#[test]
+#[cfg(feature = "ampliado")]
+fn el_real_de_una_desconocida_que_se_usa_se_devuelve() {
+    let p = x86(&[&|a, _| {
+        a.sub(esp, 12).unwrap(); a.call(ecx).unwrap(); a.fld(st0).unwrap(); a.fstp(qword_ptr(0x50_0000)).unwrap(); a.add(esp, 12).unwrap(); a.ret().unwrap()
+    }]);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Real80, "{c}");
+}
+/// Una estructura devuelta por dirección (`ret 4`): EAX es esa dirección, y EDX un resto aunque quien llama lo lea.
+#[test]
+fn quien_devuelve_una_estructura_no_devuelve_edx() {
+    let p = x86(&[
+        &|a, _| {
+            a.push(ebx).unwrap(); a.mov(ebx, dword_ptr(esp + 8)).unwrap(); a.call(ecx).unwrap();
+            a.mov(dword_ptr(ebx), eax).unwrap(); a.mov(dword_ptr(ebx + 4), edx).unwrap();
+            a.mov(eax, ebx).unwrap(); a.pop(ebx).unwrap(); a.ret_1(4).unwrap()
+        },
+        &|a, f| {
+            a.push(0x50_0000).unwrap(); a.call(f[0]).unwrap();
+            a.mov(dword_ptr(0x50_0010), eax).unwrap(); a.mov(dword_ptr(0x50_0014), edx).unwrap(); a.ret().unwrap()
+        },
+    ]);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Entero(32), "{c}");
+}
+/// `(*tabla[i].f)(x)` como última acción: la tabla es de punteros a función, no de los casos de un `switch`.
+#[test]
+fn llamada_final_por_una_tabla_de_funciones() {
+    // movz x9, #0x40, lsl #16; add x9, x9, #0x18; ldr x10, [x9, x0, lsl #3]; mov x0, x1; br x10; nop
+    let p = arm64(&[&[0xd2a00809, 0x91006129, 0xf860792a, 0xaa0103e0, 0xd61f0140, 0xd503201f], &[0x400028, 0, 0x400030, 0], &[0x8b000000, RET], &[0xcb0003e0, RET]], None);
+    let (f, c) = texto(&p, 0);
+    assert!(!f.dudas.contains(SALTO_ABIERTO) && !c.contains("trap"), "{:?}\n{c}", f.dudas);
+}
+const O32: lev_nucleo::mips::Modo = lev_nucleo::mips::Modo { x64: false, mayor: false, fr: false, nan2008: false };
+/// Quien llama solo usa media palabra de un `double`: recogerlo en un `float` convertiría su valor.
+#[test]
+fn media_palabra_de_un_double_no_lo_convierte() {
+    // add.d $f0, $f12, $f12; jr $31; nop. Y: bal f0; nop; sw de $f0 en 0x500000.
+    let p = palabras(&[&[0x462c6000, 0x03e00008, 0], &[0x27bdffe0, 0xafbf001c, 0x0411fffa, 0, 0x3c020050, 0xe4400000, 0x8fbf001c, 0x03e00008, 0x27bd0020]], None, de_mips(O32, false));
+    assert_eq!(texto(&p, 0).0.ret, Ret::Flotante(64));
+    let (_, c) = texto(&p, 1);
+    assert!(c.contains("double r"), "{c}");
+}
+/// `f0` consta como entera y quien la llama usa media palabra de $f0: la conversión de la llamada también dice `float`.
+#[test]
+fn media_palabra_de_otra_funcion_no_se_convierte() {
+    // mtc1 $4, $f0; jr $31; addiu $2, $4, 1. Y: bal f0; nop; sw de $f0 en 0x500000; return 7.
+    let p = palabras(&[&[0x44840000, 0x03e00008, 0x24820001], &[0x27bdffe0, 0xafbf001c, 0x0411fffa, 0, 0x3c030050, 0xe4600000, 0x8fbf001c, 0x24020007, 0x03e00008, 0x27bd0020]], None, de_mips(O32, false));
+    p.firmas.write().unwrap().values_mut().for_each(|f| f.ret = Ret::Entero(32));
+    let (_, c) = texto(&p, 1);
+    assert!(c.contains("float (*)") && !c.contains("double"), "{c}");
+}
+/// En o32 un `float` deja como estaba la otra mitad de $f0: nadie la ha puesto, así que no es un `double`.
+#[test]
+fn media_palabra_de_f0_es_un_float() {
+    let conv = de_mips(O32, false);
+    // mul.s $f0, $f12, $f12; jr $31; nop
+    let cuadrado: &[u32] = &[0x460c6002, 0x03e00008, 0];
+    let (f, c) = texto(&palabras(&[cuadrado], None, conv), 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    // Tras una llamada, la otra mitad es la que ella dejara: bal f0; nop; add.s $f0, $f0, $f0.
+    let (f, c) = texto(&palabras(&[cuadrado, &[0x27bdffe0, 0xafbf001c, 0x0411fffa, 0, 0x46000000, 0x8fbf001c, 0x03e00008, 0x27bd0020]], None, conv), 1);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
+    // Pero cambiar la mitad baja de un `double` propio no lo convierte: mov.d $f0, $f12; mtc1 $0, $f0; jr $31; nop.
+    let (f, c) = texto(&palabras(&[&[0x46206006, 0x44800000, 0x03e00008, 0]], None, conv), 0);
+    assert_eq!(f.ret, Ret::Flotante(64), "{c}");
+}
+/// Con `-fPIC`, en PowerPC de 32 bits precede a cada función la distancia a `.got2`. Tras una llamada que no vuelve es un dato.
+#[test]
+fn el_dato_tras_una_llamada_que_no_vuelve_en_powerpc() {
+    // cmpwi r3, 0; beq 1f; blr; 1: bl f1; .long 0x63468. Y f1: b f1.
+    let p = Prog {
+        cod: [0x2c030000u32, 0x41820008, 0x4e800020, 0x48000009, 0x00063468, 0x48000000].into_iter().flat_map(u32::to_be_bytes).collect(),
+        dirs: vec![BASE, BASE + 20], firmas: Default::default(), exigidos: Default::default(), conv: &PPC32, exportada: None,
+    };
+    let f = construir(&p, BASE).unwrap();
+    assert_eq!(f.instrucciones.len(), 4);
+}
+/// `int f(int n, ...)` en PowerPC de 32 bits: guarda r4-r10 seguidos y apunta también a los argumentos de la pila.
+#[test]
+fn variadica_de_powerpc_de_32_bits() {
+    let cod: Vec<u8> = [
+        0x9421ffc0u32, 0x90810014, 0x90a10018, 0x90c1001c, 0x90e10020, 0x91010024, 0x91210028, 0x9141002c, // stwu; stw r4..r10
+        0x38a10048, 0x90a10030, 0x38a10010, 0x90a10034, 0x80610014, 0x38210040, 0x4e800020,
+    ].into_iter().flat_map(u32::to_be_bytes).collect();
+    let p = Prog { cod, dirs: vec![BASE], firmas: Default::default(), exigidos: Default::default(), conv: &PPC32, exportada: None };
+    estabilizar(&p, &p.dirs, |d| p.funcion(d), &p.firmas, &p.exigidos);
+    let f = p.firma(BASE).unwrap();
+    assert!(f.variadica && f.params.len() == 1, "{:?}", f.params);
+}
+/// De una llamada desconocida se usa el entero: lo que dejara en XMM0 es un resto, aunque quien llama lea ahí y en otra
+/// salida siga el real que recibió.
+#[test]
+fn de_una_desconocida_se_devuelve_el_entero_o_el_real() {
+    let p = dos(
+        |a| {
+            let mut l = a.create_label();
+            a.movsd_2(qword_ptr(rdi + 16), xmm0).unwrap(); a.cmp(dword_ptr(rdi), 0).unwrap(); a.jne(l).unwrap();
+            a.push(rbx).unwrap(); a.mov(rbx, rdi).unwrap(); a.call(qword_ptr(rdi + 8)).unwrap(); a.mov(qword_ptr(rbx), rax).unwrap(); a.pop(rbx).unwrap(); a.ret().unwrap();
+            a.set_label(&mut l).unwrap(); a.ret().unwrap()
+        },
+        |a, f| { a.sub(rsp, 8).unwrap(); a.call(f).unwrap(); a.addsd(xmm0, xmm0).unwrap(); a.add(rsp, 8).unwrap(); a.ret().unwrap() },
+    );
+    let (f, c) = texto(&p, 0);
+    assert!(!matches!(f.ret, Ret::Flotante(_)), "{c}");
+}
+/// `return x ? (float)(d * d) : 1.0f;` en o32: la otra mitad de $f0 es la del producto, y la constante no la hace suya.
+#[test]
+fn un_float_constante_sobre_medio_double_sigue_siendo_float() {
+    // beqz $6, 1f; mul.d $f0, $f12, $f12; jr $31; cvt.s.d $f0, $f0; 1: lui $2, 0x3f80; jr $31; mtc1 $2, $f0
+    let p = palabras(&[&[0x10c00003, 0x462c6002, 0x03e00008, 0x46200020, 0x3c023f80, 0x03e00008, 0x44820000]], None, de_mips(O32, false));
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::Flotante(32), "{c}");
 }

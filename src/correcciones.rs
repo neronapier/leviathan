@@ -121,7 +121,7 @@ pub fn nombre_valido(n: &str) -> Result<(), String> {
     if n.len() > 200 || !texto::es_nombre(n) {
         return Err("Usa solo letras sin tilde, números y guion bajo, sin empezar por un número.".into());
     }
-    if texto::de_cabecera(n) || lev_nucleo::c::PRELUDIO.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == n) {
+    if texto::de_cabecera(n) || lev_nucleo::c::en_preludio(n) {
         return Err(format!("{n} ya lo declaran las cabeceras de C."));
     }
     Ok(())

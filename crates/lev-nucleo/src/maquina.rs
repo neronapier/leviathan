@@ -458,7 +458,7 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                                 Dest::Puntero(_) if flota(*t) => *t,
                                 Dest::Puntero(_) if args.iter().any(|x| flota(crate::c::tipo(x))) => *t,
                                 Dest::Puntero(_) => Ty::N(64),
-                                _ if libre => if flota(*t) { Ty::F(64) } else { Ty::N(64) },
+                                _ if libre => if flota(*t) { *t } else { Ty::N(64) },
                                 _ if sin_signo(a, r.as_ref(), *ret) => Ty::N(32),
                                 _ => tipo_ret(*ret),
                             };

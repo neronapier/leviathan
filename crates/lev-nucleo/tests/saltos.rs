@@ -363,3 +363,15 @@ fn lectura_a_caballo_de_dos_parametros() {
     let (f, t) = igual(&Prog { cod: a.assemble(BASE).unwrap(), otras: vec![], conv: &SYSV });
     assert!(!t.contains("pila_al_entrar") && f.parametros().iter().filter(|p| matches!(p.0, Lugar::Pila(_))).count() == 2, "{t}");
 }
+/// `switch` sobre un `int` en PowerPC de 64 bits: se comprueban 32 bits y se indexa con 64, porque el convenio lo da extendido.
+#[test]
+fn el_indice_int_que_llega_extendido_elige_con_32_bits() {
+    let ins: [u32; 19] = [
+        0x28030003, 0x41810050, 0x3d200040, 0x39290024, 0x78631764, 0x7c691aaa, 0x7c634a14, 0x7c6903a6, 0x4e800420, // lwax y bctr
+        0x10, 0x18, 0x20, 0x28, // la tabla
+        0x38600007, 0x4e800020, 0x3860000b, 0x4e800020, 0x38600014, 0x4e800020,
+    ];
+    let cod: Vec<u8> = ins.into_iter().chain([0x3860002d, 0x4e800020, 0x38600000, 0x4e800020]).flat_map(u32::to_le_bytes).collect();
+    let (f, c) = igual(&Prog { cod, otras: vec![], conv: &PPC64LE });
+    assert!(f.dudas.is_empty() && c.contains("unsigned param_1"), "{:?}\n{c}", f.dudas);
+}

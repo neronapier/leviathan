@@ -196,6 +196,12 @@ impl Grafo {
     pub fn constante(&self, i: Id) -> Option<u64> {
         if let Nodo::Const(c) = self.n(i) { Some(c) } else { None }
     }
+    /// ¿Es el resultado de una cuenta entre `float`, extendido o no?
+    pub fn opera_float(&self, i: Id) -> bool {
+        let mut i = i;
+        while let Nodo::Un(U::Zext, x) = self.n(i) { i = x }
+        self.w(i) == 32 && matches!(self.n(i), Nodo::Bin(B::FAdd | B::FSub | B::FMul | B::FDiv | B::FMin | B::FMax, ..) | Nodo::Un(U::FSqrt | U::FConv | U::DeInt, _))
+    }
     pub fn crudo(&mut self, n: Nodo, w: u8) -> Id {
         if let Some(i) = self.indice.get(&(n, w)) {
             return *i;

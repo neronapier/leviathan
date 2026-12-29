@@ -100,7 +100,7 @@ impl Datos {
         let mut nombres = FxHashMap::default();
         for s in bin.simbolos.iter().filter(|s| !s.es_funcion && s.tam > 0 && !copias.contains_key(&s.dir) && bin.region(s.dir).is_some_and(de_datos)) {
             let n = sanear(&s.nombre);
-            if usados.contains(n.as_str()) || crate::gui::reservada(&n) || lev_nucleo::c::PRELUDIO.contains(&n) || n.starts_with("datos_") {
+            if usados.contains(n.as_str()) || crate::gui::reservada(&n) || lev_nucleo::c::en_preludio(&n) || n.starts_with("datos_") {
                 continue;
             }
             // Un nombre muy corto o numerado podría coincidir con una variable del código generado.
