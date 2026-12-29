@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 pub struct Id(pub u32);
 
 /// Registro de la máquina. 0-15 generales; luego banderas, segmentos y mitades de XMM.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Reg(pub u8);
 impl Reg {
     pub const RAX: Reg = Reg(0);
@@ -77,7 +77,7 @@ impl Reg {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum U {
     Not, Neg, Zext, Sext, Trunc, Popcnt, Clz, Ctz, Bswap,
     /// Conversiones y raíz sobre patrones de bits de coma flotante; el ancho destino es el del nodo.
@@ -87,7 +87,7 @@ pub enum U {
     /// Redondeo a entero sin cambiar de tipo: al par, hacia abajo, hacia arriba, hacia 0, al más lejano de 0.
     FPar, FSuelo, FTecho, FTrunca, FLejos,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum B {
     Add, Sub, Mul, MulHU, MulHS, And, Or, Xor,
     /// Un desplazamiento mayor o igual que el ancho da 0 (o el signo en `Sar`).

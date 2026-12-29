@@ -7,6 +7,7 @@ edition = "2024"
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 rustc-hash = "2"
 rayon = "1"
+serde = { version = "1.0.230", features = ["derive", "rc"] }
 
 [features]
 # Añade `Nodo::Fma` y `Nodo::Real80`, y con ellos FMADD de ARM64 y `x86::traducir_ampliado`.
