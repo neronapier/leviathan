@@ -665,7 +665,7 @@ impl Gen<'_> {
                         (r, r2) = (Some((format!("r{}l.p.m", st[0]), Ty::N(64))), Some(format!("r{}l.p.se", st[0])));
                     }
                     let vect = self.f.vectoriales.get(dir_i).cloned().unwrap_or(0..0);
-                    let args = args.iter().enumerate().map(|(k, x)| {
+                    let mut args: Vec<E> = args.iter().enumerate().map(|(k, x)| {
                         let p = firma.as_ref().and_then(|f| f.params.get(k));
                         match p {
                             None if vect.contains(&k) && self.f.g.w(*x) == 64 => self.a(*x, Ty::F(64)),
@@ -679,7 +679,16 @@ impl Gen<'_> {
                             _ => self.exp(*x),
                         }
                     }).collect();
-                    v.push(S::Llama { r, r2, a, args, dir: *dir_i, ret: firma.as_ref().map_or(Ret::Desconocido, |f| f.ret) });
+                    let ret = firma.as_ref().map_or(Ret::Desconocido, |f| f.ret);
+                    if sin_prototipo(&a, r.as_ref(), r2.as_ref(), ret) || firma.as_ref().is_some_and(|f| f.variadica) {
+                        // Nada ensancha ahí los argumentos: se escribe. Una constante, para C, es un `int`.
+                        for (e, (l, w)) in args.iter_mut().zip(firma.iter().flat_map(|f| &f.params)) {
+                            if *w == 64 && !matches!(l, Lugar::Flotante(_)) && (matches!(e, E::Num(..)) || tipo(e).bits() < 64) {
+                                *e = E::Cast(Ty::N(64), Box::new(std::mem::replace(e, E::Num(0, Ty::Bool))));
+                            }
+                        }
+                    }
+                    v.push(S::Llama { r, r2, a, args, dir: *dir_i, ret });
                 }
             }
             for s in &mut v[desde..] {
@@ -923,6 +932,8 @@ fn como(e: E, t: Ty) -> E {
         (E::Num(v, _), _) => E::Num(*v & masc(t.bits()), t),
         (E::Mem(x, a), _) if x.bits() == t.bits() => E::Mem(t, a.clone()),
         (E::Cast(x @ (Ty::I(_) | Ty::N(_)), a), Ty::I(_) | Ty::N(_)) if x.bits() == t.bits() && tipo(a).bits() >= t.bits() && !matches!(tipo(a), Ty::F(_)) => E::Cast(t, a.clone()),
+        // La ayuda da un natural: con signo hay que decirlo, o `double_bits(x) < 0` no se cumpliría nunca.
+        (_, Ty::I(w)) if matches!(d, Ty::F(_)) => E::Cast(t, Box::new(E::Bits(Ty::N(w), Box::new(e)))),
         (_, Ty::F(_)) | (_, Ty::I(_) | Ty::N(_)) if matches!(d, Ty::F(_)) != matches!(t, Ty::F(_)) => E::Bits(t, Box::new(e)),
         _ => E::Cast(t, Box::new(e)),
     }

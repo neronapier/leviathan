@@ -9,13 +9,21 @@ use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::Instant;
 
+/// LEV_SIN_INFLUENCIA=1 mide lo que cuesta exigir que cada decisión importe, y desglosa por lo que falta;
 /// LEV_SIN_FRONTERA=1 mide qué se perdería sin exigir el valor límite de las comparaciones.
 fn faltas(r: &Resultado) -> Vec<String> {
     let mut v = limitaciones(r, 30, 1.0);
+    if var("LEV_SIN_INFLUENCIA", 0) > 0 {
+        v.retain(|x| !x.contains("no se ha visto que importe"));
+    }
     if var("LEV_SIN_FRONTERA", 0) > 0 {
         v.retain(|x| !x.contains("valor límite"));
     }
     v
+}
+/// Qué exigencia de influencia no se cumple: 1, alguna decisión; 2, alguna frontera; 3, ninguna falta.
+fn clase(r: &Resultado) -> usize {
+    r.sin_efecto.iter().map(|x| 1 + x.1 as usize).min().unwrap_or(3)
 }
 fn var(n: &str, d: u64) -> u64 {
     std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
@@ -77,6 +85,15 @@ fn evidencia() {
         let max = rs.iter().map(|r| r.1).fold(0.0, f64::max);
         println!("{}: {} funciones, N2 {}, distintas {dif}, sin todas las instrucciones {sin_cob}, menos de 30 válidas {pocas}, cobertura media {:.1} %; {total:.1?} ({cpu:.0} s de hilo, la más lenta {max:.1} s)", ruta.rsplit('/').next().unwrap(), fs.len(), n2.len(), 100.0 * cob / fs.len() as f64);
         println!("    motivos de N1: {motivos:?}");
+        let clases: std::collections::HashMap<u64, usize> = fs.iter().zip(&rs).map(|(f, r)| (f.0, clase(&r.0))).collect();
+        let mut hay = [0; 4];
+        n2.iter().for_each(|x| hay[clases[&x.0]] += 1);
+        println!("    influencia, N2 por clase: {hay:?}; trabajo {} M y forzado {} M", rs.iter().map(|r| r.0.trabajo).sum::<u64>() / 1_000_000, rs.iter().map(|r| r.0.trabajo_forzado).sum::<u64>() / 1_000_000);
+        if lista {
+            for ((d, ..), (r, _)) in fs.iter().zip(&rs).filter(|x| faltas(&x.1.0).is_empty() && x.1.0.dif.is_none() && !x.1.0.sin_efecto.is_empty()) {
+                println!("  SIN EFECTO {}: {:x?}", p.func[d], r.sin_efecto);
+            }
+        }
         if por_funcion == 0 {
             continue;
         }
@@ -99,6 +116,10 @@ fn evidencia() {
             }
         }).collect();
         let n = |k: u8| vs.iter().filter(|v| **v == k).count();
+        for k in 1..4 {
+            let n = |q: u8| vs.iter().zip(&ms).filter(|(v, m)| **v == q && clases[&m.0] == k).count();
+            println!("    clase {k}: detectados {}, degradados {}, escapan {}, sin distinguir {}", n(1), n(2), n(3), n(4));
+        }
         println!("  mutantes {}: detectados {}, degradados a N1 {}, inválidos {}, escapan {}, sin distinguir {} ({:.1?})", vs.len(), n(1), n(2), n(0), n(3), n(4), t.elapsed());
     }
 }

@@ -65,11 +65,29 @@ impl Informe {
         match r {
             // Una demostración no tapa una diferencia observada: si se contradicen, algo falla y se dice.
             Ok(()) if self.diverge => self.limitaciones.push("se demostró equivalente, pero la ejecución encontró una diferencia: hay un error en la herramienta".into()),
+            // Lo que es un fallo de la herramienta no lo arregla una demostración hecha con ella.
+            Ok(()) if self.limitaciones.iter().any(|x| x.starts_with(lev_nucleo::verificar::ERROR_INTERNO)) => {}
             Ok(()) if self.nivel != Nivel::N0 => {
                 self.nivel = Nivel::N3;
                 self.limitaciones.clear();
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    #[test]
+    fn un_error_interno_no_lo_borra_una_demostracion() {
+        let con = |dudas: Vec<String>| {
+            let r = lev_nucleo::verificar::Resultado { dudas, validas: 40, cobertura: 1.0, decisiones: 1.0, ..Default::default() };
+            let mut i = Informe::nuevo("f".into(), 0, Ok(r), &Opciones::default());
+            i.demostrada(Ok(()));
+            i.nivel
+        };
+        assert!(con(vec!["una duda".into()]) == Nivel::N3);
+        assert!(con(vec![format!("{}, tipos", lev_nucleo::verificar::ERROR_INTERNO)]) == Nivel::N1);
     }
 }

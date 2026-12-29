@@ -16,7 +16,7 @@ use crate::convenio::{traducir, Arq, Convenio, Corto, Instr};
 use iced_x86::ConditionCode;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
 /// Programa cargado: lo que necesita el verificador además de lo que pide `func`.
@@ -339,6 +339,51 @@ impl Origen {
             self.toca[k as usize] = true;
         }
     }
+    /// Una selección entre los dos mismos valores que se comparan (un mínimo, un máximo): si son iguales da lo mismo
+    /// cuál se elija, valgan lo que valgan.
+    fn da_lo_mismo(&self, c: u32, a: Oper, b: Oper, w: u8) -> bool {
+        let base = |mut x: Oper| {
+            for _ in 0..12 {
+                match self.n[x.0 as usize].op {
+                    So::Parte(k, 0) if k != 0 => x.0 = k,
+                    So::Un(U::Zext | U::Trunc, k) if k.0 != 0 => x.0 = k.0,
+                    _ => break,
+                }
+            }
+            if x.0 == 0 { (0, x.1 & masc(w)) } else { (x.0, 0) }
+        };
+        // Por encima de los bits comparados no puede haber nada, o ser iguales no bastaría.
+        let cabe = |mut x: Oper| {
+            for _ in 0..12 {
+                let n = &self.n[x.0 as usize];
+                if x.0 == 0 { return x.1 <= masc(w) }
+                if n.w <= w { return true }
+                match n.op {
+                    So::Parte(k, 0) => x = (k, 0),
+                    So::Un(U::Zext, k) if n.wa <= w || k.0 == 0 => return n.wa <= w,
+                    So::Un(U::Zext | U::Trunc, k) => x = k,
+                    _ => return false,
+                }
+            }
+            false
+        };
+        // Comparar con cero una resta es comparar lo que se resta.
+        let (a, b) = match self.n[a.0 as usize].op {
+            So::Bin(B::Sub, x, y) if a.0 != 0 && b == (0, 0) && self.n[a.0 as usize].wa == w => (x, y),
+            _ => (a, b),
+        };
+        let lados = [base(a), base(b)];
+        let mut hay = false;
+        for n in self.n[c as usize + 1..].iter().take(200) {
+            let So::Si(k, x, y) = n.op else { continue };
+            if k.0 == c {
+                hay = true;
+                let v = [base(x), base(y)];
+                if n.w > w && !(cabe(x) && cabe(y)) || !(v == lados || v == [lados[1], lados[0]]) { return false }
+            }
+        }
+        hay
+    }
     /// ¿Se notaría fuera que esta comparación diera lo contrario? Sin presupuesto, se da por hecho que sí.
     fn influye(&mut self, k: u32) -> bool {
         let coste = self.n.len() as u64;
@@ -538,6 +583,12 @@ impl Origen {
             }
         }
     }
+    /// ¿Es la cuenta de la bandera de desbordamiento, `(x ^ y) & (x ^ r)`? Su signo no es una comparación del programa, y
+    /// casi siempre vale cero: tomarla por una daría por vista la frontera de cualquier comparación con signo.
+    fn desborda(&self, k: u32) -> bool {
+        let xor = |x: Oper| matches!(self.n[x.0 as usize].op, So::Bin(B::Xor, ..));
+        k != 0 && matches!(self.n[k as usize].op, So::Bin(B::And, x, y) if xor(x) && xor(y))
+    }
     /// Comparaciones de las que depende una condición: (tipo, un lado, el otro, ancho).
     fn comparaciones(&self, k: u32, out: &mut Vec<(u32, B, Oper, Oper, u8)>) {
         let mut pend = vec![(k, 0)];
@@ -547,6 +598,7 @@ impl Origen {
             }
             let n = &self.n[k as usize];
             match n.op {
+                So::Bin(B::Slt, a, (0, 0)) if self.desborda(a.0) => {}
                 So::Bin(op @ (B::Ult | B::Slt | B::Sub | B::FLt | B::FEq), a, b) => {
                     if !out.iter().any(|o| o.2 == a && o.3 == b) {
                         out.push((k, op, a, b, n.wa));
@@ -622,7 +674,27 @@ struct Sitio {
     dir: u64,
     /// Tiene una comparación de orden cuyos dos lados se pueden igualar.
     orden: bool,
+    /// Cuándo se ha notado fuera que la decisión fuera la contraria.
+    nota: u8,
+    intentos: u8,
 }
+impl Sitio {
+    /// Se ha visto el límite, pero no que en él importe la decisión.
+    fn pendiente(&self) -> bool {
+        self.nota != 0 && self.orden && self.nota & NOTA_IGUAL == 0 && self.intentos < INTENTOS
+    }
+    /// Lo que falta por notar: una decisión cualquiera, en una entrada; una frontera, a cada lado y en el límite.
+    fn falta(&self) -> u8 {
+        if self.orden { NOTA_TODO & !self.nota } else if self.nota == 0 { NOTA_SI | NOTA_NO } else { 0 }
+    }
+}
+/// Bits de `Sitio::nota`: con la condición cumplida, sin cumplir y con los dos lados iguales.
+const NOTA_SI: u8 = 1;
+const NOTA_NO: u8 = 2;
+const NOTA_IGUAL: u8 = 4;
+const NOTA_TODO: u8 = 7;
+/// Veces que se fuerza como mucho una decisión.
+const INTENTOS: u8 = 60;
 /// Distancias entre los dos lados de una comparación: la frontera, sus vecinas y las que solo se
 /// notan si se miran todos los bits.
 const DISTANCIAS: [u64; 8] = [0, 1, u64::MAX, 1 << 8, 1 << 16, 1 << 31, 1 << 32, 1 << 63];
@@ -985,6 +1057,25 @@ struct Paso1 {
     nodo: u32,
 }
 const SIN: u32 = u32::MAX;
+/// Repetición de una ejecución cambiando una sola decisión, para ver si se nota fuera.
+struct Forzada {
+    /// Posición en `camino`, o en `saltos` si se cambia el destino de una tabla.
+    paso: usize,
+    destino: Option<u64>,
+    /// Llamadas de la ejecución de partida.
+    base: Vec<Registro>,
+    limite: u32,
+    notado: bool,
+}
+/// Lo que se vio de una ejecución, para compararla con otra en la que se fuerza una decisión.
+struct Partida {
+    ini: Banco,
+    fin: Fin1,
+    visto: (u64, u64),
+    huella: u64,
+    reg: Vec<Registro>,
+    pasos: u32,
+}
 struct Original<'c, 'a> {
     cx: &'c Ctx<'a>,
     ins: FxHashMap<u64, Option<Ins>>,
@@ -992,6 +1083,8 @@ struct Original<'c, 'a> {
     por_sitio: FxHashMap<(u64, u16, u8), u32>,
     /// Entradas distintas de cada tabla de saltos.
     tablas: FxHashMap<u32, FxHashSet<u64>>,
+    /// Destinos vistos de cada tabla: si se ha notado ir a otro, y cuántas veces se ha mirado.
+    destinos: FxHashMap<u32, BTreeMap<u64, (bool, u8)>>,
     val: Vec<u64>,
     sim: Vec<u32>,
     or: Origen,
@@ -1001,13 +1094,16 @@ struct Original<'c, 'a> {
     som: FxHashMap<u64, Vec<(u8, u8, u32)>>,
     leidas: Vec<u64>,
     camino: Vec<Paso1>,
-    saltos: Vec<(u32, u64, u32, u8)>,
+    saltos: Vec<(u32, u64, u32, u8, u64)>,
     pasadas: FxHashSet<u64>,
     reg: Vec<Registro>,
     fuera: bool,
     pasos: u32,
     ip: u64,
     traza: Option<Traza>,
+    forzada: Option<Forzada>,
+    /// De las llamadas sin firma, qué argumentos les da el C: por instrucción, si es flotante y sus bits.
+    pasa: FxHashMap<u64, Vec<(bool, u8)>>,
 }
 impl<'c, 'a> Original<'c, 'a> {
     fn sitio(&mut self, d: u64, k: u16, clase: u8) -> u32 {
@@ -1165,6 +1261,72 @@ impl<'c, 'a> Original<'c, 'a> {
         self.or.raices.extend(rs);
         r
     }
+    /// Repite la ejecución dando la vuelta a decisiones de las que aún no se sabe si importan. Deja sin valor lo que
+    /// quedara anotado de la última ejecución.
+    fn influencias<'m>(&mut self, p: Partida, nueva: &dyn Fn() -> Mem<'m, 'a>, gastado: &mut u64, tope: u64) {
+        // De cada sitio, la vez que más enseñaría.
+        let mut elegidas: BTreeMap<u32, (u32, usize, u8)> = BTreeMap::new();
+        let mut cmps = vec![];
+        for (i, q) in self.camino.iter().enumerate().take(2_000) {
+            let s = self.sitios[q.sitio as usize];
+            let falta = s.falta();
+            if falta == 0 || s.canario || s.intentos >= INTENTOS || elegidas.get(&q.sitio).is_some_and(|e| e.0 >= 2) {
+                continue;
+            }
+            let mut da = if q.si { NOTA_SI } else { NOTA_NO };
+            if s.orden && q.nodo != 0 {
+                cmps.clear();
+                self.or.comparaciones(q.nodo, &mut cmps);
+                for &(_, _, a, b, w) in cmps.iter().filter(|c| matches!(c.1, B::Ult | B::Slt | B::FLt)) {
+                    if (a.1 ^ b.1) & masc(w) == 0 {
+                        da |= NOTA_IGUAL;
+                        if self.or.da_lo_mismo(q.nodo, a, b, w) { self.sitios[q.sitio as usize].nota |= NOTA_IGUAL }
+                    }
+                }
+            }
+            let util = da & falta;
+            let vale = (util & NOTA_IGUAL != 0) as u32 * 2 + (util & !NOTA_IGUAL != 0) as u32;
+            if vale > elegidas.get(&q.sitio).map_or(0, |e| e.0) {
+                elegidas.insert(q.sitio, (vale, i, da));
+            }
+        }
+        for (_, d) in self.saltos.iter().map(|s| (s.0, s.4)).collect::<Vec<_>>().iter().enumerate() {
+            self.destinos.entry(d.0).or_default().entry(d.1).or_default();
+        }
+        let mut otros: Vec<(usize, u32, u64, u64)> = vec![];
+        for (i, s) in self.saltos.iter().enumerate().take(200) {
+            let t = &self.destinos[&s.0];
+            let (notado, n) = t[&s.4];
+            if !notado && n < INTENTOS && t.len() > 1 && !otros.iter().any(|o| (o.1, o.2) == (s.0, s.4)) {
+                let v: Vec<u64> = t.keys().copied().filter(|d| *d != s.4).collect();
+                otros.push((i, s.0, s.4, v[n as usize % v.len()]));
+            }
+        }
+        self.forzada = Some(Forzada { paso: 0, destino: None, base: p.reg, limite: (p.pasos * 4 + 400).min(LIMITE), notado: false });
+        let casos = elegidas.into_iter().map(|(s, (_, i, da))| (i, None, s, 0, da)).chain(otros.into_iter().map(|(i, s, d, otro)| (i, Some(otro), s, d, 0)));
+        for (paso, destino, s, d, da) in casos.collect::<Vec<_>>() {
+            if *gastado >= tope {
+                break;
+            }
+            let Some(z) = &mut self.forzada else { break };
+            (z.paso, z.destino, z.notado) = (paso, destino, false);
+            let (mut regs, mut m) = (p.ini, nueva());
+            let fin = self.correr(&mut regs, &mut m);
+            *gastado += self.pasos as u64 + 20;
+            // Si no acaba, no se sabe; y si pisa las variables que el C no guarda en memoria, no cuenta.
+            let notado = !self.fuera && fin != Fin1::Limite && (self.forzada.as_ref().is_some_and(|z| z.notado) || fin != p.fin || self.reg.len() != self.forzada.as_ref().map_or(0, |z| z.base.len())
+                || m.huella != p.huella || fin == Fin1::Vuelve && observable(self.cx.f, self.cx.conv, &regs) != p.visto);
+            if destino.is_some() {
+                let e = self.destinos.entry(s).or_default().entry(d).or_default();
+                *e = (e.0 | notado, e.1 + 1);
+            } else {
+                let q = &mut self.sitios[s as usize];
+                q.intentos += 1;
+                if notado { q.nota |= da }
+            }
+        }
+        self.forzada = None;
+    }
     /// Procedencia de un registro; su valor de entrada pasa a ser un dato leído.
     fn sreg(&mut self, r: usize, regs: &Banco) -> u32 {
         if self.sregs[r] == SIN {
@@ -1184,7 +1346,7 @@ impl<'c, 'a> Original<'c, 'a> {
         let mut tabla = (0u64, 0u32, 0u8);
         let (mut val, mut sim) = (std::mem::take(&mut self.val), std::mem::take(&mut self.sim));
         let fin = 'todo: loop {
-            if self.pasos >= LIMITE {
+            if self.pasos >= self.forzada.as_ref().map_or(LIMITE, |f| f.limite) {
                 break Fin1::Limite;
             }
             if self.pasos > 0 && d.0 != dir && d.1 == 0 && !self.cx.f.instrucciones.contains_key(&d.0) {
@@ -1211,6 +1373,8 @@ impl<'c, 'a> Original<'c, 'a> {
                 self.pasadas.insert(d.0);
             }
             let mut salir = None;
+            // La selección que toca dar la vuelta, si es en este paso.
+            let vuelta_a = q.elige.filter(|_| self.forzada.as_ref().is_some_and(|f| f.destino.is_none() && f.paso == self.camino.len())).map(|x| x.0);
             for o in &q.o {
                 match *o {
                     Orden::Calcula { op, wa, w, a } => {
@@ -1249,7 +1413,7 @@ impl<'c, 'a> Original<'c, 'a> {
                             #[cfg(feature = "ampliado")]
                             Op::Real80(o, p, v) => (crate::f80::opera(o, p, v.map(|x| e(x).1), w), 0),
                         };
-                        (val[a as usize], sim[a as usize]) = (v, s);
+                        (val[a as usize], sim[a as usize]) = (if vuelta_a == Some(a) { v ^ 1 } else { v }, s);
                     }
                     Orden::Leer { a, w, dir } => {
                         let x = val[dir as usize];
@@ -1301,13 +1465,14 @@ impl<'c, 'a> Original<'c, 'a> {
                 match fin {
                     FinL::Sigue(x) => sig = Some(x),
                     FinL::Rama { c, si, no, sitio } => {
-                        let v = val[c as usize] != 0;
+                        let v = (val[c as usize] != 0) ^ self.forzada.as_ref().is_some_and(|f| f.destino.is_none() && f.paso == self.camino.len());
                         self.camino.push(Paso1 { sitio, si: v, nodo: sim[c as usize] });
                         sig = Some(if v { si } else { no });
                     }
                     FinL::Indirecto(_, sitio) => {
-                        if sitio != u32::MAX { self.saltos.push((sitio, tabla.0, tabla.1, tabla.2)) }
-                        sig = Some(Destino(destino, 0));
+                        let otro = self.forzada.as_ref().filter(|f| sitio != u32::MAX && f.paso == self.saltos.len()).and_then(|f| f.destino);
+                        if sitio != u32::MAX { self.saltos.push((sitio, tabla.0, tabla.1, tabla.2, destino)) }
+                        sig = Some(Destino(otro.unwrap_or(destino), 0));
                     }
                     // Con la pila agotada (un `alloca` enorme) el programa real se habría detenido aquí.
                     FinL::Llama { .. } if !m.cx.mapa.propia(regs[sp]) => salir = Some(Fin1::Falla),
@@ -1406,6 +1571,19 @@ impl<'c, 'a> Original<'c, 'a> {
             deja.dedup();
         }
         let huella = m.huella;
+        if let Some(f) = &mut self.forzada {
+            // Si ya se ve la diferencia, no hace falta seguir; si no, la llamada hace lo mismo que la primera vez.
+            let esta = Registro { d: a, en: en.clone(), fl: fl.clone(), escritos: vec![], libres: vec![], resp, huella, marco: marco.clone(), deja: vec![] };
+            let igual = f.base.get(k as usize).is_some_and(|b| {
+                b.d == a && usados(p, std::slice::from_ref(b)) == usados(p, std::slice::from_ref(&esta)) && (p.firma(a).is_some() || pasados(conv, self.pasa.get(&self.ip), b) == pasados(conv, self.pasa.get(&self.ip), &esta))
+            });
+            if !igual {
+                f.notado = true;
+                self.reg.push(esta);
+                return false;
+            }
+            deja = f.base[k as usize].deja.clone();
+        }
         for (i, (d, v)) in deja.iter_mut().enumerate() {
             let c = Celda::Deja(k, i as u8);
             let x = z.sig();
@@ -1500,7 +1678,7 @@ impl Copia<'_, '_, '_> {
         let f = if matches!(a, Dest::Puntero(_)) { None } else { p.firma(d) };
         f.or_else(|| p.importada(self.m.cx.mapa.ranura(d))).is_some_and(|f| f.no_vuelve)
     }
-    fn compara(&mut self, a: &Dest, d: u64, args: &[(u64, Ty)]) -> Result<(), String> {
+    fn compara(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Result<(), String> {
         let k = self.k;
         let r = self.contra.get(k).ok_or_else(|| format!("llamada de más a 0x{d:x}"))?;
         if r.d != d {
@@ -1521,11 +1699,34 @@ impl Copia<'_, '_, '_> {
                 Lugar::Flotante(i) => r.fl[i as usize],
                 Lugar::Pila(o) => match en_pila(conv, &r.fl, o, t.bits()) { Some(x) => x, None => continue },
             };
-            // Lo que recibe el parámetro tras la conversión que hace C al llamar.
-            let (v, m) = if matches!(t, Ty::F(_)) { (*v, masc(t.bits())) } else { (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits()))) };
             if conv.encajado && *w == 32 && matches!(l, Lugar::Flotante(_)) && real >> 32 != 0xffff_ffff {
                 return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) = {real:x} no es un `float`"));
             }
+            // Lo que recibe el parámetro tras la conversión que hace C al llamar: un flotante que va a un entero
+            // llega convertido en número, no con sus bits.
+            let (es, va) = (matches!(t, Ty::F(_)), matches!(l, Lugar::Flotante(_)));
+            let (v, m) = if libre || f.as_ref().is_some_and(|f| f.variadica) {
+                // Se llama sin prototipo: solo hay promociones, y cada valor va al banco de su clase.
+                if es != va && *w != 0 && !matches!(l, Lugar::Pila(_)) {
+                    return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) de tipo {} pasado sin convertir", t.nombre()));
+                }
+                // Con algún `float` se escriben los tipos de todos y no se promociona.
+                let como = match t { Ty::F(_) if libre => *t, Ty::F(_) => Ty::F(64), _ => Ty::N(64) };
+                if (if es { como.bits() } else { t.bits().max(32) }) < *w {
+                    return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}): un {} no llena los {w} bits que se miran", t.nombre()));
+                }
+                (convierte(*v, *t, como), masc(if es { como.bits() } else { (*w).max(t.bits()) }))
+            } else if va {
+                (convierte(*v, *t, Ty::F(*w)), masc(*w))
+            } else if es {
+                let a = Ty::N((*w).max(8));
+                if *w != 0 && !definida(*v, *t, a) {
+                    return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}): un {} que no cabe en {}", t.nombre(), a.nombre()));
+                }
+                (convierte(*v, *t, a), masc(*w))
+            } else {
+                (convierte(*v, *t, Ty::N(64)), masc((*w).max(t.bits())))
+            };
             if *w != 0 && real != BASURA & masc(conv.ptr) && (real ^ v) & m != 0 {
                 return Err(format!("llamada {k} a 0x{d:x}: argumento {n} ({l:?}) = {v:x} y era {real:x}"));
             }
@@ -1533,13 +1734,15 @@ impl Copia<'_, '_, '_> {
         // Los demás, sin prototipo: cada uno va, según su tipo, al siguiente registro libre de su clase y después a la pila.
         let variadica = !puntero && f.as_ref().is_some_and(|f| f.variadica);
         let en_registro = |l: &Lugar| !matches!(l, Lugar::Pila(_));
+        // Con flotantes, la llamada por puntero se escribe con todos sus tipos: no hay promociones.
+        let exacto = puntero && args.iter().any(|a| matches!(a.1, Ty::F(_)));
         let (mut i, mut j) = (fijos.iter().filter(|p| matches!(p.0, Lugar::Entero(_))).count(), fijos.iter().filter(|p| matches!(p.0, Lugar::Flotante(_))).count());
         let mut pila = conv.pila0 + fijos.iter().filter(|p| !en_registro(&p.0)).map(|p| (p.1 as i64 / 8).max(conv.hueco)).sum::<i64>();
         for (n, (v, t)) in args.iter().enumerate().skip(fijos.len()) {
             // Sin prototipo, C promociona `float` a `double`. De un entero corto el original solo fija esos bits.
             let flot = matches!(t, Ty::F(_));
             let (v, bits) = match *t {
-                Ty::F(32) => (emular::un(U::FConv, *v, 32, 64), 64),
+                Ty::F(32) if !exacto => (emular::un(U::FConv, *v, 32, 64), 64),
                 Ty::F(w) => (*v, w),
                 t => (*v, t.bits()),
             };
@@ -1588,11 +1791,11 @@ impl Mundo for Copia<'_, '_, '_> {
     fn puntero(&self) -> u8 {
         self.m.cx.conv.ptr / 8
     }
-    fn llamar(&mut self, a: &Dest, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
+    fn llamar(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
         if let Some(t) = &mut self.traza {
             t.push((Suceso::Llama(d), 0));
         }
-        if let Err(e) = self.compara(a, d, args) {
+        if let Err(e) = self.compara(a, libre, d, args) {
             self.mal = Some(e);
             return None;
         }
@@ -1633,6 +1836,18 @@ pub struct Resultado {
     pub sin_ver: Vec<(u64, bool)>,
     /// Lo único sin recorrer es el aviso de pila desbordada, que el C no reproduce.
     pub solo_canario: bool,
+    /// Decisiones que, vistas en los dos sentidos, no se ha comprobado que importen: dirección y qué falta.
+    pub sin_efecto: Vec<(u64, SinEfecto)>,
+    /// Instrucciones del original ejecutadas para comprobarlo.
+    pub trabajo_forzado: u64,
+}
+/// Lo que ninguna entrada ha dejado ver de una decisión.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+pub enum SinEfecto {
+    /// Tomar la otra salida no cambia el resultado, la memoria ni las llamadas.
+    Ninguno,
+    /// Lo cambia, pero no a cada lado de la comparación y también cuando los dos valores son iguales.
+    Frontera,
 }
 /// Las dudas de la función. De los saltos sin recuperar se dice cuáles son: ahí el C se detiene con una trampa.
 fn dudas(f: &Func) -> Vec<String> {
@@ -1652,6 +1867,25 @@ fn dudas(f: &Func) -> Vec<String> {
     }
     v
 }
+/// Con esto empiezan los motivos que son un fallo de Leviathan: ni una demostración los borra.
+pub const ERROR_INTERNO: &str = "error interno";
+/// Errores de tipos en el C: impiden certificar aunque ninguna entrada los note.
+pub fn incoherencias(f: &Func, c: &FuncionC) -> Vec<String> {
+    let mut v = crate::maquina::incoherencias(c);
+    // Lo mismo con el resultado: el prototipo dice en qué registro se recoge.
+    let clase = match f.ret { Ret::Flotante(_) => Some(true), Ret::Entero(_) => Some(false), _ => None };
+    if let (Some(k), Some(t)) = (clase, c.ret) && k != matches!(t, Ty::F(_)) {
+        v.push(format!("se declara que devuelve {} y el original devuelve {:?}", t.nombre(), f.ret));
+    }
+    // Quien llama ve en el prototipo un flotante solo en los registros de flotantes.
+    for ((n, t), (l, w)) in c.params.iter().zip(f.parametros()) {
+        if w != 0 && matches!(t, Ty::F(_)) != matches!(l, Lugar::Flotante(_)) {
+            v.push(format!("{n} se declara {} y llega en {l:?}", t.nombre()));
+        }
+    }
+    v.truncate(4);
+    v.into_iter().map(|x| format!("{ERROR_INTERNO}, tipos del C incoherentes: {x}")).collect()
+}
 /// Motivos por los que lo observado no basta para certificar la función.
 pub fn limitaciones(r: &Resultado, min_validas: u32, min_cobertura: f64) -> Vec<String> {
     let mut v = r.dudas.clone();
@@ -1668,6 +1902,13 @@ pub fn limitaciones(r: &Resultado, min_validas: u32, min_cobertura: f64) -> Vec<
     }
     if r.sin_frontera > 0 {
         v.push(format!("{} comparaciones sin probar en el valor límite", r.sin_frontera));
+    }
+    for (que, texto) in [(SinEfecto::Ninguno, "no se ha visto que importe lo que se decide en "), (SinEfecto::Frontera, "no se ha visto que importe a los dos lados y en el valor límite la comparación de ")] {
+        let d: Vec<String> = r.sin_efecto.iter().filter(|x| x.1 == que).map(|x| format!("0x{:x}", x.0)).collect();
+        if !d.is_empty() {
+            let resto = if d.len() > 6 { format!(" y {} más", d.len() - 6) } else { String::new() };
+            v.push(format!("{texto}{}{resto}", d[..d.len().min(6)].join(", ")));
+        }
     }
     if r.indefinidos > 0 {
         v.push(format!("{} entradas dependen de memoria sin inicializar", r.indefinidos));
@@ -1710,13 +1951,14 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
     let finales = f.b.iter().filter(|b| b.ef.iter().any(|(d, e)| *d == b.fin_dir && matches!(e, Ef::Llamar { .. }))).map(|b| b.fin_dir).collect();
     let cx = Ctx { finales, conv, mapa, fijas, p, f, base: RefCell::default(), prom, prom0: min, marco };
     let mut o = Original {
-        cx: &cx, ins: FxHashMap::default(), sitios: vec![], por_sitio: FxHashMap::default(), tablas: FxHashMap::default(), val: vec![], sim: vec![], or: Origen::default(), sregs: [0; Reg::TOTAL],
-        som: FxHashMap::default(), leidas: vec![], camino: vec![], saltos: vec![], pasadas: FxHashSet::default(), reg: vec![], fuera: false, pasos: 0, ip: 0, traza: None,
+        cx: &cx, ins: FxHashMap::default(), sitios: vec![], por_sitio: FxHashMap::default(), tablas: FxHashMap::default(), destinos: FxHashMap::default(), val: vec![], sim: vec![], or: Origen::default(), sregs: [0; Reg::TOTAL],
+        som: FxHashMap::default(), leidas: vec![], camino: vec![], saltos: vec![], pasadas: FxHashSet::default(), reg: vec![], fuera: false, pasos: 0, ip: 0, traza: None, forzada: None, pasa: pasa(c),
     };
     // Dirección del canario y palabra en la que está.
     let canario = conv.canario.map(|(_, d)| mapa.hilo + d).or_else(|| p.canario_global().map(|c| match c { Canario::Dato(d) => d, Canario::Ranura(r) => mapa.importadas.wrapping_add(r) & masc(conv.ptr) }));
     o.or.canario = canario.unwrap_or(0) & !7;
     let mut r = Resultado { dudas: dudas(f), ..Default::default() };
+    r.dudas.extend(incoherencias(f, c));
     // Todas las decisiones de la función, se lleguen a ver o no.
     for d in f.instrucciones.keys() {
         let i = o.traduce(*d);
@@ -1740,7 +1982,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         let pendiente = busca.pend.iter().any(|c| !c.is_empty());
         let bastante = if pendiente { esf.casos * 2 } else { esf.casos };
         // Comparaciones cuyo resultado no se ha notado nunca en alguno de los dos sentidos: se insiste.
-        let bastante = if r.validas as u64 >= bastante && (r.validas as u64) < esf.casos * 5 && o.por_sitio.iter().any(|(k, s)| k.2 == 8 && o.sitios[*s as usize].visto != 3) { esf.casos * 5 } else { bastante };
+        let bastante = if r.validas as u64 >= bastante && (r.validas as u64) < esf.casos * 5 && o.por_sitio.iter().any(|(k, s)| { let s = &o.sitios[*s as usize]; k.2 == 8 && s.visto != 3 || k.2 < 2 && s.visto == 3 && !s.canario && s.falta() != 0 && s.intentos < INTENTOS }) { esf.casos * 5 } else { bastante };
         if r.validas as u64 >= bastante && (r.trabajo >= esf.casos * 250 || r.validas as u64 >= esf.casos * 5) || corridas >= esf.casos * 10 || r.trabajo >= esf.trabajo {
             break;
         }
@@ -1821,6 +2063,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
                 (Fin1::Vuelve, FinC::RetornaPar(a, b)) if (*a, *b) == observable(f, conv, &regs) => None,
                 (Fin1::Vuelve, FinC::RetornaPar(a, b)) => Some(format!("devuelve {a:x}:{b:x} y era {:x?}", observable(f, conv, &regs))),
                 (Fin1::NoVuelve | Fin1::Trampa, FinC::Trampa) => None,
+                (_, FinC::Indefinido) => Some("el C hace algo que el lenguaje no define (una conversión que no cabe, una división o un desplazamiento)".into()),
                 (_, FinC::Trampa) => Some("el C se detiene en una trampa y el original sigue".into()),
                 _ => Some(format!("termina de otra forma: {fin2:?}")),
             };
@@ -1839,7 +2082,7 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
             // Si el propio original cambia con otra basura en la pila, el caso no prueba nada.
             let (visto, usa) = (observable(f, conv, &regs), usados(p, &reg1));
             let huella = m1.huella;
-            let depende = (1..=3u64).any(|n| {
+            let depende = (1..=16u64).any(|n| {
                 let (mut otra, mut regs_o) = (nueva(), ini);
                 otra.relleno = 0x5bd1_e995 * n;
                 let fin3 = o.correr(&mut regs_o, &mut otra);
@@ -1868,6 +2111,8 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         r.validas += 1;
         vistas.extend(&o.pasadas);
         busca.aprender(&en, &mut o, fin1, true);
+        let partida = Partida { ini, fin: fin1, visto: observable(f, conv, &regs), huella: m1.huella, reg: reg1, pasos: o.pasos };
+        o.influencias(partida, &nueva, &mut r.trabajo_forzado, esf.casos * 1_000);
     }
     r.cobertura = vistas.len() as f64 / f.instrucciones.len().max(1) as f64;
     let indirectos: FxHashSet<u32> = o.por_sitio.iter().filter(|x| x.0.2 == 2).map(|x| *x.1).collect();
@@ -1881,6 +2126,19 @@ fn intentar<'a>(p: &'a dyn Imagen, f: &'a Func, c: &FuncionC, esf: Esfuerzo, est
         r.sin_frontera += (s.orden && s.borde & 1 == 0) as u32;
     }
     r.decisiones = if total == 0 { 1.0 } else { hay as f64 / total as f64 };
+    for (k, s) in o.sitios[..propios].iter().enumerate() {
+        if indirectos.contains(&(k as u32)) {
+            if o.destinos.get(&(k as u32)).is_some_and(|t| t.len() > 1 && t.values().any(|n| !n.0)) {
+                r.sin_efecto.push((s.dir, SinEfecto::Ninguno));
+            }
+        } else if s.visto == 3 && !s.canario {
+            if s.nota & (NOTA_SI | NOTA_NO) == 0 {
+                r.sin_efecto.push((s.dir, SinEfecto::Ninguno));
+            } else if s.falta() != 0 {
+                r.sin_efecto.push((s.dir, SinEfecto::Frontera));
+            }
+        }
+    }
     for s in o.sitios[..propios].iter().filter(|s| s.visto != 0 && s.visto != 3) {
         r.sin_ver.push((s.dir, s.visto == 2));
     }
@@ -1910,6 +2168,30 @@ fn solo_canario(o: &Original, propios: usize, vistas: &FxHashSet<u64>, tablas: &
         }
     }
     o.cx.f.instrucciones.keys().all(|d| vistas.contains(d) || aviso.contains(d))
+}
+/// Argumentos que el C da a cada llamada, por instrucción.
+fn pasa(c: &FuncionC) -> FxHashMap<u64, Vec<(bool, u8)>> {
+    let mut r = FxHashMap::default();
+    let mut pend: Vec<&S> = c.cuerpo.iter().collect();
+    while let Some(s) = pend.pop() {
+        match s {
+            S::Llama { args, dir, .. } => { r.insert(*dir, args.iter().map(|a| { let t = tipo(a); (matches!(t, Ty::F(_)), t.bits()) }).collect()); }
+            S::Si(_, a, b) => pend.extend(a.iter().chain(b)),
+            S::Mientras(_, a) | S::Hasta(a, _) | S::Bucle(a) | S::Para(_, _, _, a) => pend.extend(a),
+            S::Conmuta(_, cs, d) => pend.extend(cs.iter().flat_map(|c| &c.1).chain(d)),
+            _ => {}
+        }
+    }
+    r
+}
+/// Valores de los argumentos que van en registros a una función sin firma.
+fn pasados(conv: &Convenio, args: Option<&Vec<(bool, u8)>>, r: &Registro) -> Vec<u64> {
+    let (mut i, mut j) = (0, 0);
+    args.into_iter().flatten().enumerate().filter_map(|(n, (flot, w))| {
+        let k = if conv.comunes { n } else if *flot { j += 1; j - 1 } else { i += 1; i - 1 };
+        let v = if *flot { r.fl.get(k).filter(|_| k < conv.flotantes.len()) } else { r.en.get(k).filter(|_| k < conv.fijos) };
+        v.map(|v| v & masc(*w))
+    }).collect()
 }
 /// Resultado entero completo.
 fn devuelto(conv: &Convenio, r: &Banco) -> u64 {
@@ -1973,7 +2255,7 @@ impl Busca {
     fn saca(&mut self, sitios: &[Sitio]) -> Option<Entrada> {
         for (i, c) in self.pend.iter_mut().enumerate() {
             c.retain(|(m, _)| {
-                let hecha = *m != OTRA && sitios.get(m.0 as usize).is_some_and(|s| if m.1 < 2 { s.visto >> m.1 & 1 == 1 } else { s.borde >> (m.1 - 2) & 1 == 1 });
+                let hecha = *m != OTRA && sitios.get(m.0 as usize).is_some_and(|s| if m.1 < 2 { s.visto >> m.1 & 1 == 1 } else { s.borde >> (m.1 - 2) & 1 == 1 && !(m.1 == 2 && s.pendiente()) });
                 if hecha {
                     self.cuenta.entry(*m).or_default().0 -= 1;
                 }
@@ -2094,7 +2376,7 @@ impl Busca {
                 } else if valida && dif == d & masc(w) {
                     s.borde |= 1 << k;
                 }
-                if s.borde >> k & 1 == 1 || !self.cabe((sitio, 2 + k as u8), if k == 0 { 24 } else { 4 }) {
+                if s.borde >> k & 1 == 1 && !(k == 0 && s.pendiente()) || !self.cabe((sitio, 2 + k as u8), if k == 0 { 24 } else { 4 }) {
                     continue;
                 }
                 for (z, t) in [(a, b.1.wrapping_add(*d)), (b, a.1.wrapping_sub(*d))] {
@@ -2152,7 +2434,7 @@ impl Busca {
                 }
             }
             // Fronteras: los dos lados de la comparación iguales, o a uno de distancia.
-            if s.borde != 0xff && !s.canario {
+            if (s.borde != 0xff || s.pendiente()) && !s.canario {
                 cmps.clear();
                 o.or.comparaciones(p.nodo, &mut cmps);
                 self.fronteras(e, o, p.sitio, &cmps, previas, valida);
@@ -2323,7 +2605,7 @@ impl Busca {
         }
         // Casos de una tabla de saltos: las entradas vecinas a las ya vistas.
         for k in 0..o.saltos.len().min(8) {
-            let (s, d, nodo, n) = o.saltos[k];
+            let (s, d, nodo, n, _) = o.saltos[k];
             for x in [d.wrapping_add(n as u64), d.wrapping_sub(n as u64)] {
                 if o.tablas.get(&s).is_some_and(|t| t.contains(&x)) {
                     continue;

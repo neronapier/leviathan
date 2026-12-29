@@ -12,6 +12,8 @@ iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "d
 lev-binario = { path = "../lev-binario" }
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 rayon = "1"
+# Solo como oráculo independiente: ejecuta los bytes sin pasar por el decodificador ni la semántica que se demuestran.
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_x86", "arch_aarch64"] }
 
 [features]
 # Admite `Nodo::Fma` y `Nodo::Real80`, como funciones sin interpretar.

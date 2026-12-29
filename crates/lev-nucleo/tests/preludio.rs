@@ -10,7 +10,7 @@ impl Memoria for Nada {
 }
 impl Mundo for Nada {
     fn base_marco(&self) -> u64 { 0 }
-    fn llamar(&mut self, _: &Dest, _: u64, _: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> { None }
+    fn llamar(&mut self, _: &Dest, _: bool, _: u64, _: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> { None }
 }
 struct Azar(u64);
 impl Azar {
