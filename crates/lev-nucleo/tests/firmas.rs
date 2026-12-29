@@ -331,6 +331,15 @@ fn media_palabra_de_un_double_no_lo_convierte() {
     let (_, c) = texto(&p, 1);
     assert!(c.contains("double r"), "{c}");
 }
+/// `f0` consta como entera y quien la llama usa media palabra de $f0: la conversión de la llamada también dice `float`.
+#[test]
+fn media_palabra_de_otra_funcion_no_se_convierte() {
+    // mtc1 $4, $f0; jr $31; addiu $2, $4, 1. Y: bal f0; nop; sw de $f0 en 0x500000; return 7.
+    let p = palabras(&[&[0x44840000, 0x03e00008, 0x24820001], &[0x27bdffe0, 0xafbf001c, 0x0411fffa, 0, 0x3c030050, 0xe4600000, 0x8fbf001c, 0x24020007, 0x03e00008, 0x27bd0020]], None, de_mips(O32, false));
+    p.firmas.write().unwrap().values_mut().for_each(|f| f.ret = Ret::Entero(32));
+    let (_, c) = texto(&p, 1);
+    assert!(c.contains("float (*)") && !c.contains("double"), "{c}");
+}
 /// En o32 un `float` deja como estaba la otra mitad de $f0: nadie la ha puesto, así que no es un `double`.
 #[test]
 fn media_palabra_de_f0_es_un_float() {

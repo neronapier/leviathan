@@ -542,7 +542,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 let otro = crate::maquina::sin_prototipo(a, r.as_ref(), r2.as_ref(), *ret);
                 let f = match a {
                     Dest::Func(_, n) | Dest::Ranura(_, n) if otro => {
-                        let ret = if r2.is_some() { doble } else if matches!(r, Some((_, Ty::F(_)))) { "double" } else { "uint64_t" };
+                        let ret = if r2.is_some() { doble } else if let Some((_, t @ Ty::F(_))) = r { t.nombre() } else { "uint64_t" };
                         // Sin prototipo, un `float` viajaría como `double`.
                         let ps = if args.iter().any(|x| tipo(x) == Ty::F(32)) { args.iter().map(|x| tipo(x).nombre()).collect::<Vec<_>>().join(", ") } else { String::new() };
                         if ret == "uint64_t" && ps.is_empty() { format!("((funcion *){n})") } else { format!("(({ret} (*)({ps})){n})") }
