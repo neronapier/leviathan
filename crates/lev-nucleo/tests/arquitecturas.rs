@@ -9,6 +9,8 @@ use std::{collections::BTreeSet, sync::atomic::{AtomicUsize, Ordering::Relaxed}}
 
 const FUENTE: &str = include_str!("comun/propio.c");
 const SOLAPES: &str = include_str!("comun/solapes.c");
+const TABLA_GOT: &str = include_str!("comun/tabla_got.c");
+const DIVISION: &str = include_str!("comun/division.c");
 /// Mutantes que se prueban por función. Se sabe que escapa leer un elemento antes o después de una tabla (`busca`): solo se
 /// nota si ese vecino vale lo que se busca, y las lecturas que hace solo el C no se siguen.
 const MUTANTES: usize = 24;
@@ -143,6 +145,12 @@ fn ppc64() {
 fn ppc64le() {
     comprueba(&[&["--target=powerpc64le-linux-gnu"], &TABLAS[..]].concat(), &[&COMUNES[..], &F0, &["hash"]].concat());
 }
+/// Todas las alteraciones de unas divisiones y multiplicaciones fundidas: en ARM64, el mínimo entre -1 no da trampa, y al
+/// azar no sale nunca.
+#[test]
+fn division_arm64() {
+    comprueba_con(DIVISION, usize::MAX, &["--target=aarch64-linux-gnu"], &["_start"]);
+}
 /// Todas las alteraciones de unos bucles que copian entre punteros que pueden solaparse, uno a uno o por bloques. Los que
 /// desenrolla LLVM se quedan en N1 en algunas: su resto de vueltas no llega a probarse en la frontera.
 const DESENROLLADOS: [&str; 7] = ["_start", "copia", "copia8", "copia4", "suma1", "mezcla", "atras"];
@@ -161,4 +169,10 @@ fn solapes_arm64() {
 #[test]
 fn solapes_riscv64() {
     comprueba_con(SOLAPES, usize::MAX, &["--target=riscv64-linux-gnu", "-march=rv64gc", "-mabi=lp64d"], &["_start", "copia", "atras"]);
+}
+/// Proponer que un puntero caiga en la tabla de direcciones daría por incorrecto un C que está bien.
+#[test]
+fn tabla_got() {
+    comprueba_con(TABLA_GOT, usize::MAX, &["--target=powerpc-linux-gnu", "-fPIC", "-Wl,-Bsymbolic", "-shared"], &["_start"]);
+    comprueba_con(TABLA_GOT, usize::MAX, &["--target=mipsel-linux-gnu", "-march=mips32r2"], &["_start"]);
 }
