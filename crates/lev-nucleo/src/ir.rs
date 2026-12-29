@@ -161,6 +161,9 @@ pub fn signo(v: u64, w: u8) -> i64 {
 pub struct Grafo {
     nodos: Vec<(Nodo, u8)>,
     indice: FxHashMap<(Nodo, u8), Id>,
+    /// Lo que `simple` ya ha repartido entre los operandos de un nodo. Los nodos no cambian, así que siempre daría lo mismo; sin
+    /// esto, bajaría una vez por cada camino hasta un nodo compartido.
+    pub(crate) repartidos: FxHashMap<(Nodo, u8), Id>,
     pub tmps: u32,
     pub indefs: u32,
     /// Puntero de pila de la arquitectura.
@@ -168,7 +171,7 @@ pub struct Grafo {
 }
 impl Default for Grafo {
     fn default() -> Self {
-        Self { nodos: vec![], indice: FxHashMap::default(), tmps: 0, indefs: 0, sp: Reg::RSP }
+        Self { nodos: vec![], indice: FxHashMap::default(), repartidos: FxHashMap::default(), tmps: 0, indefs: 0, sp: Reg::RSP }
     }
 }
 impl Grafo {
