@@ -373,6 +373,18 @@ pub fn pila(g: &Grafo, i: Id) -> Option<i64> {
     }
 }
 
+/// Dirección en el marco: desde la pila inicial, como `pila`, o desde esa pila alineada (`and esp, -16`), que hace de base.
+fn en_marco(g: &Grafo, i: Id) -> Option<(Option<Id>, i64)> {
+    if let Some(d) = pila(g, i) { return Some((None, d)) }
+    let i = match g.n(i) { Nodo::Un(U::Zext, x) if g.w(x) == 32 => x, _ => i };
+    let (b, d) = match g.n(i) { Nodo::Bin(B::Add, b, k) => (b, signo(g.constante(k)?, g.w(i))), _ => (i, 0) };
+    let Nodo::Bin(B::And, y, k) = g.n(b) else { return None };
+    let suelta = !g.constante(k)? & masc(g.w(b));
+    let y = if g.w(y) == 32 { if let Nodo::Bin(B::Add, z, k) = g.n(y) { g.constante(k).and(Some(z))? } else { y } } else { y };
+    let de_sp = match g.n(y) { Nodo::Un(U::Trunc, z) => g.n(z) == Nodo::Reg(g.sp), _ => pila(g, y).is_some() };
+    (de_sp && suelta < 4096 && suelta & (suelta + 1) == 0).then_some((Some(b), d))
+}
+
 /// Duda que queda cuando el C se detiene en un salto cuyos destinos no se conocen.
 pub const SALTO_ABIERTO: &str = "salto calculado sin resolver";
 /// Duda que queda cuando el final de una tabla de saltos se supone.
@@ -4365,21 +4377,39 @@ impl Func {
         }
     }
     /// Valor de una variable de la pila que, se llegue por donde se llegue a leerla, lo último que recibe es siempre la misma
-    /// escritura. Sirve para destinos de salto: que otro objeto la pisara sería salirse de él.
+    /// escritura o la misma constante. Volver a guardar lo que se acaba de leer de ella no la cambia. Sirve para destinos de
+    /// salto: que otro objeto la pisara sería salirse de él.
     fn guardado(&self, v: Id, defs: &FxHashMap<u32, (Id, u8)>) -> Option<Id> {
         let Nodo::Tmp(t) = self.g.n(v) else { return None };
         let &(dir, w) = defs.get(&t)?;
-        let d = pila(&self.g, dir).filter(|d| *d < 0)?;
+        let (base, d) = en_marco(&self.g, dir).filter(|d| d.1 < 0)?;
         let fin = d + w as i64 / 8;
-        let lee = self.b.iter().enumerate().find_map(|(i, b)| Some((i, b.ef.iter().position(|(_, e)| matches!(e, Ef::Leer { t: x, .. } if *x == t))?)))?;
-        let (mut pend, mut visto, mut unico) = (vec![lee], FxHashSet::default(), None);
+        let donde = |t: u32| self.b.iter().enumerate().find_map(|(i, b)| Some((i, b.ef.iter().position(|(_, e)| matches!(e, Ef::Leer { t: x, .. } if *x == t))?)));
+        let (mut pend, mut visto, mut leidas, mut unico) = (vec![donde(t)?], FxHashSet::default(), FxHashSet::from_iter([t]), None);
         while let Some((i, n)) = pend.pop() {
             let escrita = self.b[i].ef[..n].iter().enumerate().rev().find_map(|(k, (_, e))| match e {
-                Ef::Escribir { w: we, dir, val } => pila(&self.g, *dir).filter(|o| *o < fin && *o + *we as i64 / 8 > d).map(|o| (k, (o == d && *we == w).then_some(*val))),
+                Ef::Escribir { w: we, dir, val } => match en_marco(&self.g, *dir)? {
+                    (b, o) if b == base => (o < fin && o + *we as i64 / 8 > d).then_some((k, (o == d && *we == w).then_some(*val))),
+                    // Desde otra base no se sabe si es el mismo sitio, salvo los argumentos.
+                    (None, 0..) => None,
+                    _ => Some((k, None)),
+                },
                 _ => None,
             });
             match escrita {
-                Some((k, val)) => if *unico.get_or_insert((i, k, val?)) != (i, k, val?) { return None },
+                Some((k, val)) => {
+                    let val = val?;
+                    match self.g.n(val) {
+                        // Lo que valía al leerla es lo que sigue valiendo.
+                        Nodo::Tmp(t) if defs.get(&t).is_some_and(|x| x.1 == w && en_marco(&self.g, x.0) == Some((base, d))) => {
+                            if leidas.insert(t) { pend.push(donde(t)?) }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let (a, b, x) = *unico.get_or_insert((i, k, val));
+                    if x != val || (a, b) != (i, k) && self.g.constante(val).is_none() { return None }
+                }
                 None if self.b[i].pred.is_empty() || i == 0 => return None,
                 None => pend.extend(self.b[i].pred.iter().filter(|p| visto.insert(**p)).map(|p| (*p, self.b[*p].ef.len()))),
             }
