@@ -251,6 +251,8 @@ pub struct Func {
     pub pisa_real: bool,
     /// Parece no devolver nada, pero vuelve con un parámetro suyo en el registro de retorno: no se sabe si lo devuelve.
     pub ambigua: bool,
+    /// Parámetros de 32 bits que el código usa enteros, sin extenderlos: el convenio dice que ya llegan extendidos.
+    pub extendidos: Vec<Reg>,
     /// Nada aclara si devuelve algo.
     pub quiza: bool,
     /// Resultados de llamadas a funciones de las que nada aclara si devuelven algo.
@@ -715,7 +717,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, pisa_real: false, ambigua: false, quiza: false, dudosos: FxHashSet::default(), pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, pisa_real: false, ambigua: false, extendidos: vec![], quiza: false, dudosos: FxHashSet::default(), pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -3582,6 +3584,30 @@ impl Func {
         }
         ((!casos.is_empty()).then_some((v, casos, muestra)), supuesta)
     }
+    /// Un parámetro del que solo se comprueban 32 bits y que después elige en la tabla con los 64: es un `int`, y quien compiló
+    /// contaba con que el convenio lo da extendido. Devuelve el índice de 32 bits y si con él la tabla queda acotada del todo.
+    fn indice_corto(&mut self, b: usize, x: Id, casos: &[(u64, usize)], ctx: &Ctx) -> Option<(Id, bool)> {
+        let Nodo::Reg(r) = self.g.n(x) else { return None };
+        if self.conv.corto != Corto::Signo || self.g.w(x) != 64 || !self.conv.enteros.contains(&r) || casos.iter().any(|c| c.0 > i32::MAX as u64) {
+            return None;
+        }
+        // Las condiciones que lo miran tienen que mirar solo la mitad baja.
+        let (mut pend, mut visto, mut corto) = (self.guardas(b, ctx.dom).into_iter().map(|g| g.0).collect::<Vec<_>>(), FxHashSet::default(), false);
+        while let Some(i) = pend.pop() {
+            match self.g.n(i) {
+                _ if !visto.insert(i) => {}
+                _ if i == x => return None,
+                Nodo::Un(U::Trunc, y) if y == x && self.g.w(i) == 32 => corto = true,
+                n => pend.extend(hijos(n)),
+            }
+        }
+        if !corto { return None }
+        if !self.extendidos.contains(&r) { self.extendidos.push(r) }
+        let x = self.g.un(U::Trunc, x, 32);
+        // Con 32 bits la cota puede ser exacta.
+        let exacta = self.valores(x, b, ctx, 0, true).is_some_and(|(v, m)| !m && v.iter().eq(casos.iter().map(|c| &c.0)));
+        Some((x, exacta))
+    }
     fn resolver_saltos(&mut self, e: &dyn Entorno, tablas: &mut Tablas) -> bool {
         let mut defs: FxHashMap<u32, (Id, u8)> = FxHashMap::default();
         for b in &self.b {
@@ -3663,8 +3689,10 @@ impl Func {
             match viejo {
                 Some(vs) if vs.iter().map(|c| c.0).collect::<BTreeSet<_>>() == destinos.iter().copied().collect() => {
                     let bl: FxHashMap<u64, usize> = vs.into_iter().collect();
-                    let casos = casos.into_iter().map(|(k, d)| (k, bl[&d])).collect();
-                    if muestra {
+                    let casos: Vec<_> = casos.into_iter().map(|(k, d)| (k, bl[&d])).collect();
+                    let corto = self.indice_corto(b, x, &casos, &Ctx { defs: &defs, e, dom: &dom });
+                    let x = corto.map_or(x, |c| c.0);
+                    if muestra && !corto.is_some_and(|c| c.1) {
                         self.dudas.insert("tabla de salto acotada por muestreo".into());
                     }
                     self.b[b].fin = FinB::Salto { v: x, casos, otro: None };

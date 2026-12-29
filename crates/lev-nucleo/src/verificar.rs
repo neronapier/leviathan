@@ -2290,6 +2290,12 @@ fn de_salida(f: &Func, conv: &Convenio) -> Vec<Reg> {
 fn iniciales(en: &Entrada, f: &Func, conv: &Convenio, ps: &[(Lugar, u8)]) -> Banco {
     let mut ini = en.regs(conv);
     f.valores.iter().for_each(|(r, v)| ini[r.0 as usize] = *v);
+    // En SPARC y PowerPC un `unsigned` llega con ceros encima; en MIPS y RISC-V, también copia del signo.
+    for r in &f.extendidos {
+        let x = &mut ini[r.0 as usize];
+        let ceros = matches!(conv.arq, Arq::Sparc(_) | Arq::Ppc(_)) && *x >> 32 & 1 == 0;
+        *x = if ceros { *x & masc(32) } else { *x as i32 as u64 };
+    }
     if conv.encajado {
         // Un `float` llega con los 32 bits altos a uno.
         ps.iter().filter(|p| p.1 == 32 && matches!(p.0, Lugar::Flotante(_))).for_each(|p| ini[conv.registro(p.0).0 as usize] |= 0xffff_ffff << 32);
