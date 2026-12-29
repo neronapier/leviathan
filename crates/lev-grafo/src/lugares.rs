@@ -96,7 +96,7 @@ pub fn declaraciones(t: &str) -> Vec<Lugar> {
             T::P(b'=') if en_clase.is_some() && mira(k + 1) != Some(T::P(b'>')) => {
                 let mut n = 0;
                 while let Some(x) = mira(k) {
-                    match x { T::P(b'{' | b'(' | b'[') => n += 1, T::P(b'}' | b')' | b']') => { n -= 1; if n < 0 { k -= 1; break } } T::P(b';') if n == 0 => { k -= 1; break } _ => {} }
+                    match x { T::P(b'{' | b'(' | b'[') => n += 1, T::P(b'}' | b')' | b']') => { n -= 1; if n < 0 { k -= 1; break } } T::P(b';') if n == 0 => { k -= 1; break } T::P(b',') if n == 0 && en_clase.as_ref().is_some_and(|c| c.1) => { k -= 1; break } _ => {} }
                     k += 1;
                 }
             }
@@ -202,8 +202,8 @@ mod pruebas {
     }
     #[test]
     fn csharp() {
-        let t = "#nullable enable\nusing System;\nnamespace N;\n[Attr(1)]\npublic class A : B<int> {\n  [DllImport(\"x\")] static extern int Beep(uint a, uint b);\n  public int P { get; set; } = 3;\n  string s = @\"a\"\"{\";\n  int F<T>(T a) where T : class => a switch { _ => 1 };\n  public A(int x) : base(x) { }\n  void G() { int k = 0; H(k); }\n}\n";
-        assert_eq!(de(t), esp(&[("A", NADA, 5), ("A.Beep", 2, 6), ("A.P", NADA, 7), ("A.s", NADA, 8), ("A.F", 1, 9), ("A.A", 1, 10), ("A.G", 0, 11)]));
+        let t = "#nullable enable\nusing System;\nnamespace N;\n[Attr(1)]\npublic class A : B<int> {\n  [DllImport(\"x\")] static extern int Beep(uint a, uint b);\n  public int P { get; set; } = 3;\n  string s = @\"a\"\"{\";\n  int F<T>(T a) where T : class => a switch { _ => 1 };\n  public A(int x) : base(x) { }\n  void G() { int k = 0; H(k); }\n}\nenum E {\n  X = 1,\n  Y = (2),\n}\n";
+        assert_eq!(de(t), esp(&[("A", NADA, 5), ("A.Beep", 2, 6), ("A.P", NADA, 7), ("A.s", NADA, 8), ("A.F", 1, 9), ("A.A", 1, 10), ("A.G", 0, 11), ("E", NADA, 13), ("E.X", NADA, 14), ("E.Y", NADA, 15)]));
     }
     #[test]
     fn texto_roto() {

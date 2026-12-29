@@ -117,7 +117,6 @@ impl<'a> Mesa<'a> {
                 };
                 match &c[..] {
                     [x] => { let s = m.ambito_de(k, x).unwrap_or(if g.ambitos[k].que == Que::Clase { k } else { 0 }); m.ligados[s].entry(x).or_default().push(v) }
-                    [x, y] => if let Some(c) = m.clase_de_yo(k, x) { m.campos[c].insert(y); },
                     _ => {}
                 }
             }
@@ -127,6 +126,22 @@ impl<'a> Mesa<'a> {
             for b in &v { if let Res::Clase(b) = b && *b != k { m.hijas[*b].push(k) } }
             m.bases[k] = v;
         }
+        // Los campos de un objeto son de la clase más general que les da valor; los de una clase, suyos.
+        let (mut pone, mut suyos): (Vec<(usize, &str)>, Vec<(usize, &str)>) = (vec![], vec![]);
+        for (k, a) in g.ambitos.iter().enumerate() {
+            for h in &a.hechos {
+                if let Hecho::Escribe(c) | Hecho::Ata(c, ..) = h && let [x, y] = &c[..] {
+                    if let Some(c) = m.clase_de_yo(k, x) { pone.push((c, y)) }
+                    else if x != SUPER { match m.resolver(k, &c[..1], 0) { (Res::Objeto(c), Certeza::Segura, _) => pone.push((c, y)), (Res::Clase(c), Certeza::Segura, _) => suyos.push((c, y)), _ => {} } }
+                }
+            }
+        }
+        let de_mas: Vec<bool> = {
+            for (c, y) in &pone { m.campos[*c].insert(y); }
+            pone.iter().map(|(c, y)| m.bases[*c].iter().any(|b| matches!(b, Res::Clase(b) if b != c && m.miembro(*b, y).is_ok_and(|x| x.0 != *c)))).collect()
+        };
+        for ((c, y), _) in pone.iter().zip(de_mas).filter(|x| x.1) { m.campos[*c].remove(y); }
+        for (c, y) in suyos { m.campos[c].insert(y); }
         m
     }
     /// El ámbito donde está definido un nombre visto desde otro.

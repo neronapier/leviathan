@@ -13,6 +13,7 @@ mod ir;
 mod leer;
 mod limpia;
 mod reduce;
+mod relaciones;
 
 use imprimir::{Funcion, Hecha};
 use ir::*;
@@ -82,7 +83,8 @@ fn interno(bytes: &[u8]) -> Result<(Salida, Recuento), String> {
     let origen: String = t.origen.trim_start_matches(['@', '=']).chars().take_while(|c| !c.is_control()).take(200).collect();
     let texto = format!("-- {}{}\n{}", t.ver.nombre(), if origen.is_empty() { String::new() } else { format!(", de {origen}") }, imprimir::Imp { t: &t, f: &f }.raiz());
     let fallidas = f.iter().filter(|x| x.is_err()).count();
-    let s = Salida { lenguaje: "Lua", archivos: vec![Archivo { ruta: "principal.lua".into(), texto }], notas, ..Default::default() };
+    let grafo = relaciones::grafo(&t, &f, "principal.lua", &texto);
+    let s = Salida { lenguaje: "Lua", archivos: vec![Archivo { ruta: "principal.lua".into(), texto }], notas, grafo };
     Ok((s, Recuento { recuperadas: f.len() - fallidas, fallidas }))
 }
 
