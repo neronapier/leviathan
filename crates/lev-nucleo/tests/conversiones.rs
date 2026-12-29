@@ -12,10 +12,10 @@ impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> { self.0.get(d.checked_sub(BASE)? as usize..).filter(|c| !c.is_empty()) }
     fn es_funcion(&self, d: u64) -> bool { d == BASE || d == INTERNA }
     fn firma(&self, d: u64) -> Option<Firma> {
-        (d == INTERNA).then(|| Firma { nombre: "interna".into(), params: vec![], ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0 })
+        (d == INTERNA).then(|| Firma { nombre: "interna".into(), params: vec![], ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
     }
     fn importada(&self, d: u64) -> Option<Firma> {
-        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: self.2, no_vuelve: false, modifica: None, limpia: 0 })
+        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: self.2, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
     }
     fn constante(&self, _: u64, _: u8) -> Option<u64> { None }
     fn convenio(&self) -> &'static Convenio { &SYSV }
