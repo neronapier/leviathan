@@ -283,6 +283,7 @@ impl Expr {
     }
     /// Recorrido en preorden, incluido el interior de las lambdas.
     pub fn recorrer(&self, f: &mut dyn FnMut(&Expr)) {
+        crate::pasos::paso();
         f(self);
         if let K::Lambda(l) = &self.k {
             recorrer_exprs(&l.cuerpo, f);
@@ -291,6 +292,7 @@ impl Expr {
     }
     /// Recorrido en posorden con mutación, incluido el interior de las lambdas.
     pub fn recorrer_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        crate::pasos::paso();
         self.cada_hijo_mut(&mut |h| h.recorrer_mut(f));
         if let K::Lambda(l) = &mut self.k {
             recorrer_exprs_mut(&mut l.cuerpo, f);
@@ -312,6 +314,16 @@ impl Expr {
         let mut n = 0;
         self.recorrer(&mut |e| n += e.menciona(v) as usize);
         n
+    }
+    /// ¿Hay más de `n` niveles? No baja más allá.
+    pub fn pasa_de(&self, n: usize) -> bool {
+        crate::pasos::paso();
+        if n == 0 {
+            return true;
+        }
+        let mut r = false;
+        self.cada_hijo(&mut |h| r = r || h.pasa_de(n - 1));
+        r
     }
     pub fn tam(&self) -> usize {
         let mut n = 0;
@@ -487,6 +499,7 @@ pub fn cada_expr_mut(s: &mut Sent, f: &mut dyn FnMut(&mut Expr)) {
 }
 pub fn recorrer_sents(v: &[Sent], f: &mut dyn FnMut(&Sent)) {
     for s in v {
+        crate::pasos::paso();
         f(s);
         if let Sent::FuncLocal(l) = s {
             recorrer_sents(&l.lambda.cuerpo, f);
@@ -499,6 +512,7 @@ pub fn recorrer_exprs(v: &[Sent], f: &mut dyn FnMut(&Expr)) {
 }
 pub fn recorrer_exprs_mut(v: &mut [Sent], f: &mut dyn FnMut(&mut Expr)) {
     for s in v {
+        crate::pasos::paso();
         cada_expr_mut(s, &mut |e| e.recorrer_mut(f));
         if let Sent::FuncLocal(l) = s {
             recorrer_exprs_mut(&mut l.lambda.cuerpo, f);
