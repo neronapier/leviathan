@@ -104,6 +104,8 @@ pub(crate) struct Paso {
     pub quiza: bool,
     /// Llamada que no vuelve.
     pub muere: bool,
+    /// Salto que deja preparado lo que solo necesita la entrada de una función: es de cola.
+    pub cola: bool,
     /// Dato entre el código que lee: (dirección, bytes).
     pub dato: Option<(u64, u64)>,
 }
@@ -177,7 +179,10 @@ enum Valor {
 }
 
 /// Destinos de `lea reg, [rip+desp]` fuera del código, buscados por sus bytes en todo el programa.
-pub fn datos_citados(bin: &Binario) -> Vec<u64> {
+pub fn datos_citados(bin: &Binario, got: Option<u64>) -> Vec<u64> {
+    if let (true, Some(got)) = (bin.arquitectura.es_mips(), got) {
+        return crate::mips::datos_citados(bin, got);
+    }
     if bin.arquitectura != Arquitectura::X86_64 {
         return vec![];
     }
@@ -306,6 +311,11 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                     Flujo::Condicional(d) => {
                         acaba = false;
                         if dentro(d) { pendientes.push((d & !bit, altura, cruce)) } else { a.saltos.push((d, con_marco)); vuelve(cruce, Some(d)); }
+                    }
+                    Flujo::Salto(d) if x.cola && !con_marco && d != ini => {
+                        a.llamadas.push(d);
+                        a.saltos.push((d, false));
+                        vuelve(cruce, Some(d));
                     }
                     Flujo::Salto(d) => {
                         let cola = !cerrado && !con_marco && dentro(d) && d & !bit > p && maximo > SONDEO && parece_cola(cx, ini, d, tope);

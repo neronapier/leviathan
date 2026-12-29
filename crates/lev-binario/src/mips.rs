@@ -41,12 +41,15 @@ fn corriente(cx: &Contexto, dir: u64, w: u32, x: &mut Paso, r: &mut Registros) {
     let masc = if x64 { u64::MAX } else { 0xffff_ffff };
     let c = campos(w);
     let val = |r: &Registros, n: usize| if n == 0 { Some(Valor::Const(0)) } else { r.val(n) };
+    r.gp = cx.got.map(|g| g.wrapping_add(0x7ff0));
+    let marco = |r: &Registros| c.rs == 29 || c.rs == 30 && r.fp;
     let (mut nuevo, mut destino) = (None, Some(c.rt));
     // Lo que se suma a `sp`, si es una constante.
     let mut suma_sp = None;
     match c.op {
         0 => {
             destino = Some(c.rd);
+            r.fp |= c.rd == 30 && c.rs + c.rt == 29 && matches!(c.fun, 0x21 | 0x25 | 0x2d);
             match c.fun {
                 0 | 2 | 3 | 4 | 6 | 7 | 0x0a | 0x0b | 0x10 | 0x12 | 0x14 | 0x16 | 0x17 | 0x20 | 0x22 | 0x24 | 0x26 | 0x27 | 0x2a | 0x2b | 0x2c | 0x2e | 0x38 | 0x3a | 0x3b | 0x3c | 0x3e | 0x3f => {}
                 0x21 | 0x2d => {
@@ -85,10 +88,12 @@ fn corriente(cx: &Contexto, dir: u64, w: u32, x: &mut Paso, r: &mut Registros) {
         0x1f => destino = Some(if c.fun >= 8 { if c.fun == 0x3b { c.rt } else { c.rd } } else { c.rt }),
         0x1a | 0x1b | 0x20..=0x27 | 0x30 | 0x34 | 0x37 => {
             // `gp` se repone desde donde se guardó: vale lo mismo en toda la función.
-            if c.rt == 28 && c.rs == 29 { destino = None }
+            if c.rt == 28 && matches!(c.rs, 29 | 30) { destino = None }
             let ancho = match c.op { 0x20 | 0x24 => 1, 0x21 | 0x25 => 2, 0x23 | 0x27 => 4, 0x37 => 8, _ => 0 };
-            if ancho != 0 { nuevo = r.lee(cx, val(r, c.rs), c.i, ancho, !matches!(c.op, 0x24 | 0x25 | 0x27)) }
+            if marco(r) && c.rt != 28 && u64::from(ancho) == cx.bin.arquitectura.bytes_puntero() as u64 { nuevo = r.guardado(c.i); }
+            if ancho != 0 && nuevo.is_none() { nuevo = r.lee(cx, val(r, c.rs), c.i, ancho, !matches!(c.op, 0x24 | 0x25 | 0x27)) }
         }
+        0x2b | 0x3f if marco(r) => { r.guarda(c.i, c.rt); destino = None }
         0x28..=0x2e | 0x3f | 0x31 | 0x35 | 0x39 | 0x3d => destino = None,
         0x38 | 0x3c => {}
         _ => { x.flujo = Flujo::Invalida; return }
@@ -99,7 +104,10 @@ fn corriente(cx: &Contexto, dir: u64, w: u32, x: &mut Paso, r: &mut Registros) {
             x.pila = match suma_sp { Some(Valor::Const(k)) => Pila::Mueve(-(if x64 { k as i64 } else { (k as i32).into() })), _ => Pila::Desconocida };
         }
         // El primer paso de una dirección (LUI) aún no cita nada, ni el valor de `gp`.
-        if let (Some(Valor::Const(v)), true) = (nuevo, c.op != 0x0f && d != 28) {
+        // En código independiente de la posición, LUI y ADDIU solo forman la distancia hasta `gp`.
+        let alto = c.op == 0x0f || matches!(c.op, 9 | 0x19) && r.altos >> c.rs & 1 != 0;
+        r.altos = r.altos & !(1 << d) | u32::from(alto && cx.bin.gp.is_none() && cx.got.is_some()) << d;
+        if let (Some(Valor::Const(v)), false, true) = (nuevo, alto, d != 28) {
             x.cita = Some(v);
         }
         r.pon(d, nuevo);
@@ -133,6 +141,7 @@ pub(crate) fn paso(cx: &Contexto, dir: u64, r: &mut Registros, tablas: &mut Vec<
         _ => Flujo::Condicional(cerca),
     };
     corriente(cx, dir + 4, ranura, &mut x, r);
+    x.cola = matches!(flujo, Flujo::Salto(d) if r.constante(25) == Some(d));
     if x.flujo != Flujo::Invalida {
         x.flujo = flujo;
     }
@@ -141,6 +150,50 @@ pub(crate) fn paso(cx: &Contexto, dir: u64, r: &mut Registros, tablas: &mut Vec<
         if x.flujo == Flujo::Llamada(dir + 8) { x.flujo = Flujo::Sigue } else { r.llamada(!FIJOS) }
     }
     x
+}
+
+/// Direcciones de datos que forma el código a partir de una página leída de la GOT, hasta donde acaba una tabla.
+pub(crate) fn datos_citados(bin: &Binario, got: u64) -> Vec<u64> {
+    let ancho = bin.arquitectura.bytes_puntero() as u64;
+    let gp = got.wrapping_add(0x7ff0);
+    let ajenas: rustc_hash::FxHashSet<u64> = bin.importaciones.iter().filter_map(|i| i.ranura).collect();
+    let pagina = |c: &Campos| bin.puntero(gp.wrapping_add_signed(c.i)).filter(|v| v & 0xffff == 0 && !ajenas.contains(&gp.wrapping_add_signed(c.i)) && bin.region(gp.wrapping_add_signed(c.i)).is_some_and(|r| r.nombre.starts_with(".got")));
+    let mut v = vec![];
+    for r in bin.regiones.iter().filter(|r| r.x) {
+        let mut pag = [None; 32];
+        // Tras la ranura de un salto que no vuelve se empieza de nuevo; tras la de una llamada quedan los fijos.
+        let mut quedan = u32::MAX;
+        for d in (r.dir..r.dir.saturating_add(r.datos.len() as u64)).step_by(4) {
+            let Some(w) = bin.u32(d) else { break };
+            let c = campos(w);
+            let ahora = std::mem::replace(&mut quedan, match c.op {
+                0 if c.fun == 8 => 0,
+                2 => 0,
+                4 if c.rs == c.rt => 0,
+                0 if c.fun == 9 => FIJOS,
+                1 if c.rt >= 16 => FIJOS,
+                3 => FIJOS,
+                _ => u32::MAX,
+            });
+            let lee = u64::from(c.op) == if ancho == 8 { 0x37 } else { 0x23 };
+            let (destino, nuevo) = match c.op {
+                0 => (c.rd, if matches!(c.fun, 0x21 | 0x2d) { pag[c.rs].or(pag[c.rt]) } else { None }),
+                _ if lee && pag[c.rs].is_none() => (c.rt, pagina(&c)),
+                9 | 0x19 | 0x20..=0x27 | 0x37 => {
+                    v.extend(pag[c.rs].map(|p: u64| p.wrapping_add_signed(c.i)));
+                    (c.rt, None)
+                }
+                _ if salta(w) || c.op >= 0x28 || c.op == 0x11 => (0, None),
+                _ => (c.rt, None),
+            };
+            pag[destino] = nuevo.filter(|_| destino != 0);
+            (0..32).filter(|n| ahora >> n & 1 == 0).for_each(|n| pag[n] = None);
+        }
+    }
+    v.retain(|d| d.is_multiple_of(4) && bin.region(*d).is_some_and(|r| !r.x));
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 /// Entrada de la PLT: `lui t7; l[wd] t9, n(t7)` y, en un orden u otro, `jr t9` y `addiu t8, t7, n`.

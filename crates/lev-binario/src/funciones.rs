@@ -41,7 +41,7 @@ pub fn buscar(c: &mut Carga, exhaustivo: bool) {
     aterrizajes.dedup();
     let externas: FxHashSet<u64> = c.bin.importaciones.iter().filter(|i| no_vuelve(&c.bin, i)).filter_map(|i| i.trampolin).collect();
     let ranuras = c.bin.importaciones.iter().filter_map(|i| Some((i.ranura?, no_vuelve(&c.bin, i)))).collect();
-    let datos_citados = if exhaustivo { vec![] } else { crate::analisis::datos_citados(&c.bin) };
+    let datos_citados = if exhaustivo { vec![] } else { crate::analisis::datos_citados(&c.bin, c.got) };
     let mut m = Motor { c, f: FxHashMap::default(), ranuras, no_retornan: externas, vuelven: FxHashSet::default(), orden: vec![], aterrizajes, vetados: FxHashSet::default(), datos_citados };
     m.sembrar();
     let hallados = m.trampolines();
