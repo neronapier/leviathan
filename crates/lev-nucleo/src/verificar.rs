@@ -2142,7 +2142,7 @@ struct Caso {
     limpio: Option<u32>,
     mal: bool,
 }
-const MAX_GRABADO: usize = 48 << 20;
+const MAX_GRABADO: usize = 12 << 20;
 impl Grabacion {
     fn anade(&mut self, c: Caso) {
         self.bytes += size_of::<Caso>() + 8 * (c.args.len() + c.regs.len()) + 24 * c.en.fijas.len()
