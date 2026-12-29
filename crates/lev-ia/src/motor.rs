@@ -3,6 +3,7 @@
 //! No conversa: cada hueco se rellena con los trozos de palabra que admite su clase, eligiendo siempre el más probable. Así
 //! la salida tiene la forma pedida por construcción, sea lo que sea lo que lea, y con el mismo modelo y el mismo aparato es
 //! la misma.
+use crate::qwen3moe::GGUFQWenMoE;
 use crate::protocolo::{Clase, Hueco, Peticion, Relleno};
 use anyhow::{bail, Context, Result};
 use candle_core::quantized::gguf_file::Content;
@@ -21,18 +22,21 @@ const CABE: usize = 8192;
 enum Red {
     Qwen2(Box<quantized_qwen2::ModelWeights>),
     Qwen3(Box<quantized_qwen3::ModelWeights>),
+    Expertos(Box<GGUFQWenMoE>),
 }
 impl Red {
     fn leer(&mut self, t: &Tensor, pos: usize) -> candle_core::Result<Tensor> {
         match self {
             Red::Qwen2(m) => m.forward(t, pos),
             Red::Qwen3(m) => m.forward(t, pos),
+            Red::Expertos(m) => m.forward(t, pos),
         }
     }
     fn olvidar(&mut self) {
         match self {
             Red::Qwen2(m) => m.clear_kv_cache(),
             Red::Qwen3(m) => m.clear_kv_cache(),
+            Red::Expertos(m) => m.clear_kv_cache(),
         }
     }
 }
@@ -97,6 +101,9 @@ impl Motor {
         let (red, piensa) = match &arq[..] {
             "qwen2" => (Red::Qwen2(Box::new(quantized_qwen2::ModelWeights::from_gguf(c, &mut r, &aparato)?)), false),
             "qwen3" => (Red::Qwen3(Box::new(quantized_qwen3::ModelWeights::from_gguf(c, &mut r, &aparato)?)), true),
+            // candle solo sabe repartir entre expertos en CUDA.
+            "qwen3moe" if !aparato.is_cuda() => bail!("este modelo es de mezcla de expertos y solo funciona en una tarjeta NVIDIA: elige uno de la familia Qwen2.5-Coder"),
+            "qwen3moe" => (Red::Expertos(Box::new(GGUFQWenMoE::from_gguf(c, &mut r, &aparato, DType::F16)?)), false),
             a => bail!("no se sabe usar un modelo «{a}»: sirven los de las familias qwen2 (Qwen2.5-Coder) y qwen3"),
         };
         let marca = |t: &str| trozos.token_to_id(t).with_context(|| format!("al vocabulario le falta {t}"));

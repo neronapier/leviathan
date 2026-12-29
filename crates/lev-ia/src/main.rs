@@ -7,6 +7,7 @@
 mod descargar;
 mod motor;
 mod protocolo;
+mod qwen3moe;
 
 use anyhow::{bail, Context, Result};
 use protocolo::{Listo, Peticion, Respuesta};

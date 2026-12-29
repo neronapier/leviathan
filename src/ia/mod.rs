@@ -314,7 +314,8 @@ const NADA: &str = "unknown unnamed undefined none null nothing pointer ptr poin
     calculate calculated compute process processed handle perform execute operate operation access update check get set read local \
     desconocido desconocida puntero punteros estructura estructuras campo campos valor valores resultado resultados temporal parametro argumento dato datos entrada salida miembro elemento elementos numero entero caracter funcion calcular calculado procesar procesa procesado obtener leer comprobar verificar actualizar objeto auxiliar aux modificado modificada";
 /// Las que las acompañan sin decir más. Solas sí pueden ser un nombre, como `next`.
-const ADORNO: &str = "the of to in at by and or is has with for from an another other current main new old initial final first second third fourth last next previous prev single multiple some unsigned signed address reference offset global memory block array \
+const ADORNO: &str = "the of to in at by and or is has with for from an another other current main new old initial final first second third fourth last next previous prev single multiple some unsigned signed address reference offset global memory block array instance initialize secondary additional related nested sub \
+    zero one two three four five six seven eight nine ten uno dos tres cuatro cinco seis siete ocho nueve diez \
     primer primero primera segundo segunda tercero tercera cuarto ultimo ultima siguiente anterior actual nuevo nueva inicial principal otro otra de del la el en con para por un una los las direccion referencia desplazamiento memoria bloque";
 
 /// ¿Es un nombre, y dice algo? `pointer_to_structure_2` no dice más que `v7`, y lo tapa.
@@ -328,9 +329,11 @@ fn sirve(n: &str) -> bool {
         sueltas.push(if c.is_ascii_alphabetic() { c.to_ascii_lowercase() } else { ' ' });
         antes = c;
     }
+    // `field_bc` repite dónde está el campo.
+    let de_base_16 = |w: &str| w.len() == 2 && w.bytes().all(|b| b.is_ascii_hexdigit());
     let es = |l: &str, w: &str| l.split_whitespace().any(|x| x == w);
     let v: Vec<&str> = sueltas.split_whitespace().filter(|w| w.len() > 1).collect();
-    !(v.iter().any(|w| es(NADA, w)) && v.iter().all(|w| es(NADA, w) || es(ADORNO, w)))
+    !(v.iter().any(|w| es(NADA, w)) && v.iter().all(|w| es(NADA, w) || es(ADORNO, w) || de_base_16(w)))
 }
 
 // ---- Preguntar ----
