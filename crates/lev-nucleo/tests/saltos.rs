@@ -1,0 +1,319 @@
+//! Casos reducidos de funciones reales en las que el C se apartaba del original.
+use iced_x86::code_asm::*;
+use lev_nucleo::{convenio::*, func::*, generar::*, ir::masc, verificar::*};
+
+const BASE: u64 = 0x40_0000;
+struct Prog {
+    cod: Vec<u8>,
+    /// Otras funciones conocidas, además de la primera.
+    otras: Vec<u64>,
+    conv: &'static Convenio,
+}
+impl Entorno for Prog {
+    fn codigo(&self, d: u64) -> Option<&[u8]> {
+        self.cod.get(d.checked_sub(BASE)? as usize..).filter(|c| !c.is_empty())
+    }
+    fn es_funcion(&self, d: u64) -> bool {
+        d == BASE || self.otras.contains(&d)
+    }
+    fn firma(&self, _: u64) -> Option<Firma> {
+        None
+    }
+    fn importada(&self, _: u64) -> Option<Firma> {
+        None
+    }
+    fn constante(&self, d: u64, w: u8) -> Option<u64> {
+        let b = self.codigo(d)?.get(..w as usize / 8)?;
+        Some(b.iter().rev().fold(0, |a, x| a << 8 | *x as u64) & masc(w))
+    }
+    fn convenio(&self) -> &'static Convenio {
+        self.conv
+    }
+}
+impl Imagen for Prog {
+    fn byte(&self, d: u64) -> Option<u8> {
+        self.codigo(d).map(|c| c[0])
+    }
+    fn es_ranura(&self, _: u64) -> bool {
+        false
+    }
+}
+impl Nombres for Prog {
+    fn funcion(&self, d: u64) -> String {
+        format!("fun_{d:x}")
+    }
+    fn importada(&self, d: u64) -> String {
+        format!("importada_{d:x}")
+    }
+}
+/// Decompila la primera función y exige que se comporte igual en todas las entradas.
+fn igual(p: &Prog) -> (Func, String) {
+    let f = construir(p, BASE).unwrap();
+    let c = generar(&f, p).unwrap();
+    let r = comparar(p, BASE, &f, &c, 200);
+    let t = c.escribir();
+    assert!(r.dif.is_none(), "{:?}\n{t}", r.dif);
+    assert!(r.validas >= 30, "solo {} entradas válidas, {:?}\n{t}", r.validas, r.dudas);
+    (f, t)
+}
+/// Añade al final del código una tabla de desplazamientos de 4 bytes relativos a ella misma.
+fn con_tabla(mut a: CodeAssembler, tabla: &mut CodeLabel, casos: &[CodeLabel]) -> Vec<u8> {
+    a.set_label(tabla).unwrap();
+    a.zero_bytes().unwrap();
+    let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
+    let t = r.label_ip(tabla).unwrap();
+    let mut c = r.inner.code_buffer.clone();
+    c.truncate((t - BASE) as usize);
+    for x in casos {
+        c.extend(((r.label_ip(x).unwrap() as i64 - t as i64) as i32).to_le_bytes());
+    }
+    c
+}
+/// Cuatro casos que devuelven valores distintos.
+fn casos(a: &mut CodeAssembler, l: &mut [CodeLabel]) {
+    for (k, x) in l.iter_mut().enumerate() {
+        a.set_label(x).unwrap();
+        a.mov(eax, 10 * (k as i32 + 1)).unwrap();
+        a.leave().unwrap();
+        a.ret().unwrap();
+    }
+}
+
+#[test]
+fn indice_calculado_con_dos_variables() {
+    // El límite se comprueba sobre `(b - a) & 31`: probar valores de `b - a` no demuestra nada.
+    let mut a = CodeAssembler::new(64).unwrap();
+    let (mut t, mut fuera, mut l) = (a.create_label(), a.create_label(), [0; 4].map(|_| CodeLabel::default()));
+    l.iter_mut().for_each(|x| *x = a.create_label());
+    a.push(rbp).unwrap();
+    a.mov(rbp, rsp).unwrap();
+    a.sub(esi, edi).unwrap();
+    a.and(esi, 31).unwrap();
+    a.cmp(esi, 3).unwrap();
+    a.ja(fuera).unwrap();
+    a.lea(rcx, ptr(t)).unwrap();
+    a.movsxd(rax, dword_ptr(rcx + rsi * 4)).unwrap();
+    a.add(rax, rcx).unwrap();
+    a.jmp(rax).unwrap();
+    casos(&mut a, &mut l);
+    a.set_label(&mut fuera).unwrap();
+    a.xor(eax, eax).unwrap();
+    a.leave().unwrap();
+    a.ret().unwrap();
+    let p = Prog { cod: con_tabla(a, &mut t, &l), otras: vec![], conv: &SYSV };
+    let (f, t) = igual(&p);
+    assert!(f.dudas.is_empty(), "{:?}\n{t}", f.dudas);
+}
+
+#[test]
+fn destino_guardado_en_la_pila() {
+    // El destino se calcula una vez y se guarda junto a un objeto cuya dirección sale de la función.
+    let mut a = CodeAssembler::new(64).unwrap();
+    let (mut t, mut sigue, mut fuera) = (a.create_label(), a.create_label(), a.create_label());
+    let mut l = [0; 4].map(|_| CodeLabel::default());
+    l.iter_mut().for_each(|x| *x = a.create_label());
+    a.push(rbp).unwrap();
+    a.mov(rbp, rsp).unwrap();
+    a.sub(rsp, 0x40).unwrap();
+    a.cmp(esi, 3).unwrap();
+    a.ja(fuera).unwrap();
+    a.mov(esi, esi).unwrap();
+    a.lea(rcx, ptr(t)).unwrap();
+    a.movsxd(rax, dword_ptr(rcx + rsi * 4)).unwrap();
+    a.add(rax, rcx).unwrap();
+    a.mov(qword_ptr(rbp - 0x10), rax).unwrap();
+    a.lea(rax, ptr(rbp - 0x30)).unwrap();
+    a.mov(qword_ptr(rdi), rax).unwrap();
+    a.set_label(&mut sigue).unwrap();
+    a.dec(edx).unwrap();
+    a.test(edx, 0xff).unwrap();
+    a.jne(sigue).unwrap();
+    a.jmp(qword_ptr(rbp - 0x10)).unwrap();
+    casos(&mut a, &mut l);
+    a.set_label(&mut fuera).unwrap();
+    a.xor(eax, eax).unwrap();
+    a.leave().unwrap();
+    a.ret().unwrap();
+    let p = Prog { cod: con_tabla(a, &mut t, &l), otras: vec![], conv: &SYSV };
+    let f = construir(&p, BASE).unwrap();
+    let t = generar(&f, &p).unwrap().escribir();
+    assert!(!f.dudas.contains(SALTO_ABIERTO) && t.contains("switch"), "{:?}\n{t}", f.dudas);
+    let r = comparar(&p, BASE, &f, &generar(&f, &p).unwrap(), 200);
+    assert!(r.dif.is_none(), "{:?}\n{t}", r.dif);
+}
+
+#[test]
+fn valor_con_muchos_usos() {
+    // `v` se usa en las dos ramas y más de 64 veces en la segunda: tiene que calcularse antes de separarlas.
+    let mut a = CodeAssembler::new(64).unwrap();
+    let mut otra = a.create_label();
+    a.lea(rcx, ptr(rdi + rsi * 4 + 7)).unwrap();
+    a.imul_2(rcx, rcx).unwrap();
+    a.xor(eax, eax).unwrap();
+    a.test(edx, 1).unwrap();
+    a.je(otra).unwrap();
+    a.lea(rax, ptr(rcx + 5)).unwrap();
+    a.xor(rax, rcx).unwrap();
+    a.ret().unwrap();
+    a.set_label(&mut otra).unwrap();
+    for k in 0..100 {
+        a.mov(r8, rcx).unwrap();
+        a.shr(r8, k % 50 + 1).unwrap();
+        a.xor(rax, r8).unwrap();
+        a.rol(rax, 3).unwrap();
+    }
+    a.ret().unwrap();
+    igual(&Prog { cod: a.assemble(BASE).unwrap(), otras: vec![], conv: &SYSV });
+}
+
+#[test]
+fn datos_tras_una_llamada_que_no_vuelve() {
+    // Detrás de la última llamada, a una función desconocida, está la tabla: no es código.
+    let mut a = CodeAssembler::new(64).unwrap();
+    let (mut t, mut fuera, ajena) = (a.create_label(), a.create_label(), BASE + 0x1000);
+    let mut l = [0; 4].map(|_| CodeLabel::default());
+    l.iter_mut().for_each(|x| *x = a.create_label());
+    a.push(rbp).unwrap();
+    a.mov(rbp, rsp).unwrap();
+    a.cmp(esi, 3).unwrap();
+    a.ja(fuera).unwrap();
+    a.mov(esi, esi).unwrap();
+    a.lea(rcx, ptr(t)).unwrap();
+    a.movsxd(rax, dword_ptr(rcx + rsi * 4)).unwrap();
+    a.add(rax, rcx).unwrap();
+    a.jmp(rax).unwrap();
+    casos(&mut a, &mut l);
+    a.set_label(&mut fuera).unwrap();
+    a.call(ajena).unwrap();
+    let p = Prog { cod: con_tabla(a, &mut t, &l), otras: vec![ajena], conv: &SYSV };
+    let (f, t) = igual(&p);
+    assert!(f.dudas.iter().any(|d| d.contains("no vuelve")), "{:?}\n{t}", f.dudas);
+}
+
+#[test]
+fn banderas_tras_una_llamada_desconocida() {
+    // La condición tras la llamada lee banderas que nadie ha fijado: el caso no prueba nada, pero no diverge.
+    let mut a = CodeAssembler::new(64).unwrap();
+    let mut x = a.create_label();
+    a.push(rbx).unwrap();
+    a.test(edi, 3).unwrap();
+    a.call(BASE + 0x1000).unwrap();
+    a.je(x).unwrap();
+    a.inc(eax).unwrap();
+    a.set_label(&mut x).unwrap();
+    a.pop(rbx).unwrap();
+    a.ret().unwrap();
+    let p = Prog { cod: a.assemble(BASE).unwrap(), otras: vec![BASE + 0x1000], conv: &SYSV };
+    let f = construir(&p, BASE).unwrap();
+    let r = comparar(&p, BASE, &f, &generar(&f, &p).unwrap(), 200);
+    assert!(r.dif.is_none(), "{:?}", r.dif);
+}
+
+#[test]
+fn relleno_tras_una_llamada_que_no_vuelve() {
+    // Tras la llamada solo hay relleno y empieza otra función, que además salta a la siguiente y esta a ella:
+    // antes se caía dentro, y su código salía copiado dos veces.
+    let mut a = CodeAssembler::new(64).unwrap();
+    let (mut bien, mut f1, mut f2, ajena) = (a.create_label(), a.create_label(), a.create_label(), BASE + 0x1000);
+    a.push(rbx).unwrap();
+    a.test(edi, edi).unwrap();
+    a.jne(bien).unwrap();
+    a.call(ajena).unwrap();
+    a.nop().unwrap();
+    a.nop().unwrap();
+    let otra = [f2, f1];
+    for (yo, otra) in [&mut f1, &mut f2].into_iter().zip(otra) {
+        a.set_label(yo).unwrap();
+        a.mov(rax, qword_ptr(rsi + 8)).unwrap();
+        a.mov(qword_ptr(rsi + 16), rax).unwrap();
+        a.jmp(otra).unwrap();
+    }
+    a.set_label(&mut bien).unwrap();
+    a.lea(eax, ptr(rdi + 1)).unwrap();
+    a.pop(rbx).unwrap();
+    a.ret().unwrap();
+    let r = a.assemble_options(BASE, iced_x86::BlockEncoderOptions::RETURN_NEW_INSTRUCTION_OFFSETS).unwrap();
+    let p = Prog { cod: r.inner.code_buffer.clone(), otras: vec![ajena, r.label_ip(&f1).unwrap(), r.label_ip(&f2).unwrap()], conv: &SYSV };
+    let (f, t) = igual(&p);
+    let mut vistos = std::collections::HashSet::new();
+    for (d, _) in f.b.iter().flat_map(|b| &b.ef) {
+        assert!(vistos.insert(*d) && *d < p.otras[1], "{d:x}\n{t}");
+    }
+    assert!(f.dudas.iter().any(|d| d.contains("no vuelve")), "{:?}\n{t}", f.dudas);
+}
+
+/// Código de 32 bits con una función conocida más.
+fn en32(f: impl Fn(&mut CodeAssembler)) -> Prog {
+    let mut a = CodeAssembler::new(32).unwrap();
+    f(&mut a);
+    Prog { cod: a.assemble(BASE).unwrap(), otras: vec![], conv: &X86 }
+}
+#[test]
+fn resto_entero_de_una_llamada_flotante() {
+    // Como tras `frexp`: se usa D0, y lo que quede en X0 no es un argumento de la llamada siguiente.
+    let cod: Vec<u8> = [0xa9bf_7bfdu32, 0x9400_03ff, 0x1e60_2800, 0x9400_03fd, 0xa8c1_7bfd, 0xd65f_03c0].iter().flat_map(|p| p.to_le_bytes()).collect();
+    let p = Prog { cod, otras: vec![BASE + 0x1000], conv: &AAPCS64 };
+    let (f, t) = igual(&p);
+    let usados: Vec<usize> = f.b.iter().flat_map(|b| &b.ef).filter_map(|e| if let Ef::Llamar { args, .. } = &e.1 { Some(args.len()) } else { None }).collect();
+    assert_eq!(usados.last(), Some(&1), "{t}");
+    assert!(!f.dudas.iter().any(|d| d.contains("dos resultados")), "{t}");
+}
+#[test]
+fn retorno_por_la_pila_de_la_x87() {
+    // Un `double` leído tal cual cabe exacto; la suma conserva 80 bits.
+    let (f, t) = igual(&en32(|a| {
+        a.fld(qword_ptr(esp + 4)).unwrap();
+        a.ret().unwrap();
+    }));
+    assert_eq!(f.ret, Ret::Flotante(64), "{t}");
+    let (f, t) = igual(&en32(|a| {
+        a.fld(qword_ptr(esp + 4)).unwrap();
+        a.fadd(qword_ptr(esp + 12)).unwrap();
+        a.ret().unwrap();
+    }));
+    assert_eq!(f.ret, Ret::Real80, "{t}");
+}
+#[test]
+fn resultado_flotante_de_una_llamada_por_puntero() {
+    let (f, t) = igual(&en32(|a| {
+        a.sub(esp, 12).unwrap();
+        a.call(dword_ptr(esp + 16)).unwrap();
+        a.fadd_2(st0, st0).unwrap();
+        a.add(esp, 12).unwrap();
+        a.ret().unwrap();
+    }));
+    assert_eq!(f.ret, Ret::Real80, "{t}");
+    // Si nadie lo usa, no se devuelve lo que quizá dejó la llamada.
+    let (f, t) = igual(&en32(|a| {
+        a.sub(esp, 12).unwrap();
+        a.call(dword_ptr(esp + 16)).unwrap();
+        a.xor(eax, eax).unwrap();
+        a.add(esp, 12).unwrap();
+        a.ret().unwrap();
+    }));
+    assert_eq!(f.ret, Ret::Entero(32), "{t}");
+}
+#[test]
+fn resto_en_bucle() {
+    // `fprem` repetido mientras C2 sea 1: el bucle desaparece y queda el resto exacto. C2 se mira en AH o con SAHF.
+    for sahf in [false, true] {
+    let (_, t) = igual(&en32(|a| {
+        let mut otra = a.create_label();
+        a.fld(qword_ptr(esp + 12)).unwrap();
+        a.fld(qword_ptr(esp + 4)).unwrap();
+        a.set_label(&mut otra).unwrap();
+        a.fprem().unwrap();
+        a.fnstsw(ax).unwrap();
+        if sahf {
+            a.sahf().unwrap();
+            a.jp(otra).unwrap();
+        } else {
+            a.test(ah, 4).unwrap();
+            a.jne(otra).unwrap();
+        }
+        a.fstp(st1).unwrap();
+        a.ret().unwrap();
+    }));
+    assert!(t.contains("fmodl") && !t.contains("while"), "{t}");
+    }
+}

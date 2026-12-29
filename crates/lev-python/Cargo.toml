@@ -1,0 +1,14 @@
+[package]
+name = "lev-python"
+version = "0.1.0"
+edition = "2024"
+description = "Decompilador de bytecode de CPython 3.8 a 3.14"
+
+[dependencies]
+lev-comun = { path = "../lev-comun" }
+rayon = "1.12.0"
+
+[profile.release]
+debug = 1
+
+[workspace]

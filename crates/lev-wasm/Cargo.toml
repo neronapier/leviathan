@@ -1,0 +1,20 @@
+[package]
+name = "lev-wasm"
+version = "0.1.0"
+edition = "2024"
+description = "Decompilador de WebAssembly a C legible"
+
+[dependencies]
+lev-comun = { path = "../lev-comun" }
+rayon = "1.12.0"
+wasmparser = "0.264.0"
+
+[profile.release]
+debug = 1
+
+[workspace]
+
+[dev-dependencies]
+wasm-encoder = "0.264"
+wasmi = "2.0.6"
+wat = "1.264.0"

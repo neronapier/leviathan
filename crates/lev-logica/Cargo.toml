@@ -1,0 +1,21 @@
+[package]
+name = "lev-logica"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lev-nucleo = { path = "../lev-nucleo" }
+rustc-hash = "2"
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+
+[dev-dependencies]
+lev-binario = { path = "../lev-binario" }
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
+rayon = "1"
+
+[features]
+# Admite `Nodo::Fma` y `Nodo::Real80`, como funciones sin interpretar.
+default = ["ampliado"]
+ampliado = ["lev-nucleo/ampliado"]
+
+[workspace]

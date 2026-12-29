@@ -1,0 +1,1 @@
+print(10n ** 30n, -5n / 2n, 0xffffffffffffffffffn, typeof 1n, 1n < 2, 2n == 2, -(3n), 5n % 3n); let i = 1n; for (let k = 0; k < 30; k++) i *= 7n; print(i, -170141183460469231731687303715884105728n, 0n); let j = 3n; j++; print(j, BigInt(5) + 1n); try { 1n + 1; } catch (e) { print(e.name); }

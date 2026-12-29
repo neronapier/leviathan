@@ -1,0 +1,28 @@
+[package]
+name = "lev-binario"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cpp_demangle = "0.6.0"
+flate2 = "1.2.0"
+gimli = { version = "0.34.1", default-features = false, features = ["read", "std"] }
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
+msvc-demangler = "0.11.0"
+object = { version = "0.41.1", default-features = false, features = ["read", "std", "compression"] }
+pdb2 = "0.11.0"
+rayon = "1.12.0"
+rustc-demangle = "0.1.28"
+rustc-hash = "2"
+yaxpeax-arch = { version = "0.3", default-features = false }
+yaxpeax-arm = { version = "0.5.0", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+# Solo para `examples/generar_prototipos.rs`: lee los metadatos oficiales de Windows.
+windows-metadata = "0.102.0"
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+debug = 1

@@ -1,0 +1,257 @@
+//! Modelo de un ejecutable cargado. Todas las direcciones son las de enlace (sin reubicar la base).
+
+use crate::depuracion::Depuracion;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Formato {
+    #[default]
+    Elf,
+    Pe,
+    MachO,
+    /// Objeto COFF suelto (`.obj`).
+    Coff,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Clase {
+    #[default]
+    Ejecutable,
+    Biblioteca,
+    Objeto,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Arquitectura {
+    #[default]
+    X86_64,
+    X86,
+    Arm64,
+}
+
+impl Arquitectura {
+    pub fn bytes_puntero(self) -> usize {
+        if self == Self::X86 { 4 } else { 8 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Abi {
+    /// System V AMD64.
+    #[default]
+    SysV,
+    /// Windows x64.
+    Win64,
+    /// System V i386 (todo en la pila).
+    SysV32,
+    /// Windows de 32 bits (cdecl, stdcall, fastcall y thiscall conviven).
+    Win32,
+    Aapcs64,
+    /// Windows sobre ARM64: AAPCS64 salvo las variádicas.
+    WinArm64,
+    /// Apple sobre ARM64: las variádicas viajan siempre en la pila.
+    AppleArm64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Region {
+    pub nombre: String,
+    pub dir: u64,
+    /// Puede ser más corto que `tam`; el resto vale cero (`.bss`).
+    pub datos: Vec<u8>,
+    pub tam: u64,
+    pub r: bool,
+    pub w: bool,
+    pub x: bool,
+}
+
+impl Region {
+    pub fn fin(&self) -> u64 {
+        self.dir.saturating_add(self.tam)
+    }
+    pub fn contiene(&self, dir: u64) -> bool {
+        dir >= self.dir && dir < self.fin()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Importacion {
+    /// Nombre legible; el original queda en `original`.
+    pub nombre: String,
+    pub original: String,
+    /// Vacía si el formato no la indica (ELF sin versión de símbolo).
+    pub biblioteca: String,
+    /// Dirección de la entrada de IAT o GOT que recibirá la dirección real.
+    pub ranura: Option<u64>,
+    /// Código local que solo salta a la ranura (PLT, `__stubs`, thunk de la IAT).
+    pub trampolin: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Simbolo {
+    pub nombre: String,
+    pub original: String,
+    pub dir: u64,
+    pub tam: u64,
+    pub es_funcion: bool,
+    pub exportado: bool,
+}
+
+/// De dónde sale el inicio de una función, de más a menos fiable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Origen {
+    Simbolo,
+    Depuracion,
+    Pclntab,
+    /// `.pdata`.
+    Pdata,
+    EhFrame,
+    FunctionStarts,
+    Exportacion,
+    Entrada,
+    /// `.init_array`, `.fini_array`, `DT_INIT`, retrollamadas TLS y resolutores IFUNC.
+    Inicializador,
+    /// Rutina de personalidad o manejador citado por los datos de excepciones.
+    Excepciones,
+    /// Destino de un CALL directo alcanzado desde código seguro.
+    Llamada,
+    /// Dirección que la función de entrada entrega al cargador de C (`main`).
+    ArgumentoDeEntrada,
+    /// Destino de un CALL hallado en código que no se alcanzó con seguridad.
+    LlamadaDudosa,
+    /// Destino de un salto que abandona su función.
+    SaltoDeCola,
+    /// Dirección de código guardada en datos.
+    PunteroEnDatos,
+    /// Dirección de código que calcula una instrucción.
+    PunteroEnCodigo,
+    /// Código coherente en un hueco que nadie cita.
+    Hueco,
+}
+
+impl Origen {
+    /// Verdadero si basta por sí solo para afirmar que ahí empieza una función.
+    pub fn es_seguro(self) -> bool {
+        self <= Self::ArgumentoDeEntrada
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confianza {
+    Segura,
+    Probable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidata {
+    pub dir: u64,
+    /// Primer byte tras la función: el declarado por el formato o, si no lo hay, el alcanzado al recorrerla.
+    pub fin: Option<u64>,
+    pub nombre: Option<String>,
+    pub origen: Origen,
+    pub confianza: Confianza,
+    /// Verdadero si se demostró que no vuelve a quien la llama.
+    pub no_retorna: bool,
+}
+
+/// Trozo separado del cuerpo de una función (`.cold`, `.pdata` encadenada): no es una función.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fragmento {
+    pub dir: u64,
+    pub fin: Option<u64>,
+    pub padre: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaseCadena {
+    /// Terminada en cero.
+    C,
+    Utf16,
+    /// Con longitud aparte, citada por un par (puntero, longitud) como en Rust y Go.
+    ConLongitud,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cadena {
+    pub dir: u64,
+    pub texto: String,
+    pub clase: ClaseCadena,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenciaPdb {
+    pub ruta: String,
+    pub guid: [u8; 16],
+    pub edad: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Binario {
+    pub formato: Formato,
+    pub clase: Clase,
+    pub arquitectura: Arquitectura,
+    pub abi: Abi,
+    pub base: u64,
+    pub entrada: Option<u64>,
+    /// Ordenadas por dirección y sin solaparse.
+    pub regiones: Vec<Region>,
+    pub importaciones: Vec<Importacion>,
+    pub simbolos: Vec<Simbolo>,
+    /// Ordenadas por dirección.
+    pub funciones: Vec<Candidata>,
+    pub fragmentos: Vec<Fragmento>,
+    /// Entradas de código a mitad de función: bloques `catch` y de limpieza.
+    pub aterrizajes: Vec<u64>,
+    pub cadenas: Vec<Cadena>,
+    pub depuracion: Option<Depuracion>,
+    pub pdb: Option<ReferenciaPdb>,
+    /// Versión de la pclntab, si es un programa de Go.
+    pub go: Option<String>,
+    /// Lo que no se pudo leer, dicho con claridad.
+    pub notas: Vec<String>,
+}
+
+impl Binario {
+    pub fn region(&self, dir: u64) -> Option<&Region> {
+        region_en(&self.regiones, dir)
+    }
+
+    /// Bytes presentes en el archivo desde `dir` hasta el final de su región.
+    pub fn desde(&self, dir: u64) -> Option<&[u8]> {
+        let r = self.region(dir)?;
+        r.datos.get((dir - r.dir) as usize..)
+    }
+
+    /// `n` bytes desde `dir`; la parte no inicializada vale cero.
+    pub fn leer<const N: usize>(&self, dir: u64) -> Option<[u8; N]> {
+        let r = self.region(dir)?;
+        if r.fin() - dir < N as u64 {
+            return None;
+        }
+        let mut b = [0; N];
+        if let Some(d) = r.datos.get((dir - r.dir) as usize..) {
+            let n = d.len().min(N);
+            b[..n].copy_from_slice(&d[..n]);
+        }
+        Some(b)
+    }
+    pub fn u32(&self, dir: u64) -> Option<u32> {
+        self.leer(dir).map(u32::from_le_bytes)
+    }
+    pub fn u64(&self, dir: u64) -> Option<u64> {
+        self.leer(dir).map(u64::from_le_bytes)
+    }
+    pub fn puntero(&self, dir: u64) -> Option<u64> {
+        if self.arquitectura == Arquitectura::X86 { self.u32(dir).map(u64::from) } else { self.u64(dir) }
+    }
+    pub fn es_codigo(&self, dir: u64) -> bool {
+        self.region(dir).is_some_and(|r| r.x && dir - r.dir < r.datos.len() as u64)
+    }
+    pub fn funcion(&self, dir: u64) -> Option<&Candidata> {
+        self.funciones.binary_search_by_key(&dir, |f| f.dir).ok().map(|i| &self.funciones[i])
+    }
+}
+
+pub(crate) fn region_en(regiones: &[Region], dir: u64) -> Option<&Region> {
+    let i = regiones.partition_point(|r| r.dir <= dir);
+    regiones[..i].last().filter(|r| r.contiene(dir))
+}

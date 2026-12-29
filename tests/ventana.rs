@@ -1,0 +1,172 @@
+//! Recorre la ventana sin pantalla. Con LEVIATHAN_CAPTURAS=carpeta guarda imágenes para revisarla.
+use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
+use leviathan::gui::{tema, App};
+use std::path::{Path, PathBuf};
+
+fn capturar(h: &mut Harness<App>, n: &str) {
+    if let Some(d) = std::env::var_os("LEVIATHAN_CAPTURAS") {
+        h.render().unwrap().save(Path::new(&d).join(format!("{n}.png"))).unwrap();
+    }
+}
+
+fn ventana(base: PathBuf, tam: [f32; 2]) -> Harness<'static, App> {
+    let mut listo = false;
+    Harness::builder().with_size(tam).with_max_steps(60).wgpu().build_ui_state(
+        move |ui, app: &mut App| {
+            if !std::mem::replace(&mut listo, true) {
+                tema::instalar(ui.ctx());
+                ui.ctx().set_theme(eframe::egui::Theme::Dark);
+                return;
+            }
+            app.pintar(ui)
+        },
+        App::nueva(base),
+    )
+}
+
+fn esperar(h: &mut Harness<App>) {
+    for _ in 0..6000 {
+        h.step();
+        if !h.state().ocupada() {
+            h.run_steps(4);
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!("el análisis no terminó");
+}
+
+#[test]
+fn inicio_sin_programas() {
+    let d = tempfile::tempdir().unwrap();
+    let mut h = ventana(d.path().into(), [1440.0, 900.0]);
+    h.run_steps(4);
+    h.get_by_label("Abrir programa");
+    capturar(&mut h, "inicio");
+}
+
+#[test]
+#[ignore = "necesita el corpus"]
+fn recorrido_completo() {
+    use eframe::egui::{Key, Modifiers};
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let mut h = ventana(d.path().into(), [1440.0, 900.0]);
+    h.run_steps(4);
+    let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/bin/basico_pe_O2.exe");
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(bin, &ctx);
+    h.run_steps(3);
+    capturar(&mut h, "analizando");
+    esperar(&mut h);
+    capturar(&mut h, "main");
+    h.key_press(Key::G);
+    h.run_steps(3);
+    h.event(eframe::egui::Event::Text("acumular".into()));
+    h.run_steps(2);
+    capturar(&mut h, "ir_a");
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    for _ in 0..4 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    capturar(&mut h, "acumular");
+    h.get_by_label("Referencias").click();
+    h.run_steps(3);
+    capturar(&mut h, "referencias");
+    h.key_press(Key::L);
+    h.run_steps(3);
+    capturar(&mut h, "renombrar");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("Cadenas").click();
+    h.run_steps(3);
+    capturar(&mut h, "cadenas");
+    ctx.set_theme(eframe::egui::Theme::Light);
+    h.run_steps(3);
+    capturar(&mut h, "claro");
+    ctx.set_theme(eframe::egui::Theme::Dark);
+    h.set_size([960.0, 600.0].into());
+    h.run_steps(4);
+    h.key_press_modifiers(Modifiers::ALT, Key::ArrowLeft);
+    h.run_steps(3);
+    capturar(&mut h, "pequena");
+}
+
+#[test]
+#[ignore = "necesita el corpus"]
+fn proyecto_reconstruido() {
+    use eframe::egui::Key;
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let mut h = ventana(d.path().into(), [1440.0, 900.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/bin/basico_elf_O0"), &ctx);
+    esperar(&mut h);
+    h.get_by_label("Proyecto reconstruido").click();
+    h.run_steps(4);
+    h.get_by_label("Conclusiones");
+    capturar(&mut h, "proyecto");
+    h.get_by_label_contains("principal.c").click();
+    h.run_steps(4);
+    for _ in 0..25 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    capturar(&mut h, "proyecto_modulo");
+    // Desde una evidencia se llega al programa.
+    h.get_all_by_label_contains("0x").find(|n| n.accesskit_node().label().is_some_and(|l| l.starts_with("0x"))).unwrap().click();
+    h.run_steps(4);
+    h.get_by_label("Desensamblado");
+    capturar(&mut h, "proyecto_a_programa");
+}
+
+#[test]
+fn codigo_sin_formato() {
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let f = d.path().join("volcado.bin");
+    std::fs::write(&f, [0x8d, 0x47, 0x01, 0xc3]).unwrap();
+    let mut h = ventana(d.path().into(), [1280.0, 800.0]);
+    h.run_steps(4);
+    h.state_mut().preguntar_bruto(f);
+    h.run_steps(4);
+    capturar(&mut h, "bruto");
+    h.get_by_label("Analizar").click();
+    esperar(&mut h);
+    h.get_by_label("Código máquina sin formato");
+    capturar(&mut h, "bruto_abierto");
+}
+
+/// LEVIATHAN_MUESTRAS: archivos separados por «:» que se abren uno a uno.
+#[test]
+#[ignore = "necesita muestras y motores"]
+fn otras_muestras() {
+    for (i, m) in std::env::var("LEVIATHAN_MUESTRAS").unwrap_or_default().split(':').filter(|m| !m.is_empty()).enumerate() {
+        let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+        let mut h = ventana(d.path().into(), [1280.0, 800.0]);
+        h.run_steps(4);
+        let ctx = h.ctx.clone();
+        h.state_mut().analizar(m.into(), &ctx);
+        esperar(&mut h);
+        capturar(&mut h, &format!("muestra{i}"));
+    }
+}
+
+#[test]
+#[ignore = "necesita LEVIATHAN_PAQUETE, un paquete con recursos"]
+fn recursos_de_un_paquete() {
+    let d = tempfile::Builder::new().prefix("lev-").tempdir().unwrap();
+    let mut h = ventana(d.path().into(), [1280.0, 800.0]);
+    h.run_steps(4);
+    let ctx = h.ctx.clone();
+    h.state_mut().analizar(std::env::var("LEVIATHAN_PAQUETE").unwrap().into(), &ctx);
+    esperar(&mut h);
+    h.get_by_label("Recursos").click();
+    h.run_steps(4);
+    for n in ["clientes.db", "logo.png"] {
+        h.get_all_by_label_contains(n).next().unwrap().click();
+        h.run_steps(4);
+        capturar(&mut h, &format!("recurso_{}", &n[..4]));
+    }
+}

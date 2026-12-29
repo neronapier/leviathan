@@ -1,0 +1,1 @@
+async function* a(n) { for (let i = 0; i < n; i++) { await null; yield i; } } (async () => { for await (const x of a(3)) print(x); for await (const y of [Promise.resolve(7), 8]) print(y); try { for await (const z of a(5)) { if (z === 1) throw "sal"; } } catch (e) { print(e); } })();

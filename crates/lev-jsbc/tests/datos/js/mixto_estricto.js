@@ -1,0 +1,1 @@
+function a() { return typeof this; } function b() { "use strict"; return typeof this; } print(a(), b()); implicita = 5; print(implicita, delete globalThis.implicita, typeof implicita); print(a.call(1), b.call(1)); var gl = 1; print(globalThis.gl, "gl" in globalThis);

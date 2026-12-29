@@ -1,0 +1,15 @@
+[package]
+name = "lev-plugins"
+version = "0.1.0"
+edition = "2024"
+description = "Plugins de terceros en WebAssembly, sin acceso al sistema"
+
+[dependencies]
+lev-comun = { path = "../lev-comun" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+# Intérprete en Rust puro. Sin `wat`: solo se aceptan módulos binarios.
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "stable", "validate", "auto-dispatch"] }
+
+[dev-dependencies]
+wat = "1"

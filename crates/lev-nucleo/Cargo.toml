@@ -1,0 +1,55 @@
+[package]
+name = "lev-nucleo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+rustc-hash = "2"
+rayon = "1"
+
+[features]
+# Añade `Nodo::Fma` y `Nodo::Real80`, y con ellos FMADD de ARM64 y `x86::traducir_ampliado`.
+# Quien recorra el grafo con un `match` exhaustivo debe contemplarlos antes de activarla.
+default = ["ampliado"]
+ampliado = []
+
+[[test]]
+name = "oraculo"
+required-features = ["ampliado"]
+[[test]]
+name = "oraculo_arm64"
+required-features = ["ampliado"]
+[[test]]
+name = "oraculo_procesador"
+required-features = ["ampliado"]
+
+[[test]]
+name = "oraculo_x86_32"
+required-features = ["ampliado"]
+
+[[test]]
+name = "oraculo_arm32"
+required-features = ["ampliado"]
+
+[[test]]
+name = "oraculo_mips"
+required-features = ["ampliado"]
+
+[[test]]
+name = "oraculo_ppc"
+required-features = ["ampliado"]
+
+[[test]]
+name = "oraculo_riscv"
+required-features = ["ampliado"]
+
+[dev-dependencies]
+# Cargador de la aplicación: con él la prueba de ida y vuelta admite PE, Mach-O y las demás arquitecturas.
+lev-binario = { path = "../lev-binario" }
+# Solo como oráculo independiente en las pruebas; el programa no lo usa.
+unicorn-engine = { version = "2.1.5", default-features = false, features = ["arch_x86", "arch_aarch64", "arch_arm", "arch_riscv", "arch_mips", "arch_ppc"] }
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
+# Para la prueba contra el propio procesador, que monta instrucciones sueltas (nunca código ajeno).
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "encoder", "code_asm", "op_code_info", "intel", "instr_info"] }
+memmap2 = "0.9"

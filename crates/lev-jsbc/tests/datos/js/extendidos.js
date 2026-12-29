@@ -1,0 +1,1 @@
+const a = { x: 1, y: 2 }, b = { ...a, y: 3, ...null, z: 4 }, c = { w: 0, ...b }; print(JSON.stringify(b), JSON.stringify(c)); const l = [0, ...[1, 2], 3, ...[4]]; print(l.join()); function f(...z) { return z.length; } print(f(...l, 9, ...l), new Date(...[2020, 1, 1]).getFullYear(), new Array(...[1, 2, 3]).length);

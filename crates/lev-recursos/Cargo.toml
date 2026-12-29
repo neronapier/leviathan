@@ -1,0 +1,17 @@
+[package]
+name = "lev-recursos"
+version = "0.1.0"
+edition = "2024"
+description = "Reconoce e interpreta recursos: imágenes, audio, vídeo, fuentes, texturas, mallas, sombreadores y bases de datos"
+
+[dependencies]
+# Todas son Rust puro.
+flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"] }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "exr", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
+kamadak-exif = "0.6.2"
+naga = { version = "30.0.2", default-features = false, features = ["glsl-out", "spv-in", "wgsl-out"] }
+ruzstd = "0.9.1"
+serde_json = "1.0.157"
+texture2ddecoder = "0.1.2"
+ttf-parser = "0.25.1"
+wuff = "0.2.10"

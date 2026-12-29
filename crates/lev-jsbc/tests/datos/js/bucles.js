@@ -1,0 +1,10 @@
+function f(n) { var r = []; for (var i = 0; i < n; i++) { if (i == 2) continue; if (i == 6) break; r.push(i); } return r.join(); } print(f(3), f(10));
+function w(n) { var c = 0; while (n > 1) { n = n % 2 ? 3 * n + 1 : n / 2; c++; } return c; } print(w(27));
+function d(n) { var s = ""; do { s += n; n--; } while (n > 0); return s; } print(d(4), d(0));
+function l(m) { var r = []; fuera: for (var i = 0; i < m; i++) { for (var j = 0; j < m; j++) { if (j == 3) continue fuera; if (i == 3) break fuera; if ((i + j) % 2) continue; r.push(i * 10 + j); } r.push("f" + i); } return r.join(); } print(l(5), l(2));
+function p(n) { for (var i = 2; i * i <= n; i++) if (n % i === 0) return false; return n > 1; } var o = []; for (var k = 0; k < 40; k++) if (p(k)) o.push(k); print(o.join());
+function inf(a) { var i = 0; for (;;) { if (a[i] === undefined) break; i += a[i]; if (i > 100) return "largo"; } return i; } print(inf([1, 2, 0, 5, 0, 0, 0, 0, 200]), inf([1, 2]));
+function dob(a) { for (var i = 0, j = a.length - 1; i < j; i++, j--) { var t = a[i]; a[i] = a[j]; a[j] = t; } return a.join(); } print(dob([1, 2, 3, 4, 5]));
+function busca(m, x) { var y, q; for (y = 0; y < m.length; y++) { for (q = 0; q < m[y].length; q++) { if (m[y][q] === x) return y + ":" + q; } } return y + "?" + q; } print(busca([[1, 2], [3, 4]], 4), busca([[1], [2]], 9));
+function blq(a) { x: { if (a) break x; print("dentro"); } print("fin"); } blq(1); blq(0);
+function wh(a) { var i = 0; while (true) { while (i < a) { i += 2; if (i === 4) break; } if (i >= a) break; i++; } return i; } print(wh(3), wh(9), wh(0));

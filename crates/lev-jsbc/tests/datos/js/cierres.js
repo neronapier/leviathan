@@ -1,0 +1,11 @@
+function mk() { var c = 0; return { inc: function () { return ++c; }, dec: function () { return --c; }, get: function () { return c; } }; } var a = mk(), b = mk(); a.inc(); a.inc(); b.dec(); print(a.get(), b.get());
+function add(x) { return function (y) { return function (z) { x += y; return x + z; }; }; } var q = add(1)(2); print(q(3), q(3));
+function rec(n) { function f(k) { return k <= 1 ? 1 : k * f(k - 1); } return f(n); } print(rec(5));
+var fs = []; for (var i = 0; i < 3; i++) (function (j) { fs.push(function () { return j * 10; }); })(i); print(fs.map(function (f) { return f(); }).join());
+function mut() { var x = 1; function pon(v) { x = v; } pon(7); var y = x; pon(8); return y + x; } print(mut());
+var par = (function () { var priv = 5; function impar(n) { return n === 0 ? false : par(n - 1); } function par(n) { return n === 0 ? true : impar(n - 1); } return { par: par, priv: function () { return priv; } }; })(); print(par.par(10), par.par(7), par.priv());
+function args() { return Array.prototype.slice.call(arguments, 1).join() + arguments.length; } print(args(1, 2, 3)); function mezc(a, b) { return arguments[0] + b + arguments.length; } print(mezc(1, 2, 3));
+function este() { var self = this; return [1].map(function () { return self.k; })[0]; } print(este.call({ k: "kk" })); print((function () { return typeof this; })());
+print((function f() { return typeof f; })(), (function (a, b, c) {}).length, mk.name, mk.length); var anon = function () {}; print(anon.name);
+function comp(f, g) { return function () { return f(g.apply(this, arguments)); }; } print(comp(Math.abs, function (a, b) { return a - b; })(2, 9));
+var memo = function (f) { var c = {}; return function (n) { return n in c ? c[n] : (c[n] = f(n)); }; }; var fibo = memo(function (n) { return n < 2 ? n : fibo(n - 1) + fibo(n - 2); }); print(fibo(50));

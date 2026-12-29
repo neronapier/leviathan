@@ -1,0 +1,1 @@
+function f(k) { try { if (k) { x; } let x = 5; return x; } catch (e) { return e.name; } } print(f(0), f(1)); function g() { const r = () => y; try { r(); } catch (e) { print(e.name); } let y = 3; return r(); } print(g());

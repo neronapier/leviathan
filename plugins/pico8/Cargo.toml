@@ -1,0 +1,19 @@
+[package]
+name = "pico8"
+version = "0.1.0"
+edition = "2024"
+description = "Plugin de ejemplo: cartuchos de PICO-8 en texto (.p8)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lev-kit = { path = "../kit" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+
+[workspace]

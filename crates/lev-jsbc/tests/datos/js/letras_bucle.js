@@ -1,0 +1,2 @@
+const fs = []; for (let i = 0; i < 3; i++) { const j = i * 2; fs.push(() => i + j); } print(fs.map((f) => f()).join()); const gs = []; for (const x of [1, 2, 3]) gs.push(() => x); print(gs.map((f) => f()).join()); const hs = {}; for (const k in { a: 1, b: 2 }) hs[k] = () => k; print(hs.a(), hs.b());
+let n = 0; const ws = []; while (n < 3) { let c = n; ws.push(() => c++); n++; } print(ws[0](), ws[0](), ws[1](), ws[2]());

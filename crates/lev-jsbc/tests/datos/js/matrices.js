@@ -1,0 +1,6 @@
+var a = [5, 3, 9, 1]; print(a.slice().sort(function (x, y) { return x - y; }).join(), a.map(function (x) { return x * 2; }).filter(function (x) { return x > 5; }).reduce(function (s, x) { return s + x; }, 0));
+function matriz(n) { var m = []; for (var i = 0; i < n; i++) { m[i] = []; for (var j = 0; j < n; j++) m[i][j] = i === j ? 1 : 0; } return m; } print(JSON.stringify(matriz(3)));
+function mul(a, b) { return a.map(function (f) { return b[0].map(function (_, j) { return f.reduce(function (s, x, k) { return s + x * b[k][j]; }, 0); }); }); } print(JSON.stringify(mul([[1, 2], [3, 4]], [[5, 6], [7, 8]])));
+function burbuja(v) { var c; do { c = false; for (var i = 0; i < v.length - 1; i++) if (v[i] > v[i + 1]) { var t = v[i]; v[i] = v[i + 1]; v[i + 1] = t; c = true; } } while (c); return v; } print(burbuja([4, 2, 8, 1, 9, 3]).join());
+function criba(n) { var s = new Array(n + 1).fill(true); for (var i = 2; i * i <= n; i++) if (s[i]) for (var j = i * i; j <= n; j += i) s[j] = false; var r = []; for (i = 2; i <= n; i++) if (s[i]) r.push(i); return r; } print(criba(50).join());
+print([1, [2, [3]]].toString(), [3, 1].concat([2], 4).join(), Array.isArray([]), Math.max.apply(null, [1, 5, 2]), Math.max(1, 2), Object.keys([7, 8]).join());

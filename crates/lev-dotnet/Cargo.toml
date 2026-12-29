@@ -1,0 +1,22 @@
+[package]
+name = "lev-dotnet"
+version = "0.1.0"
+edition = "2024"
+description = "Decompilador propio de .NET (PE/CLI) a C# moderno"
+
+[dependencies]
+lev-comun = { path = "../lev-comun" }
+rayon = "1.12.0"
+miniz_oxide = "0.8"
+
+[workspace]
+
+# Las pruebas recorren cientos de ensamblados: sin optimizar tardarían minutos.
+[profile.test]
+opt-level = 2
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+debug = 1

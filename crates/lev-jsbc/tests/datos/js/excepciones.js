@@ -1,0 +1,8 @@
+function a(x) { try { if (x === 1) throw new TypeError("t"); if (x === 2) return "r"; if (x === 3) null.k; } catch (e) { return e.name; } finally { print("fin" + x); } return "ok"; } print(a(0), a(1), a(2), a(3));
+function b() { try { try { throw 1; } finally { print("f1"); } } catch (e) { print("c" + e); try { throw e + 1; } catch (e) { print("c" + e); } return e; } } print(b());
+function c(l) { var r = []; for (var i = 0; i < l.length; i++) { try { if (l[i] < 0) continue; if (l[i] > 100) break; if (l[i] === 7) throw "siete"; r.push(l[i]); } catch (e) { r.push(e); } finally { r.push("f"); } } return r.join(); } print(c([1, -1, 7, 2, 200, 3]));
+function d() { try { return "a"; } finally { return "b"; } } print(d()); function e() { for (;;) { try { return 1; } finally { break; } } return 2; } print(e());
+function f() { var x = 1; try { x = 2; throw 0; } catch (_) { x += 10; } return x; } print(f()); function g(n) { try { return n(); } catch { return "sin"; } } print(g(null), g(function () { return 3; }));
+function h(k) { var log = []; try { log.push("t"); try { if (k) throw k; log.push("n"); } catch (e) { log.push("c"); if (e > 1) throw e; } finally { log.push("i"); } log.push("d"); } catch (e) { log.push("C" + e); } finally { log.push("F"); } return log.join(""); } print(h(0), h(1), h(2));
+try { (function () { throw { code: 5 }; })(); } catch (e) { print(e.code); } try { noDefinida; } catch (e) { print(e.name, e instanceof ReferenceError); } function an(x) { if (!x) throw new Error("falta"); return x; } try { an(); } catch (e) { print(e.message); }
+function anid(n) { try { return n === 0 ? (function () { throw "x"; })() : anid(n - 1) + n; } catch (e) { return e + n; } } print(anid(3));

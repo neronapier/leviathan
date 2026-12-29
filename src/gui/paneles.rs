@@ -1,0 +1,1081 @@
+//! Dibujo de cada zona de la ventana.
+use rayon::prelude::*;
+use super::codigo::{Accion, cabecera, colorear, filas, formato, Aspecto, Lengua};
+use super::datos::{clave, Vista};
+use super::tema::{self, marca, media, mono, Cat};
+use crate::bruto::{Bruto, Maquina};
+use super::{App, Detalle, Dialogo, Lista};
+use crate::analisis::Contenido;
+use crate::modelo::parse_hex;
+use eframe::egui::{self, text::LayoutJob, Align, Button, CentralPanel, Frame, Key, Layout, Panel, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2};
+use egui_phosphor::regular as ic;
+use lev_proyecto::proyecto::{Certeza, ClaseRelacion, Origen, Sujeto};
+use std::collections::HashSet;
+use std::sync::atomic::Ordering::Relaxed;
+
+fn lengua(p: &std::path::Path) -> Lengua {
+    match p.extension().and_then(|e| e.to_str()) {
+        Some("java" | "kt") => Lengua::Java,
+        Some("cs") => Lengua::CSharp,
+        Some("py" | "rpy") => Lengua::Python,
+        Some("js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx") => Lengua::JavaScript,
+        Some("gd") => Lengua::GDScript,
+        Some("c" | "h") => Lengua::C,
+        _ => Lengua::Texto,
+    }
+}
+
+pub fn es_codigo(p: &std::path::Path) -> bool {
+    lengua(p) != Lengua::Texto
+}
+
+/// Fila de lista: marca opcional, texto recortado y dato a la derecha.
+fn fila(ui: &mut Ui, sel: bool, cat: Option<Cat>, texto: &str, dato: &str) -> egui::Response {
+    let q = tema::p(ui);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 23.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, sel, texto));
+    let fondo = if sel { Some(q.seleccion) } else if resp.hovered() { Some(q.sobre) } else { None };
+    if let Some(f) = fondo {
+        ui.painter().rect_filled(r, 0.0, f);
+    }
+    if resp.has_focus() {
+        ui.painter().rect_stroke(r.shrink(1.0), 0.0, Stroke::new(1.0, q.acento), egui::StrokeKind::Inside);
+    }
+    let mut x = r.left() + 10.0;
+    if let Some(c) = cat {
+        marca(ui.painter(), egui::pos2(x + 5.0, r.center().y), c, q);
+        x += 18.0;
+    }
+    let d = ui.painter().layout_no_wrap(dato.into(), egui::FontId::new(12.0, egui::FontFamily::Monospace), q.tenue);
+    let fin = r.right() - 10.0 - d.size().x;
+    ui.painter().galley(egui::pos2(fin, r.center().y - d.size().y / 2.0), d, q.tenue);
+    let mut job = LayoutJob::single_section(texto.replace('\n', "↵"), formato(q.texto));
+    job.wrap = egui::text::TextWrapping::truncate_at_width((fin - x - 10.0).max(20.0));
+    let g = ui.painter().layout_job(job);
+    ui.painter().galley(egui::pos2(x, r.center().y - g.size().y / 2.0), g, q.texto);
+    resp
+}
+
+fn cuantos(n: usize, uno: &str, varios: &str) -> String {
+    format!("{n} {}", if n == 1 { uno } else { varios })
+}
+
+fn origen(v: &Vista, m: usize) -> &'static str {
+    match v.proyecto().and_then(|p| p.modulos.get(m)).map(|m| m.origen) {
+        Some(Origen::Propio) => "propio",
+        Some(Origen::Arranque) => "arranque",
+        Some(Origen::Biblioteca) => "biblioteca",
+        Some(Origen::Compilador) => "compilador",
+        None => "",
+    }
+}
+
+fn vacio(ui: &mut Ui, t: &str) {
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(10.0);
+        ui.label(RichText::new(t).color(tema::p(ui).tenue));
+    });
+}
+
+fn hoja(ui: &Ui) -> Frame {
+    Frame::NONE.fill(tema::p(ui).hoja)
+}
+fn panel(ui: &Ui) -> Frame {
+    Frame::NONE.fill(tema::p(ui).panel)
+}
+
+impl App {
+    pub(super) fn barras(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let nativo = self.vista().is_some_and(|v| v.programa().is_some());
+        let proyecto = self.vista().is_some_and(|v| v.proyecto().is_some());
+        Panel::top("menu").frame(panel(ui).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                let op = |ui: &mut Ui, t: &str, a: &str, activo: bool| ui.add_enabled(activo, Button::new(t).shortcut_text(a)).clicked();
+                ui.menu_button("Archivo", |ui| {
+                    if op(ui, "Abrir programa…", "Ctrl+O", true) {
+                        self.pedir_archivo(&ctx);
+                    }
+                    if op(ui, "Abrir carpeta…", "", true) {
+                        self.pedir_carpeta(&ctx);
+                    }
+                    if op(ui, "Abrir código sin formato…", "", true) {
+                        self.pedir_bruto(&ctx);
+                    }
+                    let mut abrir = None;
+                    ui.add_enabled_ui(!self.pref.recientes.is_empty(), |ui| {
+                        ui.menu_button("Abrir reciente", |ui| {
+                            for r in &self.pref.recientes {
+                                if ui.button(r.file_name().unwrap_or_default().to_string_lossy()).on_hover_text(r.display().to_string()).clicked() {
+                                    abrir = Some(r.clone());
+                                }
+                            }
+                        });
+                    });
+                    if let Some(r) = abrir {
+                        self.analizar(r, &ctx);
+                    }
+                    ui.separator();
+                    if op(ui, if proyecto { "Exportar proyecto…" } else { "Exportar programa…" }, "Ctrl+E", nativo || proyecto) {
+                        self.pedir_exportar(&ctx);
+                    }
+                    if op(ui, "Cerrar programa", "", !self.vistas.is_empty()) {
+                        self.vistas.remove(self.doc);
+                        self.historial.clear();
+                        self.pos = 0;
+                        self.elegir_doc(self.doc.min(self.vistas.len().saturating_sub(1)));
+                    }
+                    ui.separator();
+                    if op(ui, "Salir", "", true) {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+                ui.menu_button("Editar", |ui| {
+                    if op(ui, "Renombrar…", "L", nativo) {
+                        self.pedir_renombrar();
+                    }
+                    if op(ui, "Comentar…", ";", nativo) {
+                        self.pedir_comentario();
+                    }
+                });
+                ui.menu_button("Navegar", |ui| {
+                    if op(ui, "Ir a…", "G", nativo) {
+                        self.preguntar(Dialogo::IrA(String::new()));
+                    }
+                    if op(ui, "Atrás", "Alt+Izquierda", self.pos > 0) {
+                        self.mover_historial(-1);
+                    }
+                    if op(ui, "Adelante", "Alt+Derecha", self.pos + 1 < self.historial.len()) {
+                        self.mover_historial(1);
+                    }
+                    ui.separator();
+                    if op(ui, "Buscar en el código", "Ctrl+Mayús+F", !self.vistas.is_empty()) {
+                        (self.detalle, self.enfocar) = (Detalle::Buscar, Some("buscar"));
+                    }
+                });
+                ui.menu_button("Ver", |ui| {
+                    let oscuro = ui.visuals().dark_mode;
+                    if op(ui, if oscuro { "Tema claro" } else { "Tema oscuro" }, "", true) {
+                        ctx.set_theme(if oscuro { egui::Theme::Light } else { egui::Theme::Dark });
+                        self.pref.claro = oscuro;
+                        self.guardar_pref();
+                    }
+                });
+                ui.menu_button("Ayuda", |ui| {
+                    if op(ui, "Atajos de teclado", "", true) {
+                        self.dialogo = Some(Dialogo::Atajos);
+                    }
+                });
+            });
+        });
+        Panel::top("herramientas").frame(panel(ui).inner_margin(egui::Margin::symmetric(8, 5))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let b = |ui: &mut Ui, i: &str, t: &str, activo: bool| ui.add_enabled(activo, Button::new(RichText::new(i).size(16.0)).min_size(Vec2::new(30.0, 26.0))).on_hover_text(t).clicked();
+                if b(ui, ic::FOLDER_OPEN, "Abrir programa (Ctrl+O)", true) {
+                    self.pedir_archivo(&ctx);
+                }
+                if b(ui, ic::EXPORT, if proyecto { "Exportar proyecto (Ctrl+E)" } else { "Exportar programa (Ctrl+E)" }, nativo || proyecto) {
+                    self.pedir_exportar(&ctx);
+                }
+                ui.separator();
+                if b(ui, ic::ARROW_LEFT, "Atrás (Alt+Izquierda)", self.pos > 0) {
+                    self.mover_historial(-1);
+                }
+                if b(ui, ic::ARROW_RIGHT, "Adelante (Alt+Derecha)", self.pos + 1 < self.historial.len()) {
+                    self.mover_historial(1);
+                }
+                if b(ui, ic::CROSSHAIR, "Ir a una dirección o símbolo (G)", nativo) {
+                    self.preguntar(Dialogo::IrA(String::new()));
+                }
+                ui.separator();
+                if b(ui, ic::PENCIL_SIMPLE, "Renombrar lo seleccionado (L)", nativo) {
+                    self.pedir_renombrar();
+                }
+                if b(ui, ic::CHAT_TEXT, "Comentar (;)", nativo) {
+                    self.pedir_comentario();
+                }
+                if let Some(t) = &self.tarea {
+                    ui.separator();
+                    let (h, n) = (t.ctl.hechas.load(Relaxed), t.ctl.total.load(Relaxed));
+                    ui.spinner();
+                    let etapa = t.ctl.etapa();
+                    let etapa = if etapa.is_empty() { format!("Abriendo {}", t.nombre) } else { etapa };
+                    let avance = if n > 0 { format!("{h} de {n}") } else { format!("{} s", t.inicio.elapsed().as_secs()) };
+                    ui.label(etapa);
+                    ui.label(RichText::new(avance).color(tema::p(ui).tenue));
+                    if !self.cola.is_empty() {
+                        ui.label(RichText::new(format!("{} en espera", self.cola.len())).color(tema::p(ui).tenue));
+                    }
+                    if ui.add_enabled(!t.ctl.cancelar.load(Relaxed), Button::new("Cancelar")).clicked() {
+                        self.cancelar();
+                    }
+                }
+            });
+        });
+        if let Some(e) = self.error.clone() {
+            let q = tema::p(ui);
+            Panel::top("error").frame(Frame::NONE.fill(q.hoja).stroke(Stroke::new(1.0, q.mal)).inner_margin(egui::Margin::symmetric(10, 6))).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(ic::WARNING).size(16.0).color(q.mal));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Cerrar").clicked() {
+                            self.error = None;
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(e).wrap()));
+                    });
+                });
+            });
+        }
+    }
+
+    pub(super) fn inicio(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        CentralPanel::default().frame(hoja(ui)).show(ui, |ui| {
+            let q = tema::p(ui);
+            let ancho = 440.0;
+            let r = ui.max_rect();
+            let caja = Rect::from_min_size(egui::pos2(r.center().x - ancho / 2.0, r.top() + (r.height() * 0.2).max(24.0)), Vec2::new(ancho, r.height() * 0.8));
+            let mut u = ui.new_child(egui::UiBuilder::new().max_rect(caja).layout(Layout::top_down(Align::Min)));
+            let ui = &mut u;
+            let (e, _) = ui.allocate_exact_size(Vec2::new(112.0, 64.0), Sense::hover());
+            tema::emblema(ui.painter(), e.center(), 112.0, q);
+            ui.add_space(8.0);
+            ui.label(RichText::new("Leviathan").font(media(34.0)));
+            ui.label(RichText::new("Suelta aquí un programa o un paquete. El formato se reconoce por el contenido, no por la extensión.").color(q.tenue));
+            ui.add_space(12.0);
+            let boton = Button::new(RichText::new("Abrir programa").font(media(14.0)).color(q.sobre_acento)).fill(q.acento);
+            if ui.add_sized([140.0, 32.0], boton).clicked() {
+                self.pedir_archivo(&ctx);
+            }
+            if !self.pref.recientes.is_empty() {
+                ui.add_space(24.0);
+                ui.label(RichText::new("Recientes").font(media(13.5)));
+                ui.add_space(2.0);
+                let mut abrir = None;
+                for r in &self.pref.recientes {
+                    let dir = r.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                    let n = r.file_name().unwrap_or_default().to_string_lossy();
+                    if fila(ui, false, None, &n, "").on_hover_text(dir).clicked() {
+                        abrir = Some(r.clone());
+                    }
+                }
+                if let Some(r) = abrir {
+                    self.analizar(r, &ctx);
+                }
+            }
+        });
+    }
+
+    pub(super) fn trabajo(&mut self, ui: &mut Ui) {
+        let nativo = self.vista().is_some_and(|v| v.programa().is_some());
+        self.estado(ui);
+        Panel::left("izquierda").default_size(300.0).size_range(220.0..=520.0).frame(panel(ui)).show(ui, |ui| self.izquierda(ui));
+        Panel::bottom("detalle").default_size(210.0).size_range(90.0..=460.0).resizable(true).frame(hoja(ui)).show(ui, |ui| self.abajo(ui));
+        if nativo {
+            let w = ui.available_width();
+            Panel::right("decompilado").default_size(w * 0.56).size_range(320.0..=(w - 260.0).max(330.0)).frame(hoja(ui)).show(ui, |ui| self.decompilado(ui));
+            CentralPanel::default().frame(hoja(ui)).show(ui, |ui| self.desensamblado(ui));
+        } else {
+            CentralPanel::default().frame(hoja(ui)).show(ui, |ui| self.fuente(ui));
+        }
+    }
+
+    /// Recuento por nivel. Cada nivel filtra la lista de funciones.
+    fn estado(&mut self, ui: &mut Ui) {
+        Panel::bottom("estado").frame(panel(ui).inner_margin(egui::Margin::symmetric(8, 3))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let q = tema::p(ui);
+                let Some(v) = self.vistas.get(self.doc) else { return };
+                let Some(p) = v.programa() else {
+                    let t = match &v.doc.contenido {
+                        Contenido::Fallo(_) => "Sin código recuperado",
+                        Contenido::Recursos(_) => "Recursos del programa, copiados tal cual y en formatos abiertos",
+                        Contenido::Proyecto { proyecto: p, .. } => &format!("{}, {} y {}", cuantos(p.modulos.len(), "módulo", "módulos"), cuantos(p.tipos.len(), "tipo", "tipos"), cuantos(p.conclusiones.len(), "conclusión", "conclusiones")),
+                        _ => "Código recuperado de un formato de alto nivel: no pasa por el verificador",
+                    };
+                    ui.label(RichText::new(t).color(q.tenue));
+                    return;
+                };
+                ui.label(format!("{} funciones", p.funciones.len()));
+                for c in Cat::TODAS {
+                    let n = (0..p.funciones.len()).filter(|&i| v.cat(i) == c).count();
+                    if n == 0 {
+                        continue;
+                    }
+                    ui.add_space(8.0);
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 18.0), Sense::hover());
+                    marca(ui.painter(), r.center(), c, q);
+                    ui.add_space(-8.0);
+                    let sel = self.nivel == Some(c);
+                    if ui.selectable_label(sel, format!("{} {n}", c.nombre())).on_hover_text(format!("{}. Clic para filtrar.", c.significado())).clicked() {
+                        self.nivel = if sel { None } else { Some(c) };
+                        self.lista = Lista::Funciones;
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some(d) = self.instr {
+                        ui.label(RichText::new(clave(d)).font(mono()));
+                    } else if let Some(f) = self.funcion {
+                        ui.label(RichText::new(clave(p.funciones[f].dir)).font(mono()));
+                    }
+                });
+            });
+        });
+    }
+
+    fn izquierda(&mut self, ui: &mut Ui) {
+        cabecera(ui, "Programa", |_| {});
+        let mut elegir = None;
+        ScrollArea::vertical().id_salt("docs").max_height(150.0).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, v) in self.vistas.iter().enumerate() {
+                if fila(ui, i == self.doc, None, &v.doc.nombre, "").on_hover_text(v.doc.origen.display().to_string()).clicked() {
+                    elegir = Some(i);
+                }
+            }
+        });
+        if let Some(i) = elegir.filter(|i| *i != self.doc) {
+            self.elegir_doc(i);
+        }
+        let q = tema::p(ui);
+        let f = &self.vistas[self.doc].doc.ficha;
+        ui.add_space(4.0);
+        egui::Grid::new("ficha").num_columns(2).spacing([10.0, 3.0]).min_col_width(84.0).show(ui, |ui| {
+            let mut par = |k: &str, v: &str| {
+                if v == "No aplica" {
+                    return;
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(k).color(q.tenue));
+                });
+                ui.add(egui::Label::new(v).truncate()).on_hover_text(v);
+                ui.end_row();
+            };
+            par("Formato", &f.formato);
+            par("Arquitectura", &f.arquitectura);
+            par("Tipo", &f.tipo);
+            par("Compilador", &f.compilador);
+            par("Lenguaje", &f.lenguaje);
+            if let Some(p) = &f.proteccion {
+                par("Protección", p);
+            }
+        });
+        ui.add_space(8.0);
+        let nativo = self.vista().is_some_and(|v| v.programa().is_some());
+        cabecera(ui, if nativo { "Símbolos" } else { "Archivos" }, |_| {});
+        if !nativo {
+            self.lista_archivos(ui);
+            return;
+        }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (l, t, h) in [
+                (Lista::Funciones, "Funciones", "Funciones del programa"),
+                (Lista::Importaciones, "Import.", "Funciones importadas de bibliotecas"),
+                (Lista::Cadenas, "Cadenas", "Textos del programa y dónde se usan"),
+                (Lista::Secciones, "Secciones", "Regiones de memoria del archivo"),
+            ] {
+                if ui.selectable_label(self.lista == l, t).on_hover_text(h).clicked() {
+                    self.lista = l;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let r = ui.add(TextEdit::singleline(&mut self.filtro).id_salt("filtro").hint_text("Filtrar (Ctrl+F)").desired_width(ui.available_width() - 10.0));
+            if self.enfocar == Some("filtro") {
+                r.request_focus();
+                self.enfocar = None;
+            }
+        });
+        if let Some(n) = self.nivel.filter(|_| self.lista == Lista::Funciones) {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(RichText::new(format!("Solo {}", n.nombre())).color(n.color(q)));
+                if ui.button("Quitar filtro").clicked() {
+                    self.nivel = None;
+                }
+            });
+        }
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        match self.lista {
+            Lista::Funciones => self.lista_funciones(ui),
+            _ => self.lista_simbolos(ui),
+        }
+    }
+
+    fn lista_funciones(&mut self, ui: &mut Ui) {
+        let vis = self.visibles();
+        if vis.is_empty() {
+            return vacio(ui, "Ninguna función coincide con el filtro.");
+        }
+        let mut area = ScrollArea::vertical().id_salt("funciones").auto_shrink(false);
+        if std::mem::take(&mut self.ir_lista) {
+            if let Some(i) = self.funcion.and_then(|f| vis.iter().position(|x| *x == f)) {
+                area = area.vertical_scroll_offset((i as f32 * 23.0 - ui.available_height() / 2.0).max(0.0));
+            }
+        }
+        let mut ir = None;
+        area.show_rows(ui, 23.0, vis.len(), |ui, rango| {
+            let v = &self.vistas[self.doc];
+            let Some(p) = v.programa() else { return };
+            for &i in &vis[rango] {
+                let f = &p.funciones[i];
+                if fila(ui, self.funcion == Some(i), Some(v.cat(i)), &v.nombre(f), &format!("{:x}", f.dir)).clicked() {
+                    ir = Some(i);
+                }
+            }
+        });
+        if let Some(i) = ir {
+            self.ir_a(self.doc, i);
+            self.ir_lista = false; // ya está a la vista: no mover la lista bajo el cursor
+        }
+    }
+
+    fn lista_simbolos(&mut self, ui: &mut Ui) {
+        let b = self.filtro.to_lowercase();
+        let v = &self.vistas[self.doc];
+        let todos = match self.lista {
+            Lista::Importaciones => &v.importaciones,
+            Lista::Cadenas => &v.cadenas,
+            _ => &v.secciones,
+        };
+        // Filtrar cientos de miles de textos en cada fotograma se nota: se repite solo si algo cambia.
+        let clave = (todos.as_ptr() as usize, todos.len(), b);
+        if self.filtrados.0 != clave {
+            let v = todos.par_iter().enumerate().filter(|(_, x)| clave.2.is_empty() || x.texto.to_lowercase().contains(&clave.2)).map(|x| x.0).collect();
+            self.filtrados = (clave, v);
+        }
+        let ((_, _, b), l) = &self.filtrados;
+        if l.is_empty() {
+            return vacio(ui, if b.is_empty() { "El programa no tiene elementos de este tipo." } else { "Nada coincide con el filtro." });
+        }
+        let mut ir = None;
+        ScrollArea::vertical().id_salt("simbolos").auto_shrink(false).show_rows(ui, 23.0, l.len(), |ui, rango| {
+            for s in l[rango].iter().map(|i| &todos[*i]) {
+                if fila(ui, false, None, &s.texto, &s.dato).on_hover_text(&s.ayuda).clicked() {
+                    ir = s.funcion;
+                }
+            }
+        });
+        if let Some(i) = ir {
+            self.ir_a(self.doc, i);
+        }
+    }
+
+    fn lista_archivos(&mut self, ui: &mut Ui) {
+        let v = &self.vistas[self.doc];
+        if v.archivos.is_empty() {
+            return vacio(ui, "No hay archivos de código.");
+        }
+        let base = if matches!(v.doc.contenido, Contenido::Recursos(_) | Contenido::Proyecto { .. }) { v.doc.dir.clone() } else { v.doc.dir.join("fuentes") };
+        let mut ir = None;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical().id_salt("archivos").auto_shrink(false).show_rows(ui, 23.0, v.archivos.len(), |ui, rango| {
+            for i in rango {
+                let a = v.archivos[i].strip_prefix(&base).unwrap_or(&v.archivos[i]);
+                if fila(ui, self.archivo == Some(i), None, &a.display().to_string(), v.modulo(i).map_or("", |m| origen(v, m))).clicked() {
+                    ir = Some(i);
+                }
+            }
+        });
+        if let Some(i) = ir {
+            self.abrir_archivo(i);
+        }
+    }
+
+    fn desensamblado(&mut self, ui: &mut Ui) {
+        cabecera(ui, "Desensamblado", |_| {});
+        let q = tema::p(ui);
+        let (Some(f), Some(a)) = (self.funcion, self.abierta.clone()) else { return vacio(ui, "Elige una función.") };
+        let v = &self.vistas[self.doc];
+        let Some(p) = v.programa() else { return };
+        let is = &p.funciones[f].instrucciones;
+        if is.is_empty() {
+            return vacio(ui, "No hay instrucciones para esta función.");
+        }
+        let enlazadas: HashSet<u64> = self.linea.and_then(|l| a.dirs.get(l)).into_iter().flatten().copied().collect();
+        let bloques: HashSet<u64> = p.funciones[f].bloques_basicos.iter().filter_map(|b| parse_hex(b)).collect();
+        // La columna se ajusta al mnemónico más largo de la función, sin dejar que uno raro empuje a todos.
+        let ancho = is.iter().map(|x| x.nem.len()).max().unwrap_or(0).clamp(7, 11);
+        let ev = filas(
+            ui, "asm", is.len(), true, self.ir_instr.take(), 620.0,
+            |i| Aspecto {
+                fondo: if self.instr == Some(is[i].dir) { Some(q.seleccion) } else if enlazadas.contains(&is[i].dir) { Some(q.enlace) } else { None },
+                corte: i > 0 && bloques.contains(&is[i].dir),
+            },
+            |i| {
+                let x = &is[i];
+                let mut j = LayoutJob::default();
+                j.append(&format!("{:x}  ", x.dir), 0.0, formato(q.tenue));
+                let n = x.nem.as_str();
+                let control = n.starts_with('J') || n.starts_with("CALL") || n.starts_with("RET") || n.starts_with('B') && x.destino.is_some();
+                j.append(&format!("{n:<ancho$} "), 0.0, formato(if control { q.funcion } else { q.clave }));
+                let destino = x.destino.as_ref().and_then(|d| parse_hex(d));
+                let nombre = destino.and_then(|d| v.por_dir.get(&d).map(|&k| v.nombre(&p.funciones[k])).or_else(|| p.externas.iter().find(|e| e.dir == d).map(|e| e.nombre.clone())));
+                match (nombre, destino) {
+                    (Some(n), _) => j.append(&n, 0.0, formato(q.funcion)),
+                    (None, Some(d)) => j.append(&format!("{d:x}"), 0.0, formato(q.acento)),
+                    _ => j.append(&x.ops, 0.0, formato(q.texto)),
+                }
+                if let Some(c) = v.notas.comentarios.get(&clave(x.dir)) {
+                    j.append(&format!("  ; {c}"), 0.0, formato(q.comentario));
+                }
+                j
+            },
+        );
+        if let Some(i) = ev.clic {
+            let (dir, destino) = (is[i].dir, is[i].destino.as_ref().and_then(|d| parse_hex(d)));
+            self.marcar_instr(dir);
+            self.ir_instr = None;
+            if ev.doble {
+                if let Some(d) = destino {
+                    self.ir_a_texto(&clave(d));
+                }
+            } else {
+                // La llamada queda como símbolo elegido para el menú y los atajos.
+                self.palabra = destino.and_then(|d| Some(self.vista()?.nombre(&self.vista()?.programa()?.funciones[*self.vista()?.por_dir.get(&d)?])));
+            }
+        }
+        self.accion(ev.accion);
+    }
+
+    fn decompilado(&mut self, ui: &mut Ui) {
+        let q = tema::p(ui);
+        let (Some(f), Some(a)) = (self.funcion, self.abierta.clone()) else {
+            cabecera(ui, "Decompilado", |_| {});
+            return vacio(ui, "Elige una función.");
+        };
+        let v = &self.vistas[self.doc];
+        let Some(p) = v.programa() else { return };
+        let (nombre, cat, inf) = (v.nombre(&p.funciones[f]), v.cat(f), v.informe(f).cloned());
+        cabecera(ui, "Decompilado", |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Copiar C").clicked() {
+                    ui.ctx().copy_text(a.lineas.join("\n"));
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(nombre).font(mono()).color(q.funcion)).truncate()));
+            });
+        });
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // La evidencia va pegada al código: es lo que indica si se puede confiar en él.
+        let r = Frame::NONE.fill(q.panel).inner_margin(egui::Margin::symmetric(10, 5)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 18.0), Sense::hover());
+                marca(ui.painter(), r.center(), cat, q);
+                ui.label(RichText::new(cat.nombre()).font(media(13.5)).color(cat.color(q)));
+                let resumen = match &inf {
+                    Some(r) if r.diverge => r.contraejemplo.clone().unwrap_or_default(),
+                    Some(r) if !r.limitaciones.is_empty() => r.limitaciones.join("; "),
+                    Some(r) if cat == Cat::N3 => format!("Equivalencia demostrada, y {} entradas sin diferencias", r.entradas_validas),
+                    Some(r) => format!("{} entradas sin diferencias, {:.0} % de las instrucciones ejecutadas", r.entradas_validas, r.cobertura * 100.0),
+                    None => cat.significado().into(),
+                };
+                ui.add(egui::Label::new(&resumen).truncate()).on_hover_text(resumen);
+            });
+        });
+        if r.response.interact(Sense::click()).clicked() {
+            self.detalle = Detalle::Evidencia;
+        }
+        self.texto(ui, &a, Lengua::C);
+    }
+
+    fn accion(&mut self, a: Option<Accion>) {
+        match a {
+            Some(Accion::Ir) => {
+                let w = self.palabra.clone().unwrap_or_default();
+                if !self.ir_a_texto(&w) {
+                    self.error = Some("Lo seleccionado no es una función de este programa.".into());
+                }
+            }
+            Some(Accion::Renombrar) => self.pedir_renombrar(),
+            Some(Accion::Comentar) => self.pedir_comentario(),
+            None => {}
+        }
+    }
+
+    fn fuente(&mut self, ui: &mut Ui) {
+        let v = &self.vistas[self.doc];
+        if let Contenido::Fallo(e) = &v.doc.contenido {
+            cabecera(ui, "Código", |_| {});
+            return vacio(ui, &format!("No se pudo decompilar: {e}"));
+        }
+        let (Some(a), Some(k)) = (self.abierta.clone(), self.archivo) else {
+            cabecera(ui, "Código", |_| {});
+            return vacio(ui, "Elige un archivo.");
+        };
+        // El documento pudo cambiar en este mismo fotograma, desde el panel de abajo.
+        let Some(r) = v.archivos.get(k).cloned() else { return };
+        let imagen = v.imagen(k).map(|p| p.to_path_buf());
+        cabecera(ui, if imagen.is_some() || v.recurso(k).is_some() { "Recurso" } else { "Código" }, |ui| {
+            ui.label(RichText::new(r.file_name().unwrap_or_default().to_string_lossy()).font(mono()));
+        });
+        if let Some(p) = imagen {
+            self.dibujar(ui, p);
+        }
+        self.texto(ui, &a, lengua(&r));
+    }
+
+    /// Muestra una imagen a su tamaño, o reducida si no cabe en la mitad del panel.
+    fn dibujar(&mut self, ui: &mut Ui, ruta: std::path::PathBuf) {
+        if self.dibujo.0 != ruta {
+            let t = leer_imagen(&ruta).map(|i| ui.ctx().load_texture("recurso", i, Default::default()));
+            self.dibujo = (ruta, t);
+        }
+        let Some(t) = &self.dibujo.1 else { return };
+        let hueco = Vec2::new(ui.available_width() - 20.0, ui.available_height() * 0.6);
+        let s = t.size_vec2();
+        let k = (hueco.x / s.x).min(hueco.y / s.y).min(1.0);
+        Frame::NONE.inner_margin(10).show(ui, |ui| ui.add(egui::Image::new(t).fit_to_exact_size(s * k)));
+    }
+
+    fn texto(&mut self, ui: &mut Ui, a: &super::Abierta, leng: Lengua) {
+        let q = tema::p(ui);
+        let n = a.lineas.len();
+        let cifras = n.to_string().len();
+        let ancho = a.ancho as f32 * 7.9 + 80.0;
+        let ev = filas(
+            ui, "texto", n, self.funcion.is_some(), self.ir_linea.take(), ancho,
+            |i| Aspecto { fondo: (self.linea == Some(i)).then_some(q.seleccion), corte: false },
+            |i| {
+                let mut j = colorear(&a.lineas[i], leng, a.en_comentario[i], q);
+                if let Some(w) = &self.palabra {
+                    resaltar(&mut j, w, q.sobre);
+                }
+                let mut k = LayoutJob::default();
+                k.append(&format!("{:>cifras$}  ", i + 1), 0.0, formato(q.tenue.gamma_multiply(0.75)));
+                let base = k.text.len();
+                k.text.push_str(&j.text);
+                k.sections.extend(j.sections.into_iter().map(|mut s| {
+                    s.byte_range = s.byte_range.start + base..s.byte_range.end + base;
+                    s
+                }));
+                k
+            },
+        );
+        if let Some(i) = ev.clic {
+            self.marcar_linea(i);
+            self.palabra = ev.palabra.filter(|w| !w.chars().all(|c| c.is_ascii_digit()));
+            if ev.doble {
+                if let Some(w) = self.palabra.clone() {
+                    self.ir_a_texto(&w);
+                }
+            }
+        }
+        self.accion(ev.accion);
+    }
+
+    fn abajo(&mut self, ui: &mut Ui) {
+        let nativo = self.vista().is_some_and(|v| v.programa().is_some());
+        let proyecto = self.vista().is_some_and(|v| v.proyecto().is_some());
+        if !nativo && (self.detalle == Detalle::Referencias || self.detalle == Detalle::Evidencia && !proyecto) {
+            self.detalle = Detalle::Consola;
+        }
+        Frame::NONE.fill(tema::p(ui).panel).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (d, t, solo) in [(Detalle::Evidencia, "Evidencia", true), (Detalle::Referencias, "Referencias", true), (Detalle::Buscar, "Buscar", false), (Detalle::Consola, "Consola", false)] {
+                    let t = if proyecto && d == Detalle::Evidencia { "Conclusiones" } else { t };
+                    if (nativo || !solo || proyecto && d == Detalle::Evidencia) && ui.selectable_label(self.detalle == d, t).clicked() {
+                        self.detalle = d;
+                    }
+                }
+            });
+        });
+        match self.detalle {
+            Detalle::Evidencia if proyecto => self.conclusiones(ui),
+            Detalle::Evidencia => self.evidencia(ui),
+            Detalle::Referencias => self.referencias(ui),
+            Detalle::Buscar => self.panel_buscar(ui),
+            Detalle::Consola => {
+                let q = tema::p(ui);
+                ScrollArea::both().id_salt("consola").auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+                    Frame::NONE.inner_margin(10).show(ui, |ui| {
+                        if let Some(Vista { doc, .. }) = self.vistas.get(self.doc) {
+                            match &doc.contenido {
+                                Contenido::Fuentes(s) => {
+                                    ui.label(format!("Lenguaje recuperado: {}. Archivos: {}", s.lenguaje, s.archivos));
+                                    s.notas.iter().for_each(|n| {
+                                        ui.label(RichText::new(n).color(q.n1));
+                                    });
+                                }
+                                Contenido::Nativo { aviso: Some(a), .. } => {
+                                    ui.label(RichText::new(a).color(q.n1));
+                                }
+                                _ => {}
+                            }
+                        }
+                        for (mal, t) in &self.consola {
+                            ui.label(RichText::new(t).font(mono()).color(if *mal { q.mal } else { q.texto }));
+                        }
+                    });
+                });
+            }
+        }
+    }
+
+    fn evidencia(&mut self, ui: &mut Ui) {
+        let q = tema::p(ui);
+        let Some(f) = self.funcion else { return vacio(ui, "Elige una función.") };
+        let v = &self.vistas[self.doc];
+        let cat = v.cat(f);
+        ScrollArea::vertical().id_salt("evidencia").auto_shrink(false).show(ui, |ui| {
+            Frame::NONE.inner_margin(10).show(ui, |ui| {
+                ui.label(RichText::new(format!("{}: {}", cat.nombre(), cat.significado())).font(media(14.0)).color(cat.color(q)));
+                let Some(r) = v.informe(f) else { return };
+                ui.add_space(4.0);
+                egui::Grid::new("ev").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                    ui.label(RichText::new("Entradas válidas").color(q.tenue));
+                    ui.label(r.entradas_validas.to_string());
+                    ui.end_row();
+                    ui.label(RichText::new("Instrucciones ejecutadas").color(q.tenue));
+                    ui.label(format!("{:.0} %", r.cobertura * 100.0));
+                    ui.end_row();
+                });
+                if let Some(c) = &r.contraejemplo {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Contraejemplo").font(media(13.5)));
+                    ui.add(egui::Label::new(RichText::new(c).font(mono())).wrap());
+                }
+                if cat == Cat::N3 {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("La demostración supone que").font(media(13.5)));
+                    for s in lev_logica::funciones::SUPUESTOS {
+                        ui.add(egui::Label::new(format!("• {s}")).wrap());
+                    }
+                }
+                if !r.limitaciones.is_empty() {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Por qué no alcanza un nivel mayor").font(media(13.5)));
+                    for l in &r.limitaciones {
+                        ui.add(egui::Label::new(l).wrap());
+                    }
+                }
+            });
+        });
+    }
+
+    /// Lo que se concluye del módulo abierto y de la función elegida, con su certeza y en qué se apoya.
+    fn conclusiones(&mut self, ui: &mut Ui) {
+        let q = tema::p(ui);
+        let v = &self.vistas[self.doc];
+        let (Some(p), Some(k)) = (v.proyecto(), self.archivo) else { return vacio(ui, "Elige un archivo.") };
+        let programas = match &v.doc.contenido { Contenido::Proyecto { programas, .. } => &programas[..], _ => &[] };
+        let m = v.modulo(k);
+        let f = self.linea.and_then(|l| v.funcion_en(k, l));
+        let (mut dir, mut abrir) = (None, None);
+        ScrollArea::vertical().id_salt("conclusiones").auto_shrink(false).show(ui, |ui| {
+            Frame::NONE.inner_margin(10).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let mut grupo = |ui: &mut Ui, titulo: &str, es: &dyn Fn(&Sujeto) -> bool| {
+                    ui.label(RichText::new(titulo).font(media(14.0)));
+                    let mut hay = false;
+                    for c in p.conclusiones.iter().filter(|c| es(&c.sujeto)).take(200) {
+                        hay = true;
+                        let color = match c.certeza { Certeza::Hecho => q.n2, Certeza::Deducido => q.acento, Certeza::Propuesto => q.n1 };
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(c.certeza.texto()).color(color)).on_hover_text(match c.certeza {
+                                Certeza::Hecho => "Está escrito en el archivo",
+                                Certeza::Deducido => "Se sigue de hechos",
+                                Certeza::Propuesto => "Indicio razonable: puede ser falso",
+                            });
+                            ui.label(&c.texto);
+                        });
+                        for e in c.evidencia.iter().take(8) {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add_space(16.0);
+                                ui.label(RichText::new(&e.que).color(q.tenue));
+                                if let Some(d) = e.donde.filter(|d| *d != 0) {
+                                    if ui.link(RichText::new(clave(d)).font(mono())).on_hover_text("Ver en el programa").clicked() {
+                                        dir = Some(d);
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    if !hay {
+                        ui.label(RichText::new("Sin conclusiones.").color(q.tenue));
+                    }
+                    ui.add_space(8.0);
+                };
+                if let Some(r) = f {
+                    grupo(ui, &format!("Función en {}", clave(r.dir)), &|s| *s == Sujeto::Funcion(r));
+                }
+                match m {
+                    Some(i) => grupo(ui, &format!("Módulo {}", p.modulos[i].nombre), &|s| *s == Sujeto::Modulo(i as u32)),
+                    None => grupo(ui, "Todo el proyecto", &|_| true),
+                }
+                if let Some(x) = m.map(|i| &p.modulos[i]).filter(|x| !x.usa.is_empty()) {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Usa").color(q.tenue));
+                        for u in x.usa.iter().filter_map(|u| p.modulos.get(*u as usize)) {
+                            if ui.link(&u.nombre).clicked() {
+                                abrir = u.archivos.iter().find(|a| !a.ends_with(".h")).or(u.archivos.first()).and_then(|a| p.archivos.iter().position(|x| x.ruta == *a));
+                            }
+                        }
+                    });
+                }
+                if let Some(r) = f.and_then(|r| p.renombres.iter().find(|x| x.de == r)) {
+                    ui.label(format!("Nombre {}: {} por {} ({})", if r.aplicado { "cambiado" } else { "propuesto" }, r.ahora, r.antes, r.certeza.texto()));
+                }
+                if m.is_none() {
+                    let nombre = |u: u32| programas.get(u as usize).and_then(|d| self.vistas.iter().find(|v| v.doc.dir == *d)).map_or_else(|| format!("programa {}", u + 1), |v| v.doc.nombre.clone());
+                    let pares: std::collections::BTreeSet<_> = p.relaciones.aristas.iter().filter(|a| a.clase == ClaseRelacion::Importa).map(|a| (a.de.unidad, a.a.unidad)).collect();
+                    if !pares.is_empty() {
+                        ui.label(RichText::new("Relaciones entre programas").font(media(14.0)));
+                        for (a, b) in pares {
+                            ui.label(format!("{} usa {}", nombre(a), nombre(b)));
+                        }
+                        ui.add_space(8.0);
+                    }
+                    for n in &p.notas {
+                        ui.label(RichText::new(n).color(q.n1));
+                    }
+                }
+            });
+        });
+        if let Some(k) = abrir {
+            self.abrir_archivo(k);
+        }
+        if let Some(d) = dir {
+            if !self.ir_a_texto(&clave(d)) {
+                self.error = Some(format!("{} no está dentro de ninguna función decompilada.", clave(d)));
+            }
+        }
+    }
+
+    fn referencias(&mut self, ui: &mut Ui) {
+        let Some(f) = self.funcion else { return vacio(ui, "Elige una función.") };
+        let v = &self.vistas[self.doc];
+        let Some(p) = v.programa() else { return };
+        let mut ir = None;
+        ui.columns(2, |c| {
+            for (ui, titulo, nada, l) in [
+                (0, "La llaman", "Ninguna función la llama directamente.", v.llamadores[f].iter().map(|&i| (v.nombre(&p.funciones[i]), Some(i))).collect::<Vec<_>>()),
+                (
+                    1,
+                    "Llama a",
+                    "No llama a ninguna función.",
+                    p.funciones[f].refs.iter().filter(|r| r.clase == "funcion").map(|r| match v.por_dir.get(&r.dir) {
+                        Some(&i) => (v.nombre(&p.funciones[i]), Some(i)),
+                        None => (format!("{} (externa)", r.nombre), None),
+                    }).collect(),
+                ),
+            ] {
+                let ui = &mut c[ui];
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(titulo).font(media(13.5)));
+                });
+                if l.is_empty() {
+                    vacio(ui, nada);
+                    continue;
+                }
+                ScrollArea::vertical().id_salt(titulo).auto_shrink(false).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for (n, i) in l {
+                        let dato = i.map(|i| format!("{:x}", p.funciones[i].dir)).unwrap_or_default();
+                        if fila(ui, false, i.map(|i| v.cat(i)), &n, &dato).clicked() {
+                            ir = i;
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(i) = ir {
+            self.ir_a(self.doc, i);
+        }
+    }
+
+    fn panel_buscar(&mut self, ui: &mut Ui) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            let r = ui.add(TextEdit::singleline(&mut self.busqueda).id_salt("buscar").hint_text("Texto en el código decompilado").desired_width(320.0));
+            if self.enfocar == Some("buscar") {
+                r.request_focus();
+                self.enfocar = None;
+            }
+            if ui.button("Buscar").clicked() || r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                self.buscar();
+            }
+            if let Some(h) = &self.hallazgos {
+                let n = if h.len() == 1000 { "Primeros 1000 resultados".into() } else { format!("{} resultados", h.len()) };
+                ui.label(RichText::new(n).color(tema::p(ui).tenue));
+            }
+        });
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut ir = None;
+        if let Some(h) = self.hallazgos.as_ref().filter(|h| !h.is_empty()) {
+            let v = &self.vistas[self.doc];
+            ScrollArea::vertical().id_salt("hallazgos").auto_shrink(false).show_rows(ui, 23.0, h.len(), |ui, rango| {
+                for (i, k, t) in &h[rango] {
+                    let donde = match v.programa() {
+                        Some(p) => v.nombre(&p.funciones[*i]),
+                        None => v.archivos[*i].file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    };
+                    if fila(ui, false, None, t, &format!("{donde}:{}", k + 1)).clicked() {
+                        ir = Some((*i, *k));
+                    }
+                }
+            });
+        }
+        if let Some((i, k)) = ir {
+            if self.vista().is_some_and(|v| v.programa().is_some()) {
+                self.ir_a(self.doc, i);
+            } else {
+                self.abrir_archivo(i);
+            }
+            self.marcar_linea(k);
+            self.ir_linea = Some(k);
+        }
+    }
+
+    pub(super) fn dialogos(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.dialogo.take() else { return };
+        let mut seguir = true;
+        let m = egui::Modal::new(egui::Id::unique("dialogo")).frame(Frame::popup(&ctx.global_style()).inner_margin(16)).show(ctx, |ui| {
+            ui.set_width(400.0);
+            let titulo = |ui: &mut Ui, t: &str| {
+                ui.label(RichText::new(t).font(media(16.0)));
+                ui.add_space(4.0);
+            };
+            // Devuelve si se aceptó el texto.
+            let mut enfocar = self.enfocar.take() == Some("campo");
+            let mut campo = |ui: &mut Ui, t: &mut String, ayuda: &str, accion: &str, error: Option<&str>| -> (bool, bool) {
+                let r = ui.add(TextEdit::singleline(t).id_salt("campo").font(mono()).hint_text(ayuda).desired_width(f32::INFINITY));
+                let intro = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                if std::mem::take(&mut enfocar) {
+                    r.request_focus();
+                    // Texto elegido entero: escribir lo sustituye.
+                    let mut e = TextEdit::load_state(ui.ctx(), r.id).unwrap_or_default();
+                    let fin = egui::text::CCursor::new(t.chars().count());
+                    e.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), fin)));
+                    e.store(ui.ctx(), r.id);
+                }
+                if let Some(e) = error {
+                    ui.add(egui::Label::new(RichText::new(e).color(tema::p(ui).mal)).wrap());
+                }
+                ui.add_space(8.0);
+                let mut s = (intro, false);
+                ui.horizontal(|ui| {
+                    s.0 |= ui.button(accion).clicked();
+                    s.1 = ui.button("Cancelar").clicked();
+                });
+                s
+            };
+            match &mut d {
+                Dialogo::IrA(t) => {
+                    titulo(ui, "Ir a");
+                    let (ok, no) = campo(ui, t, "Dirección (0x401000) o nombre", "Ir", None);
+                    if ok && !self.ir_a_texto(&t.clone()) {
+                        self.error = Some(format!("No hay ninguna función ni instrucción en «{}».", t.trim()));
+                    }
+                    seguir = !(ok || no);
+                }
+                Dialogo::Renombrar { objetivo, texto, error } => {
+                    titulo(ui, "Renombrar");
+                    let (ok, no) = campo(ui, texto, "Vacío para restaurar el original", "Renombrar", error.as_deref());
+                    if ok {
+                        match self.vistas[self.doc].renombrar(objetivo, texto) {
+                            Ok(()) => {
+                                self.palabra = (!texto.is_empty()).then(|| texto.trim().to_string());
+                                self.refrescar();
+                                seguir = false;
+                            }
+                            Err(e) => *error = Some(e),
+                        }
+                    }
+                    seguir &= !no;
+                }
+                Dialogo::Comentar { dir, texto, error } => {
+                    titulo(ui, &format!("Comentario en 0x{dir:x}"));
+                    let (ok, no) = campo(ui, texto, "Vacío para borrarlo", "Guardar", error.as_deref());
+                    if ok {
+                        match self.vistas[self.doc].comentar(*dir, texto) {
+                            Ok(()) => {
+                                self.refrescar();
+                                seguir = false;
+                            }
+                            Err(e) => *error = Some(e),
+                        }
+                    }
+                    seguir &= !no;
+                }
+                Dialogo::Bruto { ruta, maquina, base, error } => {
+                    titulo(ui, "Código sin formato");
+                    ui.add(egui::Label::new(ruta.file_name().unwrap_or_default().to_string_lossy()).truncate());
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Procesador");
+                        for m in Maquina::TODAS {
+                            ui.selectable_value(maquina, m, m.nombre());
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.label("Dirección del primer byte");
+                    let (ok, no) = campo(ui, base, "0x8000", "Analizar", error.as_deref());
+                    if ok {
+                        match crate::bruto::direccion(base) {
+                            Ok(d) => {
+                                self.analizar_como(ruta.clone(), Some(Bruto { maquina: *maquina, base: d, entrada: d }), ctx);
+                                seguir = false;
+                            }
+                            Err(e) => *error = Some(e),
+                        }
+                    }
+                    seguir &= !no;
+                }
+                Dialogo::Atajos => {
+                    titulo(ui, "Atajos de teclado");
+                    egui::Grid::new("atajos").num_columns(2).spacing([24.0, 5.0]).show(ui, |ui| {
+                        for (k, t) in [
+                            ("Ctrl+O", "Abrir programa"), ("Ctrl+E", "Exportar"), ("G", "Ir a una dirección o símbolo"),
+                            ("L", "Renombrar lo seleccionado"), (";", "Comentar"), ("Doble clic", "Ir a la función"),
+                            ("Alt+Izquierda / Derecha", "Atrás y adelante"), ("Ctrl+Arriba / Abajo", "Función anterior o siguiente"),
+                            ("Arriba / Abajo", "Línea anterior o siguiente"), ("Ctrl+F", "Filtrar símbolos"), ("Ctrl+Mayús+F", "Buscar en el código"),
+                        ] {
+                            ui.label(RichText::new(k).font(mono()));
+                            ui.label(t);
+                            ui.end_row();
+                        }
+                    });
+                    ui.add_space(8.0);
+                    seguir = !ui.button("Cerrar").clicked();
+                }
+            }
+        });
+        if seguir && !m.should_close() {
+            self.dialogo = Some(d);
+        }
+    }
+}
+
+/// Fondo tras cada aparición del identificador seleccionado.
+fn resaltar(j: &mut LayoutJob, w: &str, fondo: egui::Color32) {
+    for s in &mut j.sections {
+        if &j.text[s.byte_range.start.0..s.byte_range.end.0] == w {
+            s.format.background = fondo;
+        }
+    }
+}
+
+
+/// Con límites: la imagen viene de un archivo ajeno y podría declarar dimensiones absurdas.
+fn leer_imagen(p: &std::path::Path) -> Option<egui::ColorImage> {
+    let mut l = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?;
+    let mut lim = image::Limits::default();
+    (lim.max_image_width, lim.max_image_height, lim.max_alloc) = (Some(8192), Some(8192), Some(512 << 20));
+    l.limits(lim);
+    let i = l.decode().ok()?.into_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([i.width() as usize, i.height() as usize], &i))
+}

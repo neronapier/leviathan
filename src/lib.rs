@@ -1,0 +1,28 @@
+pub mod analisis;
+pub mod bruto;
+pub mod exportar;
+pub mod ficha;
+pub mod gui;
+pub mod identificar;
+pub mod juegos;
+pub mod lenguaje;
+pub mod material;
+pub mod modelo;
+pub mod motores;
+pub mod nativo;
+pub mod recursos;
+pub mod verificar;
+
+/// Carpeta de datos de Leviathan en este sistema.
+pub fn carpeta_datos() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    let v = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let b = if cfg!(windows) {
+        v("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        v("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        v("XDG_DATA_HOME").or_else(|| v("HOME").map(|h| h.join(".local/share")))
+    };
+    b.unwrap_or_else(std::env::temp_dir).join("leviathan")
+}

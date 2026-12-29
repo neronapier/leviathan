@@ -1,0 +1,7 @@
+Muestras incluidas en las pruebas. Todas tienen licencia MIT.
+
+pack_*.pak, pak_test.txt   repak, © 2024 Truman Kilen, spuds. Creados por sus autores con UnrealPak.
+rota.gd, rota.gdc          ROTA 2026.03.12, © 2025 Harmony Honey Monroe. Godot 3.6.
+pixelorama*                Pixelorama 1.2.5, © 2019-present Orama Interactive and contributors. Godot 4.8.
+r8.rpy, r8.rpyc            Ren'Py 8.3.7, © Tom Rothamel (renpy/common/00action_control).
+r7.rpy, r7.rpyc            Ren'Py 7.4.11, © Tom Rothamel (renpy/common/00action_control).

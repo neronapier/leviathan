@@ -1,0 +1,130 @@
+//! Conjunto de archivos del juego.
+use std::collections::BTreeMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub trait Arbol: Sync {
+    /// Rutas relativas con «/», ordenadas.
+    fn rutas(&self) -> &[String];
+    fn largo(&self, ruta: &str) -> u64;
+    fn leer(&self, ruta: &str) -> Option<Arc<Vec<u8>>>;
+    /// Hasta `n` bytes desde `pos`.
+    fn trozo(&self, ruta: &str, pos: u64, n: usize) -> Vec<u8> {
+        let i = pos as usize;
+        self.leer(ruta).map_or(vec![], |b| b.get(i..).map_or(vec![], |b| b[..n.min(b.len())].to_vec()))
+    }
+}
+
+/// Carpeta del disco. No sigue enlaces simbólicos. Une las partes `.split0`, `.split1`… que usa Android.
+pub struct Carpeta {
+    raiz: PathBuf,
+    rutas: Vec<String>,
+    largos: BTreeMap<String, u64>,
+    /// Archivos partidos: número de partes.
+    partes: BTreeMap<String, usize>,
+}
+/// Un juego con más archivos que esto no es creíble.
+const MAX_ARCHIVOS: usize = 2_000_000;
+impl Carpeta {
+    pub fn abrir(raiz: &Path) -> Result<Self, String> {
+        let mut largos = BTreeMap::new();
+        let mut cola = vec![(raiz.to_path_buf(), String::new())];
+        while let Some((d, p)) = cola.pop() {
+            let Ok(l) = std::fs::read_dir(&d) else { continue };
+            for e in l.flatten() {
+                let Ok(t) = e.file_type() else { continue };
+                // Las rutas que no son Unicode no se pueden nombrar en el informe ni volver a abrir: se omiten.
+                let Some(n) = e.file_name().to_str().map(|n| format!("{p}{n}")) else { continue };
+                if t.is_dir() {
+                    cola.push((e.path(), n + "/"));
+                } else if t.is_file() {
+                    largos.insert(n, e.metadata().map_or(0, |m| m.len()));
+                }
+            }
+            if largos.len() > MAX_ARCHIVOS {
+                return Err("demasiados archivos".into());
+            }
+        }
+        let mut partes = BTreeMap::new();
+        let bases: Vec<String> = largos.keys().filter_map(|k| k.strip_suffix(".split0").map(Into::into)).collect();
+        for b in bases.into_iter().filter(|b| !largos.contains_key(b)).collect::<Vec<_>>() {
+            let mut total = 0;
+            let mut n = 0;
+            while let Some(x) = largos.remove(&format!("{b}.split{n}")) {
+                total += x;
+                n += 1;
+            }
+            largos.insert(b.clone(), total);
+            partes.insert(b, n);
+        }
+        Ok(Carpeta { raiz: raiz.into(), rutas: largos.keys().cloned().collect(), largos, partes })
+    }
+}
+impl Arbol for Carpeta {
+    fn rutas(&self) -> &[String] {
+        &self.rutas
+    }
+    fn largo(&self, ruta: &str) -> u64 {
+        self.largos.get(ruta).copied().unwrap_or(0)
+    }
+    fn leer(&self, ruta: &str) -> Option<Arc<Vec<u8>>> {
+        self.largos.get(ruta).filter(|n| **n <= crate::util::TOPE as u64)?;
+        let mut v = vec![];
+        match self.partes.get(ruta) {
+            Some(n) => {
+                for k in 0..*n {
+                    std::fs::File::open(self.raiz.join(format!("{ruta}.split{k}"))).ok()?.read_to_end(&mut v).ok()?;
+                }
+            }
+            None => v = std::fs::read(self.raiz.join(ruta)).ok()?,
+        }
+        Some(Arc::new(v))
+    }
+    fn trozo(&self, ruta: &str, pos: u64, n: usize) -> Vec<u8> {
+        if !self.largos.contains_key(ruta) {
+            return vec![];
+        }
+        if self.partes.contains_key(ruta) && pos == 0 && n <= 4096 {
+            return std::fs::File::open(self.raiz.join(format!("{ruta}.split0"))).map_or(vec![], |f| inicio(f, n));
+        }
+        if self.partes.contains_key(ruta) {
+            let i = pos as usize;
+            return self.leer(ruta).and_then(|b| b.get(i..).map(|b| b[..n.min(b.len())].to_vec())).unwrap_or_default();
+        }
+        std::fs::File::open(self.raiz.join(ruta)).and_then(|mut f| f.seek(SeekFrom::Start(pos)).map(|_| f)).map_or(vec![], |f| inicio(f, n))
+    }
+}
+fn inicio(f: std::fs::File, n: usize) -> Vec<u8> {
+    let mut v = vec![];
+    _ = f.take(n as u64).read_to_end(&mut v);
+    v
+}
+
+/// Archivos en memoria.
+#[derive(Default)]
+pub struct Memoria {
+    rutas: Vec<String>,
+    datos: BTreeMap<String, Arc<Vec<u8>>>,
+}
+impl Memoria {
+    pub fn nueva(archivos: impl IntoIterator<Item = (String, Vec<u8>)>) -> Self {
+        let datos: BTreeMap<_, _> = archivos.into_iter().map(|(n, d)| (n, Arc::new(d))).collect();
+        Memoria { rutas: datos.keys().cloned().collect(), datos }
+    }
+    /// Devuelve los archivos, sin copiarlos si nadie más los tiene.
+    pub fn soltar(self) -> impl Iterator<Item = (String, Vec<u8>)> {
+        self.datos.into_iter().map(|(n, d)| (n, Arc::unwrap_or_clone(d)))
+    }
+}
+impl Arbol for Memoria {
+    fn rutas(&self) -> &[String] {
+        &self.rutas
+    }
+    fn largo(&self, ruta: &str) -> u64 {
+        self.datos.get(ruta).map_or(0, |d| d.len() as u64)
+    }
+    fn leer(&self, ruta: &str) -> Option<Arc<Vec<u8>>> {
+        self.datos.get(ruta).cloned()
+    }
+}

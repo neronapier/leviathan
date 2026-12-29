@@ -1,0 +1,11 @@
+var o = { a: 1, b: { c: [1, 2, { d: 3 }] }, "con espacio": true, 7: "siete", f: function () { return this.a; }, nulo: null, ind: undefined }; print(JSON.stringify(o), o.f(), Object.keys(o).join());
+var n = 0; function s() { return ++n; } var p = { x: s(), y: s(), z: [s(), 5, s()], w: { q: s() } }; print(JSON.stringify(p));
+var acc = { _v: 1, get v() { return this._v; }, set v(x) { this._v = x * 2; } }; acc.v = 5; print(acc.v, Object.getOwnPropertyDescriptor(acc, "v").enumerable);
+var k = "din"; var c = { [k]: 1, [k + 2]: 2, ["m" + k]() { return "met"; } }; print(JSON.stringify(c), c.mdin());
+delete o.a; delete o["b"]; print("a" in o, Object.keys(o).length, delete o.noesta);
+for (var i in { p: 1, q: 2, r: 3 }) print(i); for (var j in "ab") print(j); for (var z in null) print("nunca");
+function cu(o) { var r = []; for (var k in o) { if (k === "salta") continue; if (k === "fin") break; r.push(k + "=" + o[k]); } return r.join("&"); } print(cu({ a: 1, salta: 2, b: 3, fin: 4, c: 5 }), cu(undefined), cu({}));
+function P(a) { this.a = a; } P.prototype.dame = function () { return this.a; }; var q = new P(4); print(q.dame(), q instanceof P, q.constructor === P, new P().a, new (function () { return { z: 9 }; })().z);
+o.x = o.y = 5; print(o.x, o.y); o.x++; ++o.y; o.x += "a"; print(o.x, o.y); var ar = [1, 2, 3]; ar[1]++; ar[ar.length - 1] *= 5; print(ar.join(), ar.length);
+print([1, , 3].length, 1 in [1, , 3], [, ,].length, [undefined, null].length, [[]].length);
+var nd = { a: null, b: null, c: null }; nd.b = s(); print(JSON.stringify(nd));

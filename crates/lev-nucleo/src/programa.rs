@@ -1,0 +1,112 @@
+//! Coordina la decompilación de todas las funciones de un programa.
+use crate::func::*;
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::RwLock;
+
+/// Construye una función; un fallo interno se devuelve como error, no detiene el programa.
+pub fn construir_seguro(e: &dyn Entorno, d: u64) -> Result<Func, String> {
+    catch_unwind(AssertUnwindSafe(|| construir(e, d))).unwrap_or_else(|_| Err("fallo interno".into()))
+}
+
+/// Tope de rondas. Cada exigencia de retorno sube un nivel en la cadena de llamadas por cada vuelta a la calma,
+/// y las últimas rondas rehacen muy pocas funciones.
+const RONDAS: u32 = 200;
+
+/// Deduce las firmas de todas las funciones hasta que dejan de cambiar. Devuelve las rondas.
+///
+/// Se parte de que ninguna función pide argumentos y se añaden los que se ven usar: así un registro
+/// que solo pasa de una función recursiva a otra no acaba pareciendo un parámetro.
+/// En cada ronda solo se rehacen las que dependen de algo que cambió.
+pub fn estabilizar(e: &dyn Entorno, dirs: &[u64], nombre: impl Fn(u64) -> String + Sync, firmas: &RwLock<FxHashMap<u64, Firma>>, exigidos: &RwLock<FxHashMap<u64, Ret>>) -> u32 {
+    firmas.write().unwrap().extend(dirs.iter().map(|d| {
+        (*d, Firma { nombre: nombre(*d), params: vec![], ret: Ret::Desconocido, variadica: false, no_vuelve: false, modifica: None, limpia: 0 })
+    }));
+    let mut llamadores: FxHashMap<u64, FxHashSet<u64>> = FxHashMap::default();
+    let mut votos: FxHashMap<u64, Vec<(u64, Ret)>> = FxHashMap::default();
+    let mut pend: Vec<u64> = dirs.to_vec();
+    for ronda in 1..=RONDAS {
+        let res: Vec<_> = pend.par_iter().map(|&d| {
+            let Ok(f) = construir_seguro(e, d) else { return (d, None) };
+            let llama: Vec<u64> = f.b.iter().flat_map(|b| &b.ef).filter_map(|x| match x.1 {
+                Ef::Llamar { a: Objetivo::Directo(x), .. } => Some(x),
+                _ => None,
+            }).collect();
+            (d, Some((f.firma(nombre(d)), llama, f.retornos_usados)))
+        }).collect();
+        let mut sig: FxHashSet<u64> = FxHashSet::default();
+        let mut rehacer: FxHashSet<u64> = FxHashSet::default();
+        let mut cambian: Vec<u64> = vec![];
+        let mut fs = firmas.write().unwrap();
+        for (d, r) in res {
+            let nueva = r.map(|(mut f, llama, ret)| {
+                llama.into_iter().for_each(|x| { llamadores.entry(x).or_default().insert(d); });
+                votos.insert(d, ret);
+                // Tras muchas rondas solo se admite crecer, para que siempre termine.
+                if let (Some(v), true) = (fs.get(&d), ronda > 8) {
+                    if v.params.len() > f.params.len() && !f.variadica {
+                        f.params = v.params.clone();
+                    }
+                    f.modifica = v.modifica.zip(f.modifica).map(|(a, b)| a.une(b));
+                    // Dos registros es lo máximo: pasar a ello también es crecer.
+                    let pedido = exigidos.read().unwrap().contains_key(&d);
+                    f.ret = match (v.ret, f.ret) {
+                        // El ancho solo crece: con el menor, quien llama perdería la mitad alta.
+                        (Ret::Entero(a), Ret::Entero(b)) => Ret::Entero(a.max(b)),
+                        // Dejar de devolver es seguro: quien use el resultado lo votará, y entonces se exige.
+                        (_, n @ (Ret::Par | Ret::Nada)) => n,
+                        (_, n) if pedido => n,
+                        (a @ (Ret::Entero(_) | Ret::Flotante(_) | Ret::Real80), _) => {
+                            // La definición tiene que coincidir con lo que ven quienes llaman.
+                            exigidos.write().unwrap().insert(d, a);
+                            rehacer.insert(d);
+                            a
+                        }
+                        (a, _) => a,
+                    };
+                }
+                f
+            });
+            if fs.get(&d) != nueva.as_ref() {
+                match nueva {
+                    Some(f) => { fs.insert(d, f); }
+                    // Lo que no se puede decompilar queda con firma desconocida.
+                    None => { fs.remove(&d); }
+                }
+                cambian.push(d);
+            }
+        }
+        drop(fs);
+        sig.extend(cambian.iter().filter_map(|d| llamadores.get(d)).flatten());
+        sig.extend(&rehacer);
+        if sig.is_empty() {
+            // Con todo estable, manda el tipo de retorno que usan quienes llaman; una vez por función.
+            let mut cuenta: FxHashMap<u64, (usize, usize, usize, usize)> = FxHashMap::default();
+            for (x, r) in votos.values().flatten() {
+                let c = cuenta.entry(*x).or_default();
+                match r { Ret::Flotante(_) => c.0 += 1, Ret::Par => c.2 += 1, Ret::Real80 => c.3 += 1, _ => c.1 += 1 }
+            }
+            if std::env::var("LEV_DEPURA").is_ok() {
+                for (de, v) in &votos {
+                    v.iter().for_each(|(x, r)| eprintln!("voto {ronda} de {} para {}: {r:?}", nombre(*de), nombre(*x)));
+                }
+            }
+            let mut ex = exigidos.write().unwrap();
+            for (d, (f, n, p, s)) in cuenta {
+                let r = if s > 0 && s >= f.max(n).max(p) { Ret::Real80 } else if p > 0 && p >= f { Ret::Par } else if f >= n { Ret::Flotante(64) } else { Ret::Entero(64) };
+                // Se puede pasar de un registro a dos, nunca al revés.
+                if !ex.contains_key(&d) || r == Ret::Par && ex[&d] != Ret::Par {
+                    ex.insert(d, r);
+                    sig.insert(d);
+                }
+            }
+        }
+        if std::env::var("LEV_RONDAS").is_ok() { eprintln!("ronda {ronda}: {} cambian, {} siguen, {} exigidas", cambian.len(), sig.len(), rehacer.len()); }
+        pend = dirs.iter().copied().filter(|d| sig.contains(d)).collect();
+        if pend.is_empty() {
+            return ronda;
+        }
+    }
+    RONDAS
+}

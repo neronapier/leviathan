@@ -1,0 +1,415 @@
+//! Índices y anotaciones de un documento abierto.
+use super::codigo::es_ident;
+use super::tema::Cat;
+use crate::analisis::{Contenido, Documento};
+use crate::modelo::{parse_hex, sanear, Funcion, Programa};
+use crate::verificar::{Informe, Nivel};
+use lev_proyecto::proyecto::{Proyecto, Ref};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Nombres y comentarios del analista. Las claves son direcciones en hexadecimal.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Notas {
+    pub simbolos: BTreeMap<String, String>,
+    /// Función -> nombre original -> nombre nuevo.
+    pub locales: BTreeMap<String, BTreeMap<String, String>>,
+    pub comentarios: BTreeMap<String, String>,
+}
+pub fn clave(d: u64) -> String {
+    format!("0x{d:x}")
+}
+
+pub struct Vista {
+    pub doc: Documento,
+    pub notas: Notas,
+    pub por_dir: HashMap<u64, usize>,
+    /// Funciones que llaman a cada función.
+    pub llamadores: Vec<Vec<usize>>,
+    /// Importaciones, cadenas y secciones, listas para mostrar.
+    pub importaciones: Vec<Simbolo>,
+    pub cadenas: Vec<Simbolo>,
+    pub secciones: Vec<Simbolo>,
+    /// Archivos de código, si el programa era bytecode.
+    pub archivos: Vec<PathBuf>,
+    /// En un proyecto, el módulo de cada archivo.
+    modulos: Vec<Option<usize>>,
+}
+
+pub struct Simbolo {
+    pub texto: String,
+    pub dato: String,
+    pub ayuda: String,
+    /// Función a la que lleva.
+    pub funcion: Option<usize>,
+}
+
+/// Función preparada para mostrarse.
+pub struct Abierta {
+    /// Caracteres de la línea más larga.
+    pub ancho: usize,
+    pub lineas: Vec<String>,
+    pub en_comentario: Vec<bool>,
+    /// Direcciones de cada línea de C.
+    pub dirs: Vec<Vec<u64>>,
+}
+
+/// Qué cambia al renombrar un identificador.
+pub enum Objetivo {
+    Simbolo(u64),
+    Local(u64, String),
+}
+
+/// Contenido de un archivo recuperado, o qué es si no es texto.
+pub fn leer_texto(p: &Path) -> String {
+    let b = match std::fs::read(p) {
+        Ok(b) => b,
+        Err(e) => return format!("No se pudo leer el archivo: {e}"),
+    };
+    if b[..b.len().min(4096)].contains(&0) {
+        return format!("Archivo binario de {} bytes: {}", b.len(), lev_recursos::reconocer(&b).unwrap_or("formato no reconocido"));
+    }
+    String::from_utf8_lossy(&b).into_owned()
+}
+
+fn listar(d: &Path, v: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        match e.file_type() {
+            Ok(t) if t.is_dir() => listar(&e.path(), v),
+            Ok(t) if t.is_file() => v.push(e.path()),
+            _ => {}
+        }
+    }
+}
+
+impl Vista {
+    pub fn nueva(doc: Documento) -> Self {
+        let notas = std::fs::read(doc.dir.join("anotaciones.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let (mut por_dir, mut llamadores, mut archivos) = (HashMap::new(), vec![], vec![]);
+        let (mut importaciones, mut cadenas, mut secciones) = (vec![], vec![], vec![]);
+        match &doc.contenido {
+            Contenido::Nativo { programa, .. } => {
+                (importaciones, secciones) = (simbolos_importados(programa), regiones(programa));
+                por_dir = programa.funciones.iter().enumerate().map(|(i, f)| (f.dir, i)).collect();
+                llamadores = vec![vec![]; programa.funciones.len()];
+                for (i, f) in programa.funciones.iter().enumerate() {
+                    for r in f.refs.iter().filter(|r| r.clase == "funcion") {
+                        if let Some(&j) = por_dir.get(&r.dir) {
+                            let l: &mut Vec<usize> = &mut llamadores[j];
+                            l.push(i);
+                        }
+                    }
+                }
+                cadenas = textos(programa, &por_dir);
+            }
+            Contenido::Fuentes(_) => {
+                listar(&doc.dir.join("fuentes"), &mut archivos);
+                archivos.sort();
+            }
+            Contenido::Recursos(v) => archivos = v.iter().map(|r| doc.dir.join(&r.ruta)).collect(),
+            Contenido::Proyecto { proyecto, .. } => archivos = proyecto.archivos.iter().map(|a| doc.dir.join(&a.ruta)).collect(),
+            Contenido::Fallo(_) => {}
+        }
+        let modulos = match &doc.contenido {
+            Contenido::Proyecto { proyecto: p, .. } => {
+                let de: HashMap<&str, usize> = p.modulos.iter().enumerate().flat_map(|(i, m)| m.archivos.iter().map(move |a| (&a[..], i))).collect();
+                p.archivos.iter().map(|a| de.get(&a.ruta[..]).copied()).collect()
+            }
+            _ => vec![],
+        };
+        Self { doc, notas, por_dir, llamadores, importaciones, cadenas, secciones, archivos, modulos }
+    }
+
+    pub fn programa(&self) -> Option<&Programa> {
+        match &self.doc.contenido {
+            Contenido::Nativo { programa, .. } => Some(programa),
+            _ => None,
+        }
+    }
+    pub fn proyecto(&self) -> Option<&Proyecto> {
+        match &self.doc.contenido {
+            Contenido::Proyecto { proyecto, .. } => Some(proyecto),
+            _ => None,
+        }
+    }
+    /// Módulo al que pertenece un archivo del proyecto.
+    pub fn modulo(&self, archivo: usize) -> Option<usize> {
+        self.modulos.get(archivo).copied().flatten()
+    }
+    /// Función escrita en esa línea de un archivo del proyecto.
+    pub fn funcion_en(&self, archivo: usize, linea: usize) -> Option<Ref> {
+        let p = self.proyecto()?;
+        let a = p.archivos.get(archivo)?;
+        let texto = p.texto(&a.ruta)?;
+        let pos = texto.split_inclusive('\n').take(linea).map(str::len).sum::<usize>() as u32;
+        p.sitios.iter().find(|s| s.archivo as usize == archivo && (s.ini..s.fin).contains(&pos)).map(|s| s.de)
+    }
+    pub fn recurso(&self, i: usize) -> Option<&crate::recursos::Recurso> {
+        match &self.doc.contenido {
+            Contenido::Recursos(v) => v.get(i),
+            _ => None,
+        }
+    }
+    /// Imagen que se puede dibujar, sea un recurso o un archivo extraído.
+    pub fn imagen(&self, i: usize) -> Option<&Path> {
+        match self.recurso(i) {
+            Some(r) => r.imagen(),
+            None => self.archivos.get(i).map(PathBuf::as_path).filter(|p| p.extension().is_some_and(|e| ["png", "jpg", "jpeg", "gif", "bmp", "webp"].iter().any(|x| e.eq_ignore_ascii_case(x)))),
+        }
+    }
+    /// Lo que se sabe de un recurso, una línea por dato.
+    pub fn describir(&self, i: usize) -> Option<Vec<String>> {
+        let r = self.recurso(i)?;
+        let archivos = r.original.iter().map(|p| ("Original", p)).chain(r.abiertos.iter().map(|p| ("Formato abierto", p)));
+        Some(
+            std::iter::once(format!("Formato: {}", r.formato))
+                .chain(r.metadatos.iter().map(|(k, v)| format!("{k}: {}", v.replace(['\n', '\r'], " "))))
+                .chain(r.notas.iter().map(|n| format!("Nota: {n}")))
+                .chain(archivos.map(|(k, p)| format!("{k}: {}", p.display())))
+                .collect(),
+        )
+    }
+    pub fn informe(&self, i: usize) -> Option<&Informe> {
+        match &self.doc.contenido {
+            Contenido::Nativo { informes: Some(v), .. } => v.get(i),
+            _ => None,
+        }
+    }
+    pub fn cat(&self, i: usize) -> Cat {
+        match self.informe(i) {
+            None => Cat::SinVerificar,
+            Some(r) if r.diverge => Cat::Incorrecta,
+            Some(r) => match r.nivel {
+                Nivel::N3 => Cat::N3,
+                Nivel::N2 => Cat::N2,
+                Nivel::N1 => Cat::N1,
+                Nivel::N0 => Cat::N0,
+            },
+        }
+    }
+    pub fn nombre(&self, f: &Funcion) -> String {
+        self.notas.simbolos.get(&clave(f.dir)).cloned().unwrap_or_else(|| f.nombre.clone())
+    }
+
+    /// Sustituciones que se aplican al texto de una función.
+    fn cambios(&self, f: &Funcion) -> HashMap<String, String> {
+        let mut m: HashMap<String, String> = self.notas.locales.get(&clave(f.dir)).cloned().unwrap_or_default().into_iter().collect();
+        for (n, d) in f.refs.iter().map(|r| (&r.nombre, r.dir)).chain([(&f.nombre, f.dir), (&f.id, f.dir)]) {
+            if let Some(x) = self.notas.simbolos.get(&clave(d)) {
+                m.insert(n.clone(), x.clone());
+                m.insert(sanear(n), x.clone());
+            }
+        }
+        m
+    }
+
+    pub fn abrir(&self, i: usize) -> Abierta {
+        let Some(f) = self.programa().and_then(|p| p.funciones.get(i)) else {
+            return Abierta::nueva(vec![], vec![]);
+        };
+        let m = self.cambios(f);
+        let texto = match &f.c {
+            Some(c) => c.trim_end().to_string(),
+            None => format!("/* No se pudo decompilar esta función: {} */", f.error.as_deref().unwrap_or("sin detalle")),
+        };
+        let mut lineas: Vec<String> = texto.lines().map(|l| sustituir(l, &m)).collect();
+        let mut dirs = vec![vec![]; lineas.len()];
+        for l in &f.lineas {
+            if let Some(d) = l.n.checked_sub(1).and_then(|n| dirs.get_mut(n)) {
+                *d = l.dirs.iter().filter_map(|s| parse_hex(s)).collect();
+            }
+        }
+        for (l, ds) in lineas.iter_mut().zip(&dirs) {
+            for c in ds.iter().filter_map(|d| self.notas.comentarios.get(&clave(*d))) {
+                l.push_str(&format!("  // {c}"));
+            }
+        }
+        if lineas.first().is_some_and(|l| l.is_empty()) {
+            lineas.remove(0);
+            dirs.remove(0);
+        }
+        Abierta::nueva(lineas, dirs)
+    }
+
+    pub fn objetivo(&self, i: usize, palabra: &str) -> Option<Objetivo> {
+        let f = self.programa()?.funciones.get(i)?;
+        let m = self.cambios(f);
+        let coincide = |n: &str| n == palabra || sanear(n) == palabra || m.get(n).is_some_and(|x| x == palabra);
+        if coincide(&f.nombre) {
+            return Some(Objetivo::Simbolo(f.dir));
+        }
+        if let Some(r) = f.refs.iter().find(|r| coincide(&r.nombre)) {
+            return (r.dir != 0).then_some(Objetivo::Simbolo(r.dir));
+        }
+        // Solo son locales los nombres que la función declara: parámetros y variables.
+        let original = m.iter().find(|(_, v)| *v == palabra).map_or(palabra.to_string(), |(k, _)| k.clone());
+        let declarada = |l: &str| {
+            let l = l.trim_end_matches([';', ',', ')']);
+            l.split(|c| !es_ident(c)).rfind(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit())) == Some(&original[..])
+        };
+        let c = f.c.as_deref()?;
+        let cuerpo = c.find('{')?;
+        let params = c[..cuerpo].split(['(', ',', ')']).skip(1).any(declarada);
+        let vars = c[cuerpo..].lines().skip(1).take_while(|l| !l.trim().is_empty()).any(declarada);
+        (params || vars).then_some(Objetivo::Local(f.dir, original))
+    }
+
+    /// Un nombre vacío restaura el original.
+    pub fn renombrar(&mut self, o: &Objetivo, nuevo: &str) -> Result<(), String> {
+        let nuevo = nuevo.trim();
+        let valido = !nuevo.starts_with(|c: char| c.is_ascii_digit()) && nuevo.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if super::codigo::reservada(nuevo) {
+            return Err(format!("{nuevo} es una palabra reservada de C."));
+        }
+        if !valido {
+            return Err("Usa solo letras sin tilde, números y guion bajo, sin empezar por un número.".into());
+        }
+        let (mapa, k) = match o {
+            Objetivo::Simbolo(d) => {
+                if !nuevo.is_empty() && self.choca(*d, nuevo) {
+                    return Err(format!("{nuevo} ya se usa donde aparece este símbolo."));
+                }
+                (&mut self.notas.simbolos, clave(*d))
+            }
+            Objetivo::Local(f, n) => {
+                let i = self.por_dir.get(f).copied().unwrap_or(usize::MAX);
+                let usados: HashSet<String> = self.abrir(i).lineas.iter().flat_map(|l| l.split(|c| !es_ident(c)).map(String::from).collect::<Vec<_>>()).collect();
+                if !nuevo.is_empty() && nuevo != n && usados.contains(nuevo) {
+                    return Err(format!("{nuevo} ya se usa en esta función."));
+                }
+                (self.notas.locales.entry(clave(*f)).or_default(), n.clone())
+            }
+        };
+        if nuevo.is_empty() {
+            mapa.remove(&k);
+        } else {
+            mapa.insert(k, nuevo.into());
+        }
+        self.guardar()
+    }
+    /// ¿Otro símbolo se llama así, o ya aparece ese nombre en alguna función que usa este?
+    fn choca(&self, d: u64, nuevo: &str) -> bool {
+        let Some(p) = self.programa() else { return false };
+        let otra = p.funciones.iter().any(|f| f.dir != d && (self.nombre(f) == nuevo || f.nombre == nuevo));
+        let usa = |f: &Funcion| f.dir == d || f.refs.iter().any(|r| r.dir == d);
+        let aparece = |i: usize| self.abrir(i).lineas.iter().any(|l| l.split(|c| !es_ident(c)).any(|w| w == nuevo));
+        let actual = p.funciones.iter().filter(|f| f.dir == d).map(|f| self.nombre(f)).chain(self.notas.simbolos.get(&clave(d)).cloned()).any(|n| n == nuevo);
+        let original = p.funciones.iter().any(|f| f.dir == d && f.nombre == nuevo) || p.funciones.iter().flat_map(|f| &f.refs).any(|r| r.dir == d && r.nombre == nuevo);
+        !actual && !original && (otra || self.notas.simbolos.iter().any(|(k, v)| v == nuevo && *k != clave(d)) || (0..p.funciones.len()).any(|i| usa(&p.funciones[i]) && aparece(i)))
+    }
+    pub fn comentar(&mut self, d: u64, texto: &str) -> Result<(), String> {
+        let t = texto.trim().replace('\n', " ");
+        if t.is_empty() {
+            self.notas.comentarios.remove(&clave(d));
+        } else {
+            self.notas.comentarios.insert(clave(d), t);
+        }
+        self.guardar()
+    }
+    fn guardar(&self) -> Result<(), String> {
+        let r = serde_json::to_vec_pretty(&self.notas).map_err(anyhow::Error::from);
+        r.and_then(|b| Ok(std::fs::write(self.doc.dir.join("anotaciones.json"), b)?)).map_err(|e| format!("No se pudo guardar la anotación: {e}"))
+    }
+
+    /// Código completo con los nombres del analista.
+    /// Contenido para un archivo con esa extensión: C si no es ninguna de las conocidas.
+    pub fn exportar_como(&self, ext: &str) -> String {
+        let (Contenido::Nativo { programa, informes, .. }, e) = (&self.doc.contenido, ext.to_ascii_lowercase()) else { return String::new() };
+        crate::exportar::generar(&e, &self.doc.nombre, programa, informes.as_deref().unwrap_or_default(), &|f| self.nombre(f)).unwrap_or_else(|| self.exportar())
+    }
+    pub fn exportar(&self) -> String {
+        let Some(p) = self.programa() else { return String::new() };
+        let m = p.funciones.iter().filter_map(|f| Some((f.id.clone(), self.notas.simbolos.get(&clave(f.dir))?.clone()))).collect();
+        let mut s = format!("/* {}: {} */\n{}", self.doc.nombre, p.formato, sustituir(&p.cabecera, &m));
+        for (i, f) in p.funciones.iter().enumerate() {
+            s.push_str(&format!("\n/* 0x{:x} | {} */\n{}\n", f.dir, self.cat(i).nombre(), self.abrir(i).lineas.join("\n")));
+        }
+        if !p.datos.is_empty() {
+            s.push('\n');
+            s.push_str(&sustituir_todo(&p.datos, &m));
+        }
+        s
+    }
+}
+
+/// `sustituir` línea a línea: una comilla suelta en un comentario no afecta al resto.
+fn sustituir_todo(t: &str, m: &HashMap<String, String>) -> String {
+    t.lines().map(|l| sustituir(l, m) + "\n").collect()
+}
+
+/// Cambia identificadores completos, sin tocar el contenido de cadenas ni caracteres.
+fn sustituir(l: &str, m: &HashMap<String, String>) -> String {
+    if m.is_empty() {
+        return l.into();
+    }
+    let mut s = String::with_capacity(l.len());
+    let mut r = l;
+    while let Some(c) = r.chars().next() {
+        let n = if es_ident(c) {
+            r.find(|x| !es_ident(x)).unwrap_or(r.len())
+        } else if c == '"' || c == '\'' {
+            super::codigo::fin_literal(r)
+        } else {
+            c.len_utf8()
+        };
+        s.push_str(m.get(&r[..n]).map_or(&r[..n], |x| x));
+        r = &r[n..];
+    }
+    s
+}
+
+impl Abierta {
+    pub fn nueva(lineas: Vec<String>, dirs: Vec<Vec<u64>>) -> Self {
+        let ancho = lineas.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        Self { ancho, en_comentario: super::codigo::comentarios(&lineas), lineas, dirs }
+    }
+}
+
+fn simbolos_importados(p: &Programa) -> Vec<Simbolo> {
+    let mut usa: HashMap<&str, usize> = HashMap::new();
+    for (i, f) in p.funciones.iter().enumerate() {
+        for r in &f.refs {
+            usa.entry(&r.nombre).or_insert(i);
+        }
+    }
+    let mut vistos = HashSet::new();
+    let nuevos = p.externas.iter().filter(|s| vistos.insert(&s.nombre));
+    nuevos
+        .map(|s| {
+            let funcion = usa.get(&s.nombre[..]).copied();
+            let ayuda = if funcion.is_some() { "Ir a la primera función que la usa" } else { "Ninguna función la usa directamente" };
+            Simbolo { texto: s.nombre.clone(), dato: format!("{:x}", s.dir), ayuda: ayuda.into(), funcion }
+        })
+        .collect()
+}
+fn textos(p: &Programa, por_dir: &HashMap<u64, usize>) -> Vec<Simbolo> {
+    p.cadenas
+        .iter()
+        .map(|c| {
+            let funcion = c.usos.iter().find_map(|u| por_dir.get(&parse_hex(u)?).copied());
+            let e = if funcion.is_some() { "Ir a la primera función que la usa" } else { "Ninguna función la usa directamente" };
+            Simbolo { texto: c.texto.clone(), dato: format!("{:x}", c.dir), ayuda: format!("{}\n{e}", c.texto.chars().take(400).collect::<String>()), funcion }
+        })
+        .collect()
+}
+fn regiones(p: &Programa) -> Vec<Simbolo> {
+    p.bloques
+        .iter()
+        .map(|s| {
+            let permisos = format!("r{}{}", if s.w { "w" } else { "-" }, if s.x { "x" } else { "-" });
+            Simbolo { texto: s.nombre.clone(), dato: format!("{permisos} {:x}", s.inicio), ayuda: format!("{} bytes desde 0x{:x}", s.tam, s.inicio), funcion: None }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn renombrar_respeta_cadenas_e_identificadores_parecidos() {
+        let m = HashMap::from([("main".to_string(), "inicio".to_string())]);
+        assert_eq!(sustituir("main(\"main \\\" main\", 'm', main2, _main);main", &m), "inicio(\"main \\\" main\", 'm', main2, _main);inicio");
+    }
+}

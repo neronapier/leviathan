@@ -1,0 +1,42 @@
+[package]
+name = "leviathan"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+egui-phosphor = "0.15.0"
+goblin = "0.10.7"
+memchr = "2.8.4"
+object = { version = "0.41.1", default-features = false, features = ["read", "std"] }
+rustix = { version = "1", features = ["process"] }
+rayon = "1.12.0"
+rfd = "0.18.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+rustc-hash = "2"
+lev-binario = { path = "crates/lev-binario" }
+lev-comun = { path = "crates/lev-comun" }
+lev-dotnet = { path = "crates/lev-dotnet" }
+lev-js = { path = "crates/lev-js" }
+lev-juegos = { path = "crates/lev-juegos" }
+lev-jvm = { path = "crates/lev-jvm" }
+lev-lua = { path = "crates/lev-lua" }
+lev-nucleo = { path = "crates/lev-nucleo" }
+lev-paquetes = { path = "crates/lev-paquetes" }
+lev-plugins = { path = "crates/lev-plugins" }
+lev-proyecto = { path = "crates/lev-proyecto" }
+lev-python = { path = "crates/lev-python" }
+lev-recursos = { path = "crates/lev-recursos" }
+lev-logica = { path = "crates/lev-logica" }
+lev-saturacion = { path = "crates/lev-saturacion" }
+lev-wasm = { path = "crates/lev-wasm" }
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot"] }

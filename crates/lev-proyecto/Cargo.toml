@@ -1,0 +1,23 @@
+[package]
+name = "lev-proyecto"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+lev-comun = { path = "../lev-comun" }
+rayon = "1.12.0"
+rustc-hash = "2"
+serde = { version = "1.0.230", features = ["derive"] }
+
+[dev-dependencies]
+# Solo para obtener material y verdad conocida en las pruebas; el programa no los usa.
+gimli = { version = "0.34.1", default-features = false, features = ["read", "std"] }
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
+object = { version = "0.41.1", default-features = false, features = ["read", "std"] }
+serde_json = "1.0.157"
+
+[[example]]
+name = "medir"
+
+[profile.release]
+debug = 1

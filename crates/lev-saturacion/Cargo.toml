@@ -1,0 +1,23 @@
+[package]
+name = "lev-saturacion"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+# Fma y reales de 80 bits del núcleo: aquí son valores opacos.
+default = ["ampliado"]
+ampliado = ["lev-nucleo/ampliado", "lev-logica/ampliado"]
+
+[dependencies]
+egg = { version = "0.11", features = ["deterministic"] }
+lev-nucleo = { path = "../lev-nucleo" }
+lev-logica = { path = "../lev-logica" }
+rustc-hash = "2"
+
+[dev-dependencies]
+lev-binario = { path = "../lev-binario" }
+iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
+object = { version = "0.40", default-features = false, features = ["read", "std"] }
+rayon = "1"
+
+[workspace]

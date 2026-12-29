@@ -1,0 +1,230 @@
+//! Motores para formatos que conservan código de alto nivel (Java, Android, .NET, Python, JavaScript).
+//! Su salida no pasa por el verificador: se entrega marcada como «sin verificar».
+use anyhow::{anyhow, bail, Context, Result};
+use lev_proyecto::material::{ArchivoFuente, Unidad};
+use rayon::prelude::*;
+use std::collections::HashSet;
+use std::path::{Component, Path};
+
+pub struct Salida {
+    pub lenguaje: &'static str,
+    pub archivos: usize,
+    pub notas: Vec<String>,
+    /// Los mismos archivos para el reconstructor de proyectos; lo retira quien lo usa.
+    pub unidad: Option<Box<Unidad>>,
+}
+
+/// Un motor de lenguaje. Para añadir uno basta con escribir su crate y sumarlo a `MOTORES`:
+/// el reconocimiento, la ficha, los paquetes y la salida se resuelven a partir de estos datos.
+pub struct Motor {
+    pub nombre: &'static str,
+    /// Lenguaje en que se escribió el programa, para la ficha.
+    pub lenguaje: &'static str,
+    pub compilador: &'static str,
+    /// Lenguaje del código que entrega.
+    pub salida: &'static str,
+    /// Nombre del formato si el contenido es suyo. Solo mira los bytes, nunca la extensión.
+    pub reconocer: &'static (dyn Fn(&[u8]) -> Option<&'static str> + Sync),
+    /// Formatos cuyos archivos sueltos de un mismo paquete forman un solo programa.
+    pub juntar: &'static [&'static str],
+    pub decompilar: &'static (dyn Fn(&[u8]) -> Result<lev_comun::Salida, String> + Sync),
+}
+
+fn en(b: &[u8], i: usize, m: &[u8]) -> bool {
+    b.get(i..i + m.len()) == Some(m)
+}
+fn zip_con(b: &[u8], m: &[u8]) -> bool {
+    en(b, 0, b"PK\x03\x04") && memchr::memmem::find(b, m).is_some()
+}
+
+/// Se prueban en orden: manda el primero que reconoce el contenido.
+pub static MOTORES: &[Motor] = &[
+    Motor {
+        nombre: "lev-jvm (Android)",
+        lenguaje: "Java o Kotlin",
+        compilador: "D8/R8 u otro",
+        salida: "Java",
+        reconocer: &|b: &[u8]| if en(b, 0, b"dex\n") { Some("DEX (Android)") } else { zip_con(b, b"classes.dex").then_some("APK (Android)") },
+        juntar: &[],
+        decompilar: &lev_jvm::decompilar,
+    },
+    Motor {
+        nombre: "lev-jvm",
+        lenguaje: "Java, Kotlin u otro de la JVM",
+        compilador: "javac u otro",
+        salida: "Java",
+        // CAFEBABE lo comparten Java y Mach-O universal: el segundo campo los distingue.
+        reconocer: &|b: &[u8]| if en(b, 0, &[0xca, 0xfe, 0xba, 0xbe]) && b.len() > 8 && u32::from_be_bytes([b[4], b[5], b[6], b[7]]) >= 45 {
+            Some("Clase Java")
+        } else {
+            (zip_con(b, b"META-INF/MANIFEST.MF") && zip_con(b, b".class")).then_some("JAR (Java)")
+        },
+        juntar: &["Clase Java"],
+        decompilar: &lev_jvm::decompilar,
+    },
+    Motor {
+        nombre: "lev-python",
+        lenguaje: "Python",
+        compilador: "CPython",
+        salida: "Python (según la versión)",
+        // Un número de versión seguido de \r\n.
+        reconocer: &|b: &[u8]| (en(b, 2, b"\r\n") && (3000..4000).contains(&u16::from_le_bytes([b[0], b[1]]))).then_some("Python (.pyc)"),
+        juntar: &["Python (.pyc)"],
+        decompilar: &lev_python::decompilar,
+    },
+    Motor {
+        nombre: "lev-dotnet",
+        lenguaje: "C#, VB.NET o F#",
+        compilador: "Compilador de .NET",
+        salida: "C#",
+        reconocer: &|b: &[u8]| {
+            if !en(b, 0, b"MZ") {
+                return None;
+            }
+            let Ok(goblin::Object::PE(pe)) = goblin::Object::parse(b) else { return None };
+            pe.header.optional_header?.data_directories.get_clr_runtime_header().is_some_and(|d| d.size > 0).then_some(".NET (PE)")
+        },
+        juntar: &[],
+        decompilar: &lev_dotnet::decompilar,
+    },
+    Motor {
+        nombre: "lev-wasm",
+        lenguaje: "WebAssembly (C, C++, Rust u otro)",
+        compilador: "LLVM, Emscripten u otro",
+        salida: "C",
+        reconocer: &|b: &[u8]| en(b, 0, b"\0asm").then_some("WebAssembly"),
+        juntar: &[],
+        decompilar: &lev_wasm::decompilar,
+    },
+    Motor {
+        nombre: "lev-lua",
+        lenguaje: "Lua",
+        compilador: "luac o LuaJIT",
+        salida: "Lua",
+        reconocer: &|b: &[u8]| {
+            if en(b, 0, b"\x1bLua") {
+                Some("Lua compilado")
+            } else {
+                en(b, 0, b"\x1bLJ").then_some("LuaJIT compilado")
+            }
+        },
+        juntar: &[],
+        decompilar: &lev_lua::decompilar,
+    },
+    Motor {
+        nombre: "lev-js",
+        lenguaje: "JavaScript o TypeScript",
+        compilador: "Ninguno, o un empaquetador (webpack, esbuild…)",
+        salida: "JavaScript",
+        reconocer: &lev_js::reconocer,
+        juntar: &[lev_js::GUION, lev_js::MAPA],
+        decompilar: &lev_js::decompilar,
+    },
+];
+
+/// Plugins de terceros y, aparte, los que no se pudieron cargar.
+pub struct Plugins {
+    pub carpeta: std::path::PathBuf,
+    pub motores: Vec<Motor>,
+    pub rechazados: Vec<(std::path::PathBuf, String)>,
+}
+/// Se cargan una vez, la primera que hacen falta.
+pub static PLUGINS: std::sync::LazyLock<Plugins> = std::sync::LazyLock::new(|| {
+    let carpeta = std::env::var_os("LEVIATHAN_PLUGINS").filter(|v| !v.is_empty()).map_or_else(|| crate::carpeta_datos().join("plugins"), Into::into);
+    let (v, rechazados) = lev_plugins::cargar_carpeta(&carpeta);
+    // Viven tanto como el programa, igual que los motores propios.
+    let fijo = |t: &str| -> &'static str { t.to_string().leak() };
+    let motores = v.into_iter().map(|p| {
+        let p: &'static lev_plugins::Plugin = Box::leak(Box::new(p));
+        let salida = fijo(&p.ficha.salida);
+        Motor {
+            nombre: fijo(&format!("{} (plugin)", p.ficha.nombre)),
+            lenguaje: fijo(&p.ficha.lenguaje),
+            compilador: fijo(&p.ficha.compilador),
+            salida,
+            reconocer: Box::leak(Box::new(move |b: &[u8]| p.reconocer(b).map(|k| &p.ficha.formatos[k][..]))),
+            juntar: &[],
+            decompilar: Box::leak(Box::new(move |b: &[u8]| {
+                let mut s = p.decompilar(b)?;
+                s.lenguaje = salida;
+                s.notas.insert(0, format!("Lo ha recuperado el plugin «{}», ajeno a Leviathan", p.ficha.nombre));
+                Ok(s)
+            })),
+        }
+    }).collect();
+    Plugins { carpeta, motores, rechazados }
+});
+/// Solo se pregunta a los plugins por lo que nadie más reconoce: así ninguno suplanta a un formato conocido.
+pub fn reconocer_plugin(b: &[u8]) -> Option<(&'static Motor, &'static str)> {
+    PLUGINS.motores.iter().find_map(|m| Some((m, (m.reconocer)(b)?)))
+}
+
+pub fn reconocer(b: &[u8]) -> Option<(&'static Motor, &'static str)> {
+    MOTORES.iter().find_map(|m| Some((m, (m.reconocer)(b)?)))
+}
+
+/// Decompila varias unidades del mismo lenguaje y escribe el resultado en `destino`.
+/// Una unidad ilegible se anota y no impide recuperar las demás.
+pub fn decompilar(unidades: &[(String, Vec<u8>)], m: &Motor, destino: &Path) -> Result<Salida> {
+    let hechas: Vec<_> = unidades.par_iter().map(|(n, b)| (n, (m.decompilar)(b))).collect();
+    let mut t = Salida { lenguaje: "", archivos: 0, notas: vec![], unidad: None };
+    let mut todos: Vec<ArchivoFuente> = vec![];
+    let mut usadas: HashSet<String> = HashSet::new();
+    let mut fallos = vec![];
+    let varias = unidades.len() > 1;
+    for (n, r) in hechas {
+        let s = match r {
+            Ok(s) => s,
+            Err(e) => {
+                fallos.push(format!("{n}: {e}"));
+                continue;
+            }
+        };
+        t.lenguaje = s.lenguaje;
+        t.notas.extend(s.notas.into_iter().map(|x| if varias { format!("{n}: {x}") } else { x }));
+        // Un motor que no conoce el nombre del programa lo llama «programa»: aquí sí se sabe.
+        let sin_nombre = s.archivos.iter().any(|a| a.ruta.starts_with("programa."));
+        for a in s.archivos {
+            // Un archivo suelto conserva el lugar que tenía dentro de su paquete.
+            let base = Path::new(n).parent().filter(|_| varias && !a.ruta.contains('/')).map(|p| p.join(&a.ruta).to_string_lossy().into_owned());
+            let ruta = if varias && sin_nombre {
+                let propio = Path::new(n).with_extension("");
+                let r = match a.ruta.strip_prefix("programa.") {
+                    Some(e) => Path::new(n).with_extension(e),
+                    None => propio.join(&a.ruta),
+                };
+                r.to_string_lossy().into_owned()
+            } else {
+                base.unwrap_or(a.ruta)
+            };
+            escribir(destino, &ruta, a.texto.as_bytes(), &mut usadas)?;
+            todos.push(ArchivoFuente { ruta, texto: a.texto });
+            t.archivos += 1;
+        }
+    }
+    if t.archivos == 0 {
+        bail!("no se recuperó código: {}", fallos.first().map_or("el archivo no contiene código", |f| f));
+    }
+    t.notas.extend(fallos);
+    t.unidad = Some(Box::new(Unidad { lenguaje: t.lenguaje.to_lowercase(), archivos: todos, ..Default::default() }));
+    Ok(t)
+}
+
+pub(crate) fn escribir(destino: &Path, ruta: &str, datos: &[u8], usadas: &mut HashSet<String>) -> Result<std::path::PathBuf> {
+    let p = Path::new(ruta);
+    if !p.components().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(anyhow!("ruta no válida en el resultado: {ruta}"));
+    }
+    let mut d = destino.join(p);
+    // En sistemas que no distinguen mayúsculas, dos nombres así serían el mismo archivo.
+    let mut k = 1;
+    while !usadas.insert(d.to_string_lossy().to_lowercase()) {
+        k += 1;
+        let n = p.file_stem().unwrap_or_default().to_string_lossy();
+        let e = p.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
+        d = destino.join(p.with_file_name(format!("{n}_{k}{e}")));
+    }
+    std::fs::create_dir_all(d.parent().unwrap_or(destino))?;
+    std::fs::write(&d, datos).with_context(|| format!("no se pudo escribir {}", d.display()))?;
+    Ok(d)
+}

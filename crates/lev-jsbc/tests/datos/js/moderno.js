@@ -1,0 +1,2 @@
+const o = { a: { b: 0 }, f() { return this.a.b; } }; print(o?.a?.b, o.n?.b, o.n?.b.c.d, o.f?.(), o.g?.(), o?.["a"].b); print(o.a.b ?? 5, o.n ?? 6, null ?? undefined ?? 7); let z = null; z ??= 4; let w = 0; w ||= 3; let v = 1; v &&= 9; print(z, w, v);
+function pr(a) { return a?.b?.c?.(1) ?? "nada"; } print(pr(), pr({ b: { c: (x) => x + 1 } }), pr({ b: {} })); print(1_000_000, 0b101, 0o17, 2 ** 10);

@@ -1,0 +1,18 @@
+[package]
+name = "lev-lua"
+version = "0.1.0"
+edition = "2024"
+description = "Decompilador de bytecode de Lua 5.1 a 5.5 y LuaJIT"
+
+[dependencies]
+lev-comun = { path = "../lev-comun" }
+rayon = "1.12.0"
+
+[dev-dependencies]
+# Lua en Rust: hace de compilador e intérprete de las versiones que no están instaladas.
+luna-core = "4.0.3"
+
+[profile.release]
+debug = 1
+
+[workspace]

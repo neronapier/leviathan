@@ -1,0 +1,373 @@
+//! Flujo completo de análisis, compartido por la línea de órdenes y la ventana.
+use crate::recursos::{self, Bruto, Recurso};
+use rayon::prelude::*;
+use crate::ficha::{self, Ficha};
+use crate::identificar::{identificar_bytes, Clase};
+use crate::modelo::Programa;
+use crate::juegos;
+use crate::motores::{self, Salida};
+use lev_juegos::{Arbol, Carpeta, Memoria};
+use crate::verificar::{Informe, Opciones};
+use anyhow::{anyhow, bail, Context, Result};
+use lev_proyecto::proyecto::Proyecto;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+
+/// Progreso y cancelación, visibles desde otro hilo.
+#[derive(Default)]
+pub struct Control {
+    pub cancelar: Arc<AtomicBool>,
+    pub hechas: AtomicUsize,
+    pub total: AtomicUsize,
+    etapa: Mutex<String>,
+}
+impl Control {
+    pub fn etapa(&self) -> String {
+        self.etapa.lock().map(|e| e.clone()).unwrap_or_default()
+    }
+    pub fn fijar(&self, etapa: impl Into<String>, total: usize) -> Result<()> {
+        self.comprobar()?;
+        self.hechas.store(0, Relaxed);
+        self.total.store(total, Relaxed);
+        if let Ok(mut e) = self.etapa.lock() {
+            *e = etapa.into();
+        }
+        Ok(())
+    }
+    pub fn comprobar(&self) -> Result<()> {
+        if self.cancelar.load(Relaxed) {
+            bail!("análisis cancelado");
+        }
+        Ok(())
+    }
+}
+
+pub enum Contenido {
+    /// Código máquina: C y un informe por función.
+    Nativo { programa: Box<Programa>, informes: Option<Vec<Informe>>, aviso: Option<String> },
+    /// Código de alto nivel recuperado de bytecode.
+    Fuentes(Salida),
+    /// Imágenes, audio, fuentes, bases de datos… que acompañan a los programas.
+    Recursos(Vec<Recurso>),
+    /// Todo lo anterior, relacionado. `programas` es la carpeta de cada unidad del proyecto.
+    Proyecto { proyecto: Box<Proyecto>, programas: Vec<PathBuf> },
+    Fallo(String),
+}
+
+pub struct Documento {
+    pub nombre: String,
+    pub origen: PathBuf,
+    pub dir: PathBuf,
+    pub ficha: Ficha,
+    pub contenido: Contenido,
+}
+
+fn hexa(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+pub fn sha256(b: &[u8]) -> String {
+    hexa(&Sha256::digest(b))
+}
+
+/// Un programa encontrado dentro de un paquete, o el propio archivo.
+struct Unidad {
+    ruta: String,
+    datos: Vec<u8>,
+    formato: String,
+    motor: Option<&'static motores::Motor>,
+}
+/// Paquetes dentro de paquetes que se siguen.
+const NIVELES: u32 = 4;
+
+/// Abre paquetes hasta encontrar programas. Lo ilegible se anota y no detiene el resto.
+fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>, rs: &mut Vec<Bruto>, avisos: &mut Vec<String>, ctl: &Control) -> Result<()> {
+    ctl.comprobar()?;
+    let t = identificar_bytes(&datos);
+    // Un APK o un JAR también son paquetes, pero su motor los entiende enteros.
+    let abre = t.clase != Clase::Bytecode && nivel < NIVELES;
+    if let Some(f) = lev_paquetes::reconocer(&datos).filter(|_| abre) {
+        ctl.fijar(format!("Extrayendo {ruta} ({f})"), 0)?;
+        match lev_paquetes::abrir_con(&datos, lev_paquetes::Limites::default()) {
+            Ok(a) => {
+                avisos.extend(a.avisos.into_iter().map(|x| format!("{ruta}: {x}")));
+                drop(datos);
+                for e in a.entradas {
+                    desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, nivel + 1, us, rs, avisos, ctl)?;
+                }
+                return Ok(());
+            }
+            // Un ejecutable con un añadido ilegible sigue siendo un ejecutable.
+            Err(e) => avisos.push(format!("{ruta}: {e}")),
+        }
+    }
+    if matches!(t.clase, Clase::Nativo | Clase::Bytecode) {
+        us.push(Unidad { ruta, datos, formato: t.formato, motor: t.motor });
+    } else if lev_recursos::reconocer(&datos).is_some() {
+        rs.push(Bruto { ruta, datos });
+    }
+    Ok(())
+}
+
+/// Carpeta, dentro de la de resultados, con el proyecto que relaciona todo lo recuperado.
+pub const PROYECTO: &str = "proyecto";
+
+/// El último documento es el proyecto, si se pudo reconstruir.
+pub fn analizar(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Control) -> Result<Vec<Documento>> {
+    let (mut docs, r) = analizar_con_proyecto(ruta, salida, op, ctl)?;
+    if let Some(r) = r {
+        docs.push(Documento {
+            nombre: "Proyecto reconstruido".into(),
+            origen: ruta.into(),
+            dir: salida.join(PROYECTO),
+            ficha: ficha::de_proyecto(),
+            contenido: Contenido::Proyecto { proyecto: Box::new(r.proyecto), programas: r.programas },
+        });
+    }
+    Ok(docs)
+}
+
+pub struct Reconstruido {
+    pub proyecto: Proyecto,
+    /// Carpeta de cada unidad, en el mismo orden.
+    pub programas: Vec<PathBuf>,
+}
+
+/// Reúne los programas en un solo proyecto y lo escribe. `None` si ninguno dio código.
+fn reconstruir(nombre: &str, docs: &mut [Documento], salida: &Path, ctl: &Control) -> Result<Option<Reconstruido>> {
+    let mut m = lev_proyecto::Material { nombre: nombre.into(), unidades: vec![] };
+    let mut programas = vec![];
+    for d in docs {
+        let u = match &mut d.contenido {
+            Contenido::Nativo { programa, .. } => programa.unidad.take(),
+            Contenido::Fuentes(s) => s.unidad.take(),
+            Contenido::Recursos(_) | Contenido::Proyecto { .. } | Contenido::Fallo(_) => None,
+        };
+        programas.extend(u.is_some().then(|| d.dir.clone()));
+        m.unidades.extend(u.map(|u| lev_proyecto::material::Unidad { nombre: d.nombre.clone(), ..*u }));
+    }
+    if m.unidades.is_empty() {
+        return Ok(None);
+    }
+    ctl.fijar(format!("Reconstruyendo el proyecto de {nombre}"), 0)?;
+    let p = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lev_proyecto::reconstruir(&m, &Default::default()))).map_err(|_| anyhow!("fallo interno al reconstruir el proyecto"))?;
+    ctl.comprobar()?;
+    p.escribir(&m, &salida.join(PROYECTO)).context("no se pudo escribir el proyecto")?;
+    // Las conclusiones, para otras herramientas. El texto de los archivos ya está en la carpeta.
+    let j = serde_json::json!({
+        "nombre": p.nombre, "modulos": p.modulos, "relaciones": p.relaciones, "tipos": p.tipos, "conclusiones": p.conclusiones, "renombres": p.renombres, "notas": p.notas,
+        "archivos": p.archivos.iter().map(|a| &a.ruta).collect::<Vec<_>>(),
+    });
+    std::fs::write(salida.join("proyecto.json"), serde_json::to_vec(&j)?).context("no se pudo escribir proyecto.json")?;
+    Ok(Some(Reconstruido { proyecto: p, programas }))
+}
+
+/// Como `analizar`, con las conclusiones sobre el proyecto entero.
+pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Control) -> Result<(Vec<Documento>, Option<Reconstruido>)> {
+    prioridad_baja();
+    let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    ctl.fijar(format!("Identificando {nombre}"), 0)?;
+    let (mut us, mut rs, mut avisos, mut juego) = (vec![], vec![], vec![], None);
+    if ruta.is_dir() {
+        std::fs::create_dir_all(salida)?;
+        let a = Carpeta::abrir(ruta).map_err(|e| anyhow!("{nombre}: {e}"))?;
+        juego = abrir_juego(&a, ruta, salida, ctl)?;
+        let mut nativos = 0;
+        for r in a.rutas() {
+            ctl.comprobar()?;
+            if juego.is_some() {
+                // Del motor del juego no interesa su código, que es siempre el mismo.
+                match identificar_bytes(&a.trozo(r, 0, 1 << 20)).clase {
+                    Clase::Nativo if a.leer(r).is_some_and(|b| identificar_bytes(&b).clase == Clase::Nativo) => { nativos += 1; continue }
+                    Clase::Nativo | Clase::Bytecode if juegos::propio(r) => {}
+                    _ => continue,
+                }
+            }
+            match a.leer(r) {
+                Some(b) => desempaquetar(format!("{nombre}/{r}"), std::sync::Arc::unwrap_or_clone(b), 1, &mut us, &mut rs, &mut avisos, ctl)?,
+                None => avisos.push(format!("{r}: no se pudo leer o es demasiado grande")),
+            }
+        }
+        if nativos > 0 {
+            avisos.push(format!("{nativos} programas nativos de la carpeta no se decompilan porque suelen ser el motor del juego; se pueden abrir sueltos"));
+        }
+    } else {
+        let b = std::fs::read(ruta).with_context(|| format!("no se pudo leer {}", ruta.display()))?;
+        std::fs::create_dir_all(salida)?;
+        if let Some(x) = op.bruto {
+            us.push(Unidad { ruta: nombre.clone(), datos: crate::bruto::envolver(&b, x)?, formato: ficha::BRUTO.into(), motor: None });
+        } else if lev_paquetes::reconocer(&b).is_some() && identificar_bytes(&b).clase != Clase::Nativo {
+            ctl.fijar(format!("Extrayendo {nombre}"), 0)?;
+            match lev_paquetes::abrir_con(&b, lev_paquetes::Limites::default()) {
+                Ok(p) => {
+                    avisos.extend(p.avisos.into_iter().map(|x| format!("{nombre}: {x}")));
+                    let a = Memoria::nueva(p.entradas.into_iter().map(|e| (e.ruta, e.datos)));
+                    juego = abrir_juego(&a, ruta, salida, ctl)?;
+                    // Un APK o un JAR también son paquetes, pero su motor los entiende enteros.
+                    if identificar_bytes(&b).clase == Clase::Bytecode {
+                        desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
+                        // Unity con Mono lleva sus ensamblados de .NET dentro del APK.
+                        for (r, d) in a.soltar().filter(|(r, d)| juego.is_some() && d.starts_with(b"MZ") && juegos::propio(r)) {
+                            if identificar_bytes(&d).clase == Clase::Bytecode {
+                                desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                            }
+                        }
+                    } else {
+                        drop(b);
+                        let mut nativos = 0;
+                        for (r, d) in a.soltar() {
+                            if juego.is_some() {
+                                match identificar_bytes(&d).clase {
+                                    Clase::Bytecode if juegos::propio(&r) => {}
+                                    Clase::Nativo => { nativos += 1; continue }
+                                    _ => continue,
+                                }
+                            }
+                            desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                        }
+                        if nativos > 0 {
+                            avisos.push(format!("{nativos} programas nativos del paquete no se decompilan porque suelen ser el motor del juego; se pueden abrir sueltos"));
+                        }
+                    }
+                }
+                Err(e) => {
+                    avisos.push(format!("{nombre}: {e}"));
+                    desempaquetar(nombre.clone(), b, NIVELES, &mut us, &mut rs, &mut avisos, ctl)?;
+                }
+            }
+        } else if juegos::contenedor(&b) {
+            let a = Memoria::nueva([(nombre.clone(), b)]);
+            juego = abrir_juego(&a, ruta, salida, ctl)?;
+            for (r, d) in a.soltar().filter(|_| juego.is_none()) {
+                desempaquetar(r, d, 0, &mut us, &mut rs, &mut avisos, ctl)?;
+            }
+        } else {
+            desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
+        }
+    }
+    let incrustados: Vec<_> = us.par_iter().filter_map(|u| recursos::de_ejecutable(&u.ruta, &u.datos)).collect();
+    if us.is_empty() && rs.is_empty() && juego.is_none() {
+        let porque = if avisos.is_empty() { "el contenido no corresponde a ningún formato de programa reconocido. Si es código máquina suelto, ábrelo como código sin formato (--bruto)".into() } else { avisos.join("; ") };
+        bail!("{nombre}: {porque}");
+    }
+    // Las clases y los .pyc sueltos de un mismo paquete forman un solo programa.
+    let mut grupos: Vec<Vec<Unidad>> = vec![];
+    for u in us {
+        let suelto = u.motor.is_some_and(|m| m.juntar.contains(&&u.formato[..]));
+        match grupos.iter_mut().find(|g| suelto && g[0].formato == u.formato) {
+            Some(g) => g.push(u),
+            None => grupos.push(vec![u]),
+        }
+    }
+    let varios = grupos.len() > 1;
+    let varios = varios || juego.is_some();
+    if let (Some(Documento { contenido: Contenido::Fuentes(s), .. }), false) = (&mut juego, avisos.is_empty()) {
+        s.notas.append(&mut avisos);
+    }
+    let mut docs: Vec<Documento> = juego.into_iter().collect();
+    // Cada programa usa ya todos los núcleos: hacerlos en orden da progreso claro y menos memoria.
+    for (i, g) in grupos.into_iter().enumerate() {
+        ctl.comprobar()?;
+        let dir = if varios { salida.join(format!("{i:03}")) } else { salida.to_path_buf() };
+        docs.push(documento(g, ruta, &nombre, &dir, op, ctl)?);
+    }
+    if !rs.is_empty() || !incrustados.is_empty() {
+        ctl.fijar(format!("Interpretando los recursos de {nombre}"), 0)?;
+        let dir = salida.join("recursos");
+        let r = recursos::recuperar(rs, incrustados, &dir);
+        let contenido = r.map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Recursos);
+        docs.push(Documento { nombre: "Recursos".into(), origen: ruta.into(), dir, ficha: ficha::de_recursos(), contenido });
+    }
+    // Sin proyecto sigue valiendo lo decompilado.
+    let proyecto = reconstruir(&nombre, &mut docs, salida, ctl).unwrap_or_else(|e| {
+        avisos.push(format!("{e:#}"));
+        None
+    });
+    ctl.comprobar()?;
+    if let (Some(Documento { contenido: Contenido::Nativo { aviso, .. }, .. }), false) = (docs.first_mut(), avisos.is_empty()) {
+        let v: Vec<String> = aviso.take().into_iter().chain(avisos).collect();
+        *aviso = Some(v.join("; "));
+    }
+    Ok((docs, proyecto))
+}
+
+/// `None` si ningún motor de juegos reconoce el conjunto.
+fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control) -> Result<Option<Documento>> {
+    ctl.fijar("Buscando un motor de juegos", 0)?;
+    let ds = lev_juegos::detectar(a);
+    let Some(d) = ds.first() else { return Ok(None) };
+    ctl.fijar(format!("Extrayendo el juego de {}", juegos::nombre(d.motor)), 0)?;
+    let dir = salida.join("juego");
+    let contenido = juegos::extraer(a, &ds, &dir.join("fuentes"), ctl).map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Fuentes);
+    ctl.comprobar()?;
+    Ok(Some(Documento { nombre: format!("Juego de {}", juegos::nombre(d.motor)), origen: ruta.into(), dir, ficha: ficha::de_juego(d), contenido }))
+}
+
+fn documento(g: Vec<Unidad>, ruta: &Path, paquete: &str, dir: &Path, op: &Opciones, ctl: &Control) -> Result<Documento> {
+    std::fs::create_dir_all(dir)?;
+    let u = &g[0];
+    let nombre = if g.len() > 1 { format!("{paquete} ({} módulos)", g.len()) } else { u.ruta.rsplit('/').next().unwrap_or(&u.ruta).to_string() };
+    let origen = match u.ruta.split_once('/') {
+        Some((_, dentro)) if g.len() == 1 => ruta.join(dentro),
+        _ => ruta.to_path_buf(),
+    };
+    let mut ficha = ficha::analizar(&u.datos);
+    if let Some(x) = op.bruto {
+        (ficha.formato, ficha.tipo) = (ficha::BRUTO.into(), format!("Se carga en 0x{:x}", x.base));
+    }
+    let r = if let Some(m) = u.motor {
+        ctl.fijar(format!("Decompilando {nombre} ({})", u.formato), 0)?;
+        let us: Vec<_> = g.into_iter().map(|u| (u.ruta, u.datos)).collect();
+        motores::decompilar(&us, m, &dir.join("fuentes")).map(Contenido::Fuentes)
+    } else {
+        nativo(&u.datos, &nombre, dir, op, ctl)
+    };
+    ctl.comprobar()?;
+    let contenido = r.unwrap_or_else(|e| Contenido::Fallo(format!("{e:#}")));
+    Ok(Documento { nombre, origen, dir: dir.into(), ficha, contenido })
+}
+
+/// Un hilo por núcleo lógico, con prioridad baja para no estorbar al resto del equipo.
+fn prioridad_baja() {
+    static UNA: std::sync::Once = std::sync::Once::new();
+    UNA.call_once(|| {
+        // Las expresiones muy anidadas se recorren con recursión acotada: hace falta pila de sobra.
+        let _ = rayon::ThreadPoolBuilder::new()
+            .stack_size(64 << 20)
+            .start_handler(|_| {
+                // En Linux la prioridad es de cada hilo; en otros sistemas afectaría a la ventana.
+                #[cfg(target_os = "linux")]
+                let _ = rustix::process::nice(10);
+            })
+            .build_global();
+    });
+}
+
+fn nativo(b: &[u8], nombre: &str, salida: &Path, op: &Opciones, ctl: &Control) -> Result<Contenido> {
+    let (programa, informes, notas) = crate::nativo::decompilar(b, nombre, op, ctl)?;
+    std::fs::write(salida.join("informe.json"), serde_json::to_string_pretty(&informes)?)?;
+    std::fs::write(salida.join(format!("{nombre}.c")), codigo_completo(&programa, nombre, Some(&informes)))?;
+    let aviso = (!notas.is_empty()).then(|| notas.join("; "));
+    Ok(Contenido::Nativo { programa: Box::new(programa), informes: Some(informes), aviso })
+}
+
+/// Todas las funciones en un solo archivo, cada una con su nivel de evidencia.
+pub fn codigo_completo(p: &Programa, nombre: &str, inf: Option<&[Informe]>) -> String {
+    let mut c = format!("/* {nombre}: {}. Los datos globales van al final. */\n{}", p.formato, p.cabecera);
+    for (i, f) in p.funciones.iter().enumerate() {
+        let estado = match inf.map(|v| &v[i]) {
+            None => "SIN VERIFICAR".into(),
+            Some(r) if r.diverge => format!("INCORRECTA: {}", r.contraejemplo.as_deref().unwrap_or("")),
+            Some(r) => format!("{:?} {}", r.nivel, r.limitaciones.join("; ")),
+        };
+        c.push_str(&format!("\n/* 0x{:x} | {} */", f.dir, estado.trim().replace("*/", "* /")));
+        c.push('\n');
+        c.push_str(f.c.as_deref().unwrap_or("\n/* sin decompilar */\n"));
+    }
+    if !p.datos.is_empty() {
+        c.push_str("\n/* Datos globales */\n");
+        c.push_str(&p.datos);
+    }
+    c
+}

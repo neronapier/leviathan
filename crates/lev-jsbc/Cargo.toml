@@ -1,0 +1,15 @@
+[package]
+name = "lev-jsbc"
+version = "0.1.0"
+edition = "2024"
+description = "Recupera JavaScript legible del bytecode de Hermes y reconoce el de V8"
+
+[dependencies]
+lev-comun = { path = "../lev-comun" }
+rayon = "1.12.0"
+rustc-hash = "2"
+
+[profile.dev]
+opt-level = 1
+
+[workspace]
