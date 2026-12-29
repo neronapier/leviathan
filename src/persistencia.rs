@@ -27,7 +27,7 @@ pub const ANALISIS: &str = "analisis.lev";
 pub const MEMORIA: &str = "memoria.lev";
 const MAGIA: [u8; 8] = *b"LEVIATAN";
 /// Cambia con el formato de los archivos. Lo que cambie dentro del motor ya lo dice su huella.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const CABECERA: usize = 8 + 4 + 32 + 8 + 32;
 /// Los trozos se comprimen en paralelo.
 const TROZO: usize = 2 << 20;
@@ -101,6 +101,26 @@ fn de_postcard<T: DeserializeOwned>(b: &[u8]) -> Option<T> {
 
 // ---- Clave ----
 
+/// Un archivo se lee entero en memoria: uno que no cabe se dice, no se intenta.
+const MAXIMO: u64 = 4 << 30;
+/// Comprueba que el archivo se puede abrir, antes de leerlo.
+pub fn admite(ruta: &Path) -> Result<()> {
+    let m = std::fs::metadata(ruta).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => anyhow::anyhow!("no existe {}", ruta.display()),
+        std::io::ErrorKind::PermissionDenied => anyhow::anyhow!("no hay permiso para leer {}", ruta.display()),
+        _ => anyhow::anyhow!("no se pudo leer {}: {e}", ruta.display()),
+    })?;
+    // Una tubería o un dispositivo no acabarían nunca.
+    if !m.is_dir() && !m.is_file() { anyhow::bail!("{} no es un archivo ni una carpeta", ruta.display()) }
+    if m.is_file() && m.len() > MAXIMO { anyhow::bail!("ocupa {:.1} GB y el máximo es de {} GB. Si es de un juego o de un paquete, extráelo y abre su carpeta", m.len() as f64 / (1u64 << 30) as f64, MAXIMO >> 30) }
+    Ok(())
+}
+/// Huella de un archivo, sin tenerlo entero en memoria.
+pub fn huella(ruta: &Path) -> Result<String> {
+    admite(ruta)?;
+    let h = huella_de(ruta).with_context(|| format!("no se pudo leer {}", ruta.display()))?;
+    Ok(h.iter().map(|b| format!("{b:02x}")).collect())
+}
 fn huella_de(p: &Path) -> std::io::Result<Clave> {
     let mut f = std::fs::File::open(p)?;
     let (mut h, mut b) = (Sha256::new(), vec![0; 1 << 20]);
@@ -163,13 +183,14 @@ pub fn clave(ruta: &Path, op: &Opciones) -> Result<Clave> {
 #[derive(Serialize)]
 struct PorGuardar<'a> {
     de: Lugar,
-    correcciones: Clave,
+    /// Tal como se pidieron, y sin lo que no se pudo poner.
+    correcciones: [Clave; 2],
     docs: &'a [Documento],
 }
 #[derive(Deserialize)]
 struct Guardado {
     de: Lugar,
-    correcciones: Clave,
+    correcciones: [Clave; 2],
     docs: Vec<Documento>,
 }
 /// Dónde estaba todo: se puede haber movido.
@@ -181,7 +202,15 @@ struct Lugar {
     archivos: Vec<(PathBuf, Clave)>,
 }
 fn huella_correcciones(c: &Correcciones) -> Clave {
-    Sha256::digest(serde_json::to_vec(&c.programas).unwrap_or_default()).into()
+    Sha256::digest(serde_json::to_vec(&(&c.programas, &c.gestionados)).unwrap_or_default()).into()
+}
+/// Las mismas correcciones sin lo que no se ha podido poner: el resultado es el mismo.
+fn sin_rechazos(mut c: Correcciones, docs: &[Documento]) -> Correcciones {
+    for d in docs {
+        if let Contenido::Fuentes(s) = &d.contenido && let Some(m) = c.gestionados.get_mut(&s.huella) { for (i, _) in &s.rechazos { m.remove(i); } }
+    }
+    c.gestionados.retain(|_, m| !m.is_empty());
+    c
 }
 /// Los archivos que ha dejado un análisis.
 fn entregados(docs: &[Documento], salida: &Path) -> Vec<(PathBuf, Clave)> {
@@ -244,15 +273,24 @@ pub struct Abierto {
     pub avisos: Vec<String>,
 }
 
+impl Abierto {
+    /// Lo que se sabe de todo lo abierto.
+    pub fn grafo(&self) -> Option<&lev_comun::grafo::Grafo> {
+        self.docs.iter().find_map(|d| if let Contenido::Proyecto { grafo, .. } = &d.contenido { Some(&**grafo) } else { None })
+    }
+}
+
 /// Abre un programa: del disco si lo guardado vale, y si no, analizándolo. Con `repetir` no se usa nada de lo guardado.
 pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Control) -> Result<Abierto> {
+    admite(ruta)?;
     ctl.fijar("Comprobando si ya se analizó", 0)?;
     let clave = clave(ruta, op)?;
     let (cor, aviso) = Correcciones::cargar(salida);
     let mut avisos: Vec<String> = aviso.into_iter().collect();
     let hc = huella_correcciones(&cor);
     let viejo = salida.join(ANALISIS);
-    if !repetir && let Some(mut g) = leer(&viejo, Some(&clave), de_postcard::<Guardado>).filter(|g| g.correcciones == hc && intactos(&g.de.archivos, salida)) {
+    if !repetir && let Some(mut g) = leer(&viejo, Some(&clave), de_postcard::<Guardado>).filter(|g| g.correcciones.contains(&hc) && intactos(&g.de.archivos, salida))
+        && g.docs.iter_mut().all(|d| if let Contenido::Proyecto { grafo, .. } = &mut d.contenido { grafo.indexar() } else { true }) {
         ctl.comprobar()?;
         mudar(&mut g, ruta, salida);
         return Ok(Abierto { docs: g.docs, guardado: true, calculadas: 0, miradas: 0, avisos });
@@ -265,7 +303,7 @@ pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Con
     quitar_viejos(&antes, &archivos, salida);
     // Sin poder guardar, el análisis sigue valiendo.
     ctl.fijar("Guardando el análisis", 0)?;
-    let por = PorGuardar { de: Lugar { ruta: ruta.into(), salida: salida.into(), archivos }, correcciones: hc, docs: &docs };
+    let por = PorGuardar { de: Lugar { ruta: ruta.into(), salida: salida.into(), archivos }, correcciones: [hc, huella_correcciones(&sin_rechazos(ctl.sesion().correcciones.clone(), &docs))], docs: &docs };
     let r = postcard::to_allocvec(&por).map_err(anyhow::Error::from).and_then(|b| escribir_entero(&viejo, &empaquetar(&clave, &b)))
         .and_then(|_| guardar_memoria(&ctl.sesion().memoria)).and_then(|b| escribir_entero(&salida.join(MEMORIA), &empaquetar(&clave, &b)));
     avisos.extend(r.err().map(|e| format!("el análisis no se ha podido guardar y habrá que repetirlo: {e:#}")));
@@ -300,7 +338,7 @@ mod pruebas {
     #[test]
     fn un_archivo_danado_se_descarta() {
         let (clave, otra) = ([7; 32], [8; 32]);
-        let b: Vec<u8> = (0..5_000_000u32).map(|k| (k * k >> 7) as u8).collect();
+        let b: Vec<u8> = (0..5_000_000u32).map(|k| (k.wrapping_mul(k) >> 7) as u8).collect();
         let a = empaquetar(&clave, &b);
         assert_eq!(desempaquetar(&a, Some(&clave)).as_ref(), Some(&b));
         assert!(desempaquetar(&a, Some(&otra)).is_none());

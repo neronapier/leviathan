@@ -350,7 +350,16 @@ dependencies = [
 name = "lev-comun"
 version = "0.1.0"
 dependencies = [
+ "lev-grafo",
  "rayon",
+]
+
+[[package]]
+name = "lev-grafo"
+version = "0.1.0"
+dependencies = [
+ "rustc-hash",
+ "serde",
 ]
 
 [[package]]

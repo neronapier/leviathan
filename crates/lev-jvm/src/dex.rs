@@ -5,7 +5,8 @@ use crate::lector::*;
 use crate::modelo::*;
 use crate::tipos::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use crate::renombrar::Mapa;
+use std::sync::{Arc, OnceLock};
 
 const MAX_INSTS: usize = 1_000_000;
 const SIN: u32 = u32::MAX;
@@ -27,6 +28,8 @@ struct Dex {
     metodos: Vec<(u32, u32, u32)>,
     sitios: Vec<u32>,
     asas: Vec<(u32, u32)>,
+    /// Nombres nuevos para lo que citan las instrucciones; se pone cuando ya está todo leído.
+    mapa: OnceLock<Arc<Mapa>>,
 }
 
 #[derive(Debug)]
@@ -46,22 +49,33 @@ impl Dex {
         self.textos.get(i as usize).map(|t| t.nom.clone()).ok_or_else(|| format!("cadena {i} inexistente"))
     }
     fn tipo(&self, i: u32) -> R<Tipo> {
+        let t = self.tipo_leido(i)?;
+        Ok(match self.mapa.get() { Some(m) => m.tipo(&t), None => t })
+    }
+    fn tipo_leido(&self, i: u32) -> R<Tipo> {
         self.tipos.get(i as usize).cloned().flatten().ok_or_else(|| format!("tipo {i} no válido"))
     }
     fn nombre(&self, i: u32) -> R<Nom> {
         self.tipo(i)?.nombre_clase().cloned().ok_or_else(|| format!("el tipo {i} no es una clase"))
     }
-    fn proto(&self, i: u32) -> R<&(Nom, DescM)> {
+    fn proto(&self, i: u32) -> R<(Nom, DescM)> {
+        let p = self.proto_leido(i)?;
+        Ok(match self.mapa.get() { Some(m) => (m.texto(&p.0), m.desc(&p.1)), None => p.clone() })
+    }
+    fn proto_leido(&self, i: u32) -> R<&(Nom, DescM)> {
         self.protos.get(i as usize).and_then(|p| p.as_ref()).ok_or_else(|| format!("prototipo {i} no válido"))
     }
     fn campo(&self, i: u32) -> R<RefC> {
         let (c, t, n) = *self.campos.get(i as usize).ok_or("campo inexistente")?;
-        Ok(RefC { clase: self.nombre(c)?, nombre: self.texto(n)?, tipo: self.tipo(t)? })
+        let clase = self.tipo_leido(c)?.nombre_clase().cloned().ok_or_else(|| format!("el tipo {c} no es una clase"))?;
+        let r = RefC { clase, nombre: self.texto(n)?, tipo: self.tipo_leido(t)? };
+        Ok(match self.mapa.get() { Some(m) => m.ref_c(r), None => r })
     }
     fn metodo(&self, i: u32, interfaz: bool) -> R<RefM> {
         let (c, p, n) = *self.metodos.get(i as usize).ok_or("método inexistente")?;
-        let (desc, tipo) = self.proto(p)?.clone();
-        Ok(RefM { clase: self.tipo(c)?, nombre: self.texto(n)?, desc, tipo, interfaz })
+        let (desc, tipo) = self.proto_leido(p)?.clone();
+        let r = RefM { clase: self.tipo_leido(c)?, nombre: self.texto(n)?, desc, tipo, interfaz };
+        Ok(match self.mapa.get() { Some(m) => m.ref_m(r), None => r })
     }
     fn asa(&self, i: u32) -> R<Asa> {
         let (t, x) = *self.asas.get(i as usize).ok_or("asa de método inexistente")?;
@@ -80,14 +94,14 @@ impl Dex {
         };
         Ok(Dinamica {
             nombre: self.texto(*n)?,
-            desc: self.proto(*p)?.0.clone(),
+            desc: self.proto(*p)?.0,
             arranque: self.asa(*a)?,
             args: args
                 .iter()
                 .map(|v| {
                     Ok(match v {
                         Valor::Asa(a) => Constante::Asa(self.asa(*a)?),
-                        Valor::Proto(p) => Constante::TipoMetodo(self.proto(*p)?.0.clone()),
+                        Valor::Proto(p) => Constante::TipoMetodo(self.proto(*p)?.0),
                         v => Constante::Lit(v.literal(self).ok_or("argumento de arranque no válido")?),
                     })
                 })
@@ -872,6 +886,27 @@ fn lanza(op: u8) -> bool {
 }
 
 impl CodigoDex {
+    pub fn renombrar(&self, m: &Arc<Mapa>) {
+        let _ = self.dex.mapa.set(m.clone());
+    }
+    /// Lo que nombran sus instrucciones; de un código ilegible, hasta donde se lee.
+    pub fn citas(&self) -> Vec<crate::relaciones::Cita> {
+        use crate::relaciones::Cita;
+        let (c, d, mut v, mut p) = (self.unidades(), &self.dex, vec![], 0);
+        while p < c.len() && let Ok(i) = decodificar(&c, p) {
+            let x = match i.op {
+                0x1a | 0x1b => d.textos.get(i.idx as usize).map(|t| Cita::Texto(String::from_utf16_lossy(&t.crudo))),
+                0x1c | 0x1f | 0x20 | 0x22..=0x25 => d.tipo(i.idx).ok().map(Cita::Tipo),
+                0x52..=0x6d => d.campo(i.idx).ok().map(|c| Cita::Campo { c, escribe: matches!(i.op, 0x59..=0x5f | 0x67..) }),
+                0x6e..=0x72 | 0x74..=0x78 | 0xfa | 0xfb => d.metodo(i.idx, matches!(i.op, 0x72 | 0x78)).ok().map(|m| Cita::Llama { m, fija: matches!(i.op, 0x6f..=0x71 | 0x75..=0x77) }),
+                0xfc | 0xfd => d.dinamica(i.idx).ok().map(Cita::Din),
+                _ => None,
+            };
+            v.extend(x);
+            p += i.largo.max(1);
+        }
+        v
+    }
     fn unidades(&self) -> Vec<u16> {
         self.dex.b.get(self.ini..self.ini + 2 * self.tam).unwrap_or(&[]).chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
     }
@@ -955,7 +990,7 @@ impl CodigoDex {
                         reg.remove(&i);
                         continue;
                     }
-                    let f = if f == 0 { None } else { tipo_desc(&*d.texto(f - 1)?) };
+                    let f = if f == 0 { None } else { tipo_desc(&*d.texto(f - 1)?).map(|t| match d.mapa.get() { Some(m) => m.tipo(&t), None => t }) };
                     reg.insert(i, ((d.texto(n - 1)?, d.tipo(t - 1)?, f, pc), true));
                 }
                 5 => {
@@ -1428,7 +1463,7 @@ impl Trad<'_> {
             }
             0xfa | 0xfb => {
                 let mut m = d.metodo(i.idx, false)?;
-                (m.desc, m.tipo) = d.proto(i.idx2)?.clone();
+                (m.desc, m.tipo) = d.proto(i.idx2)?;
                 self.llamada(0, m, i, res, sig)?
             }
             0xfc | 0xfd => {
@@ -1438,7 +1473,7 @@ impl Trad<'_> {
                 self.resultado(Op::Din(x), &t.ret, &v, res, sig)?
             }
             0xfe => self.emitir(Some(a), Op::ConstAsa(Constante::Asa(d.asa(i.idx)?)), &[], sig)?,
-            0xff => self.emitir(Some(a), Op::ConstAsa(Constante::TipoMetodo(d.proto(i.idx)?.0.clone())), &[], sig)?,
+            0xff => self.emitir(Some(a), Op::ConstAsa(Constante::TipoMetodo(d.proto(i.idx)?.0)), &[], sig)?,
             0x7b | 0x7d | 0x7f | 0x80 => {
                 let t = [Int, Int, Long, Long, Float, Double][i.op as usize - 0x7b].clone();
                 self.emitir(Some(a), Op::Neg(t), &[b], sig)?

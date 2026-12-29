@@ -815,7 +815,7 @@ fn de_cada(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
     fn quita_cierres(l: &mut Vec<St>, t: Var, et: Option<Eti>) {
         let mut i = 0;
         while i < l.len() {
-            let cierra = |s: &St, m: f64| matches!(s, St::Ex(Ex::Ayuda(Ay::Cierra, a)) if a[0] == Ex::Var(t) && a[1] == Ex::num(m));
+            let cierra = |s: &St, m: f64| matches!(s, St::Ex(Ex::Ayuda(Ay::Cierra, a)) if a.first() == Some(&Ex::Var(t)) && a.get(1) == Some(&Ex::num(m)));
             if let St::Intenta(a, Some((p, m)), None) = &mut l[i] && let [s, St::Lanza(Ex::Var(q))] = &m[..] && cierra(s, 1.0) && *p == Some(*q) {
                 let a = std::mem::take(a);
                 l.splice(i..=i, a);

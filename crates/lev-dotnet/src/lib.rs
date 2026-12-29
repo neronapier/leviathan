@@ -30,6 +30,7 @@ pub mod patrones;
 mod pe;
 mod proyecto;
 mod reducir;
+mod relaciones;
 mod renombrar;
 mod ssa;
 pub mod tipos;
@@ -57,6 +58,13 @@ pub fn decompilar_con_cifras(bytes: &[u8]) -> Result<(lev_comun::Salida, Cifras)
 pub fn decompilar(bytes: &[u8]) -> Result<lev_comun::Salida, String> {
     decompilar_con_cifras(bytes).map(|x| x.0)
 }
+
+/// Como [`decompilar`], con los nombres que ha puesto el usuario: identidad en el grafo → nombre. Devuelve también los que no
+/// se pueden aplicar, y por qué.
+pub fn decompilar_con(bytes: &[u8], nombres: &Pedidos) -> Result<(lev_comun::Salida, Rechazos), String> {
+    lev_comun::con_variables(nombres, |n| HILOS.ejecutar(|| proyecto::generar_con(bytes, n))?.map(|r| (r.0, r.2)))
+}
+pub use renombrar::{Pedidos, Rechazos};
 
 /// Como [`decompilar`], en el grupo de hilos desde el que se llama (sus pilas han de ser amplias).
 #[doc(hidden)]

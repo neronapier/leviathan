@@ -170,9 +170,9 @@ pub fn analizar(b: &[u8]) -> Ficha {
             }
         }
         Clase::Paquete => f.decompilable = "Se extrae y se analiza cada programa que contenga".into(),
-        Clase::Desconocido => match lev_recursos::reconocer(b) {
+        Clase::Desconocido => match lev_recursos::reconocer(b).filter(|_| !crate::identificar::parece(b).is_some_and(|x| x.2)) {
             Some(r) => (f.formato, f.tipo, f.decompilable) = (r.into(), "Recurso".into(), "No es código: se describe y se convierte a formatos abiertos".into()),
-            None => f.decompilable = "No".into(),
+            None => (f.formato, f.decompilable) = crate::identificar::parece(b).map_or((f.formato, "No".into()), |(n, porque, _)| (n.into(), format!("No: {porque}"))),
         },
     }
     f

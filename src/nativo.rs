@@ -564,8 +564,9 @@ fn para_tipar(ts: &[lev_proyecto::Tipo]) -> tipar::Tipos {
         let mut fin = 0;
         let campos = t.campos.iter().filter(|c| {
             let va = c.desp >= fin;
-            if va { fin = c.desp + c.ancho as u64 }
-            va
+            if va { fin = c.desp + c.ancho as u64 * c.elementos.max(1) as u64 }
+            // Una lista no es un valor: lo que se lee de ella se escribe por su desplazamiento.
+            va && c.elementos <= 1
         }).map(|c| {
             let w = c.ancho as u8 * 8;
             let (t, apunta) = match &c.tipo {
@@ -634,7 +635,7 @@ fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::
         if !fijos.is_empty() {
             for para in [true, false] {
                 let mut n = tipar(c, d, ts, para).unwrap_or_else(|| c.clone());
-                if fijos.iter().all(|(k, t)| fijar(&mut n, *k, t)) && let Some(x) = vale(n, true) { return Some(x) }
+                if fijos.iter().all(|(k, t)| fijar(&mut n, *k, t, ts.params.get(&(d, *k)).map(|e| &ts.estructuras[*e].nombre[..]))) && let Some(x) = vale(n, true) { return Some(x) }
             }
         }
         // Si los bucles reescritos no se dejan comprobar igual de bien, al menos los campos.
@@ -642,7 +643,7 @@ fn con_tipos(p: &Prog, c: &FuncionC, d: u64, ts: &tipar::Tipos, libres: &tipar::
     })).ok()?
 }
 /// Declara un parámetro como dice el usuario; falso si no se puede.
-fn fijar(c: &mut FuncionC, k: usize, t: &TipoC) -> bool {
+fn fijar(c: &mut FuncionC, k: usize, t: &TipoC, suya: Option<&str>) -> bool {
     let Some((n, _)) = c.params.get(k).cloned() else { return false };
     let hay = c.punteros.iter().find(|p| p.0 == n).map(|p| p.1.clone());
     match t {
@@ -650,8 +651,8 @@ fn fijar(c: &mut FuncionC, k: usize, t: &TipoC) -> bool {
         TipoC::Valor(t) => lev_nucleo::fijar::declarar(c, &n, *t),
         TipoC::Puntero => hay.is_some() || lev_nucleo::fijar::apuntar(c, &n, "void *"),
         TipoC::Elementos(t) => { let t = format!("{} *", t.nombre()); hay.as_deref().map_or_else(|| lev_nucleo::fijar::apuntar(c, &n, &t), |h| h == t) }
-        // La estructura la ponen los tipos recuperados, que ya saben que es suya.
-        TipoC::Estructura(_) => hay.is_some_and(|h| h.starts_with("struct ")),
+        // La estructura la ponen los tipos recuperados, que ya saben que es suya; salvo si la función no la mira.
+        TipoC::Estructura(_) => hay.map_or_else(|| suya.is_some_and(|s| lev_nucleo::fijar::apuntar(c, &n, &format!("{s} *"))), |h| h.starts_with("struct ")),
         TipoC::Vacio => false,
     }
 }
@@ -815,10 +816,16 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
     de_tipos.nombres.retain(|n| !propios.contains(n.1.as_str()));
     de_tipos.campos.retain(|n| !propios.contains(n.2.as_str()));
     de_tipos.apuntan.retain(|x| !fallidas.contains_key(&x.0));
+    for e in &mut de_tipos.propias {
+        if propios.contains(e.nombre.as_str()) { e.nombre = format!("estructura_u{}", e.id) }
+        for c in &mut e.campos { if propios.contains(c.nombre.as_str()) { c.nombre = format!("campo_{:x}", c.desp) } }
+    }
     previa.correccion = de_tipos.clone();
     let tipos = lev_proyecto::tipos_de(&previa);
     let mut mats = std::mem::take(&mut previa.funciones);
     drop(previa);
+    // Lo pedido que no ha podido ser: los accesos de uno y otro se contradicen.
+    let contradichas: FxHashSet<u64> = de_tipos.apuntan.iter().filter(|(d, p, a)| a.buscar(&tipos).is_some() && a.buscar(&tipos) != lev_proyecto::Ancla::Uso(*d, *p).buscar(&tipos)).map(|x| x.0).collect();
     let libres = para_tipar(&tipos);
     let mut ts = para_tipar(&tipos);
     let mut fijos: FxHashMap<u64, Fijos> = FxHashMap::default();
@@ -852,6 +859,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         let (cambia, apoyos) = (r.is_some(), [apoyo, r.as_ref().map(|r| r.3.clone())]);
         if let Some((c, i, ..)) = r { (h.proto, h.inf, h.arbol) = (c.prototipo(), i, Some(c)) }
         if !aplicados { h.inf.correcciones.push("los tipos de los parámetros que ha puesto el usuario no se aplican: con ellos el C no pasa las mismas comprobaciones".into()) }
+        if contradichas.contains(&d) { h.inf.correcciones.push("la estructura que ha puesto el usuario no se aplica: los accesos a memoria la contradicen".into()) }
         (cambia, apoyos)
     }).unzip();
     let usa_tipos = usan.contains(&true);

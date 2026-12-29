@@ -158,6 +158,26 @@ fn dentro_de_electron() {
     assert!(e.contains("04030201") && e.contains("no se decompila"), "{e}");
 }
 
+/// Paquetes hechos y probados con el propio Electron, que comprime los punteros; y sus `.jsc` sueltos.
+#[test]
+fn hechos_con_electron() {
+    let d = tempfile::tempdir().unwrap();
+    let datos = |n: &str| format!("crates/lev-jsbc/tests/datos/v8/{n}");
+    let usa = |js: &Path| salida(Command::new("timeout").args(["10", "node"]).arg(raiz(&datos("usa.js"))).arg(js));
+    let bien = usa(&raiz(&datos("modulo.js")));
+    for (v, completa) in [("e12.4", "V8 12.4.254.20"), ("e13.6", "V8 13.6.233.17"), ("e14.6", "V8 14.6.202.34"), ("e15.6", "V8 15.6.75.113")] {
+        let docs = abrir(d.path(), &format!("{v}.asar"), &lee(&datos(&format!("{v}.asar"))));
+        fuente(doc(&docs, "main.js"), "programa.js");
+        let c = doc(&docs, "cuentas.jsc");
+        assert_eq!(c.ficha.compilador, completa);
+        assert_eq!(usa(&fuente(c, "programa.js")), bien, "{v}");
+        let b = lee(&datos(&format!("{v}/clases.jsc")));
+        assert!(ficha::analizar(&b).decompilable.starts_with("Sí"), "{v}");
+        let docs = abrir(d.path(), &format!("{v}.jsc"), &b);
+        assert_eq!(node(&fuente(&docs[0], "programa.js")), node(&raiz("crates/lev-jsbc/tests/datos/js/clases.js")), "{v}");
+    }
+}
+
 /// Un `.jsc` suelto: identificar, ficha y decompilar.
 #[test]
 fn v8_suelto() {

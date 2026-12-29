@@ -20,6 +20,11 @@ pub struct Notas {
     pub sitios: BTreeMap<String, BTreeMap<String, BTreeSet<u64>>>,
     pub comentarios: BTreeMap<String, String>,
 }
+impl Notas {
+    pub fn vacias(&self) -> bool {
+        self.simbolos.is_empty() && self.locales.is_empty() && self.comentarios.is_empty()
+    }
+}
 pub fn clave(d: u64) -> String {
     format!("0x{d:x}")
 }
@@ -32,8 +37,8 @@ pub struct Vista {
     /// Nombres ya corregidos que el C aún no lleva: se está repitiendo.
     adelantados: BTreeMap<u64, String>,
     pub por_dir: HashMap<u64, usize>,
-    /// Funciones que llaman a cada función.
-    pub llamadores: Vec<Vec<usize>>,
+    /// En un proyecto, el nodo del grafo de cada uno de sus programas.
+    pub programas: Vec<u32>,
     /// Importaciones, cadenas y secciones, listas para mostrar.
     pub importaciones: Vec<Simbolo>,
     pub cadenas: Vec<Simbolo>,
@@ -69,6 +74,8 @@ pub enum Objetivo {
     Tipo(String),
     /// Tipo y desplazamiento.
     Campo(String, u64),
+    /// De un programa que no es nativo: la carpeta de su documento, su identidad y qué es, dicho para leerlo.
+    Gestionado { dir: PathBuf, id: String, que: String },
 }
 
 /// Vacío también vale: restaura el original.
@@ -125,16 +132,21 @@ fn situar(notas: &Notas, por_dir: &HashMap<u64, usize>, p: &Programa) -> BTreeMa
     }).collect()
 }
 
+/// Lo que se lee de un archivo para mostrarlo.
+const MAXIMO: u64 = 32 << 20;
 /// Contenido de un archivo recuperado, o qué es si no es texto.
 pub fn leer_texto(p: &Path) -> String {
-    let b = match std::fs::read(p) {
-        Ok(b) => b,
+    use std::io::Read;
+    let mut b = vec![];
+    let n = match std::fs::File::open(p).and_then(|f| { let n = f.metadata()?.len(); f.take(MAXIMO).read_to_end(&mut b)?; Ok(n) }) {
+        Ok(n) => n,
         Err(e) => return format!("No se pudo leer el archivo: {e}"),
     };
     if b[..b.len().min(4096)].contains(&0) {
-        return format!("Archivo binario de {} bytes: {}", b.len(), lev_recursos::reconocer(&b).unwrap_or("formato no reconocido"));
+        return format!("Archivo binario de {n} bytes: {}", lev_recursos::reconocer(&b).unwrap_or("formato no reconocido"));
     }
-    String::from_utf8_lossy(&b).into_owned()
+    let t = String::from_utf8_lossy(&b).into_owned();
+    if n > MAXIMO { format!("{t}\n… se muestran los primeros {} MB de {}; el archivo entero está en {}", MAXIMO >> 20, n >> 20, p.display()) } else { t }
 }
 
 fn listar(d: &Path, v: &mut Vec<PathBuf>) {
@@ -150,21 +162,12 @@ fn listar(d: &Path, v: &mut Vec<PathBuf>) {
 impl Vista {
     pub fn nueva(doc: Documento) -> Self {
         let notas = std::fs::read(doc.dir.join("anotaciones.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let (mut por_dir, mut llamadores, mut archivos) = (HashMap::new(), vec![], vec![]);
+        let (mut por_dir, mut programas, mut archivos) = (HashMap::new(), vec![], vec![]);
         let (mut importaciones, mut cadenas, mut secciones) = (vec![], vec![], vec![]);
         match &doc.contenido {
             Contenido::Nativo { programa, .. } => {
                 (importaciones, secciones) = (simbolos_importados(programa), regiones(programa));
                 por_dir = programa.funciones.iter().enumerate().map(|(i, f)| (f.dir, i)).collect();
-                llamadores = vec![vec![]; programa.funciones.len()];
-                for (i, f) in programa.funciones.iter().enumerate() {
-                    for r in f.refs.iter().filter(|r| r.clase == "funcion") {
-                        if let Some(&j) = por_dir.get(&r.dir) {
-                            let l: &mut Vec<usize> = &mut llamadores[j];
-                            l.push(i);
-                        }
-                    }
-                }
                 cadenas = textos(programa, &por_dir);
             }
             Contenido::Fuentes(_) => {
@@ -172,7 +175,10 @@ impl Vista {
                 archivos.sort();
             }
             Contenido::Recursos(v) => archivos = v.iter().map(|r| doc.dir.join(&r.ruta)).collect(),
-            Contenido::Proyecto { proyecto, .. } => archivos = proyecto.archivos.iter().map(|a| doc.dir.join(&a.ruta)).collect(),
+            Contenido::Proyecto { proyecto, grafo, .. } => {
+                archivos = proyecto.archivos.iter().map(|a| doc.dir.join(&a.ruta)).collect();
+                programas = grafo.programas().collect();
+            }
             Contenido::Fallo(_) => {}
         }
         let modulos = match &doc.contenido {
@@ -183,7 +189,7 @@ impl Vista {
             _ => vec![],
         };
         let locales = match &doc.contenido { Contenido::Nativo { programa, .. } => situar(&notas, &por_dir, programa), _ => BTreeMap::new() };
-        Self { doc, notas, locales, adelantados: BTreeMap::new(), por_dir, llamadores, importaciones, cadenas, secciones, archivos, modulos }
+        Self { doc, notas, locales, adelantados: BTreeMap::new(), por_dir, programas, importaciones, cadenas, secciones, archivos, modulos }
     }
 
     pub fn programa(&self) -> Option<&Programa> {
@@ -195,6 +201,14 @@ impl Vista {
     pub fn proyecto(&self) -> Option<&Proyecto> {
         match &self.doc.contenido {
             Contenido::Proyecto { proyecto, .. } => Some(proyecto),
+            _ => None,
+        }
+    }
+    /// Lo que se exporta como carpeta, y con qué nombre: el proyecto o el código de un programa que no es nativo.
+    pub fn carpeta_exportable(&self) -> Option<(PathBuf, String)> {
+        match &self.doc.contenido {
+            Contenido::Proyecto { .. } => Some((self.doc.dir.clone(), "proyecto".into())),
+            Contenido::Fuentes(_) => Some((self.doc.dir.join("fuentes"), self.doc.nombre.chars().map(|c| if c.is_alphanumeric() || "-_ .".contains(c) { c } else { '_' }).take(60).collect::<String>() + "-fuentes")),
             _ => None,
         }
     }
@@ -257,7 +271,7 @@ impl Vista {
         self.puesto(f.dir).cloned().unwrap_or_else(|| f.nombre.clone())
     }
     /// Nombre que le ha dado el analista y que el C no lleva.
-    fn puesto(&self, d: u64) -> Option<&String> {
+    pub(super) fn puesto(&self, d: u64) -> Option<&String> {
         self.adelantados.get(&d).or_else(|| self.notas.simbolos.get(&clave(d)))
     }
     pub fn adelantados(&self) -> impl Iterator<Item = (&u64, &String)> {
@@ -366,7 +380,7 @@ impl Vista {
                 self.fijar_locales(*f, n);
                 (self.notas.locales.entry(clave(*f)).or_default(), n.clone())
             }
-            Objetivo::Tipo(_) | Objetivo::Campo(..) => return Err("Los tipos se corrigen en el programa, no como anotación.".into()),
+            Objetivo::Tipo(_) | Objetivo::Campo(..) | Objetivo::Gestionado { .. } => return Err("Los tipos se corrigen en el programa, no como anotación.".into()),
         };
         if nuevo.is_empty() {
             mapa.remove(&k);
@@ -411,6 +425,27 @@ impl Vista {
     fn guardar(&self) -> Result<(), String> {
         let r = serde_json::to_vec_pretty(&self.notas).map_err(anyhow::Error::from);
         r.and_then(|b| Ok(std::fs::write(self.doc.dir.join("anotaciones.json"), b)?)).map_err(|e| format!("No se pudo guardar la anotación: {e}"))
+    }
+
+    /// Función o archivo, línea y texto de cada sitio en que aparece, sin distinguir mayúsculas.
+    pub fn buscar(&self, texto: &str, tope: usize) -> Vec<(usize, usize, String)> {
+        let b = texto.to_lowercase();
+        let mut r = vec![];
+        for i in 0..self.programa().map_or(self.archivos.len(), |p| p.funciones.len()) {
+            let ls = if self.programa().is_some() {
+                self.abrir(i).lineas
+            } else if let Some(d) = self.describir(i) {
+                d
+            } else {
+                if self.imagen(i).is_some() { continue }
+                leer_texto(&self.archivos[i]).lines().map(String::from).collect()
+            };
+            for (k, l) in ls.iter().enumerate().filter(|(_, l)| l.to_lowercase().contains(&b)) {
+                if r.len() == tope { return r }
+                r.push((i, k, l.trim().chars().take(200).collect()));
+            }
+        }
+        r
     }
 
     /// Código completo con los nombres del analista.

@@ -2,7 +2,8 @@
 //! izquierda, desensamblado al centro, código decompilado a la derecha y detalle abajo.
 mod codigo;
 mod correcciones;
-mod datos;
+pub(crate) mod datos;
+mod grafo;
 mod paneles;
 pub mod tema;
 pub use codigo::reservada;
@@ -30,6 +31,19 @@ enum Lista {
     Cadenas,
     Secciones,
 }
+/// Un sitio al que se puede volver.
+#[derive(Clone, PartialEq)]
+struct Lugar {
+    doc: usize,
+    donde: Donde,
+    /// Id del objeto cuyas referencias se miraban, si no es el del sitio.
+    foco: Option<String>,
+}
+#[derive(Clone, PartialEq)]
+enum Donde {
+    Funcion(usize),
+    Archivo(usize, Option<usize>),
+}
 #[derive(PartialEq, Clone, Copy)]
 enum Detalle {
     Evidencia,
@@ -42,14 +56,19 @@ enum Dialogo {
     Renombrar { objetivo: Objetivo, texto: String, error: Option<String> },
     Firma { dir: u64, texto: String, error: Option<String> },
     Comentar { dir: u64, texto: String, error: Option<String> },
+    Dato { dir: u64, texto: String, error: Option<String> },
+    /// `antes`: la que se cambia, si ya existía.
+    Estructura { antes: Option<String>, texto: String, error: Option<String> },
     Bruto { ruta: PathBuf, maquina: Maquina, base: String, error: Option<String> },
     Atajos,
 }
 enum Aviso {
     Abrir(PathBuf),
     AbrirBruto(PathBuf),
-    Exportar(PathBuf),
-    ExportarProyecto(PathBuf),
+    /// Qué documento, por su carpeta, y adónde: mientras se elegía el sitio se pudo pasar a otro.
+    Exportar(PathBuf, PathBuf),
+    ExportarCarpeta(PathBuf, PathBuf),
+    ExportarGrafo(PathBuf),
     Listo(correcciones::Origen, Result<Abierto>),
 }
 struct Tarea {
@@ -83,8 +102,11 @@ pub struct App {
     filtrados: ((usize, usize, String), Vec<usize>),
     /// Imagen del recurso abierto, ya en la tarjeta gráfica; `None` si no se puede dibujar.
     dibujo: (PathBuf, Option<egui::TextureHandle>),
-    historial: Vec<(usize, usize)>,
+    historial: Vec<Lugar>,
     pos: usize,
+    mapa: grafo::Mapa,
+    /// Se ve el grafo en lugar del desensamblado.
+    en_grafo: bool,
     lista: Lista,
     detalle: Detalle,
     filtro: String,
@@ -98,12 +120,35 @@ pub struct App {
     error: Option<String>,
     /// Programas a la espera de que termine el análisis actual.
     cola: Vec<(PathBuf, Option<Bruto>, Option<u64>)>,
+    /// Los nombres que se están poniendo en programas que no son nativos.
+    puestos: Vec<correcciones::Puesto>,
+    elegir_ruta: ElegirRuta,
+    /// Lo último fue una tecla, no el ratón.
+    teclado: bool,
     /// Por la carpeta de cada documento.
     origenes: std::collections::HashMap<PathBuf, correcciones::Origen>,
     tx: Sender<Aviso>,
     rx: Receiver<Aviso>,
     base: PathBuf,
     pref: Preferencias,
+}
+
+/// Una ruta que hay que preguntar. Las que se escriben llevan el nombre propuesto.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pedido { Abrir, AbrirBruto, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String) }
+type ElegirRuta = std::sync::Arc<dyn Fn(Pedido) -> Option<PathBuf> + Send + Sync>;
+/// El diálogo del sistema.
+fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
+    let d = |t: &str| rfd::FileDialog::new().set_title(t);
+    match p {
+        Pedido::Abrir => d("Abrir programa").pick_file(),
+        Pedido::AbrirBruto => d("Abrir código máquina sin formato").pick_file(),
+        Pedido::AbrirCarpeta => d("Abrir la carpeta de un programa o un juego").pick_folder(),
+        Pedido::CarpetaDestino => d("Carpeta donde exportar el código").pick_folder(),
+        Pedido::Programa(n) => crate::exportar::FORMATOS.iter().fold(d("Exportar programa").set_file_name(n).add_filter("Código C", &["c"]), |d, (e, t)| d.add_filter(*t, &[*e])).save_file(),
+        // El último es el del nombre propuesto: va el primero.
+        Pedido::Grafo(n) => lev_comun::grafo::Formato::TODOS.iter().rev().fold(d("Exportar grafo").set_file_name(n), |d, f| d.add_filter(f.descripcion(), &[f.extension()])).save_file(),
+    }
 }
 
 pub fn abrir(archivo: Option<PathBuf>) -> Result<()> {
@@ -128,7 +173,11 @@ pub fn abrir(archivo: Option<PathBuf>) -> Result<()> {
 }
 
 /// Copia una carpeta dentro de otra, con un nombre que no exista: nunca escribe sobre lo que ya hay.
-fn copiar_nueva(de: &Path, en: &Path) -> std::io::Result<PathBuf> {
+/// Cuántos programas hay, sin contar el proyecto que los reúne.
+fn programas(docs: &[crate::analisis::Documento]) -> String {
+    match docs.iter().filter(|d| !matches!(d.contenido, Contenido::Proyecto { .. })).count() { 1 => "1 programa".into(), n => format!("{n} programas") }
+}
+pub(crate) fn copiar_nueva(de: &Path, en: &Path, nombre: &str) -> std::io::Result<PathBuf> {
     fn copia(de: &Path, a: &Path) -> std::io::Result<()> {
         std::fs::create_dir(a)?;
         for e in std::fs::read_dir(de)? {
@@ -138,7 +187,7 @@ fn copiar_nueva(de: &Path, en: &Path) -> std::io::Result<PathBuf> {
         }
         Ok(())
     }
-    let d = std::iter::once("proyecto".to_string()).chain((2..).map(|k| format!("proyecto_{k}"))).map(|n| en.join(n)).find(|d| !d.exists()).unwrap_or_else(|| en.join("proyecto"));
+    let d = std::iter::once(nombre.to_string()).chain((2..).map(|k| format!("{nombre}_{k}"))).map(|n| en.join(n)).find(|d| !d.exists()).unwrap_or_else(|| en.join(nombre));
     copia(de, &d)?;
     Ok(d)
 }
@@ -165,10 +214,37 @@ impl App {
         let (tx, rx) = channel();
         let pref = std::fs::read(base.join("preferencias.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         Self {
-            vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
-            ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
+            puestos: vec![], teclado: false, elegir_ruta: std::sync::Arc::new(dialogo_del_sistema), vistas: vec![], doc: 0, funcion: None, archivo: None, abierta: None, linea: None, instr: None, palabra: None, ir_linea: None, ir_instr: None,
+            ir_lista: false, filtrados: Default::default(), dibujo: Default::default(), historial: vec![], pos: 0, mapa: Default::default(), en_grafo: false, lista: Lista::Funciones, detalle: Detalle::Evidencia, filtro: String::new(), nivel: None, enfocar: None,
             busqueda: String::new(), hallazgos: None, consola: vec![], dialogo: None, tarea: None, error: None, cola: vec![], origenes: Default::default(), tx, rx, base, pref,
         }
+    }
+    /// De las posiciones del dibujo del grafo a las de la ventana.
+    pub fn escena(&self) -> egui::emath::TSTransform {
+        self.mapa.escala
+    }
+    /// Elige un nombre donde primero aparece en el código que se ve, como al pulsar en él.
+    pub fn elegir(&mut self, w: &str) {
+        let Some(i) = self.abierta.as_ref().and_then(|a| a.lineas.iter().position(|l| l.split(|c: char| !codigo::es_ident(c)).any(|x| x == w))) else { return };
+        self.marcar_linea(i);
+        (self.palabra, self.ir_linea) = (Some(w.into()), Some(i));
+        self.seguir();
+    }
+    /// La línea elegida, el nombre elegido en ella y el archivo que se ve.
+    pub fn elegido(&self) -> (String, Option<String>, Option<PathBuf>) {
+        let l = self.linea.and_then(|i| self.abierta.as_ref()?.lineas.get(i).cloned()).unwrap_or_default();
+        (l, self.palabra.clone(), self.archivo.and_then(|k| self.vista()?.archivos.get(k).cloned()))
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    /// Cómo se llama el programa que se ve.
+    pub fn documento(&self) -> Option<String> {
+        Some(self.vista()?.doc.nombre.clone())
+    }
+    /// Cuántos archivos tiene el programa que se ve.
+    pub fn archivos(&self) -> usize {
+        self.vista().map_or(0, |v| v.archivos.len())
     }
     pub fn ocupada(&self) -> bool {
         self.tarea.is_some()
@@ -207,7 +283,7 @@ impl App {
                 // De una carpeta basta con saber si es la misma: leerla entera costaría lo que el análisis.
                 Ok(sha256(std::path::absolute(&ruta).unwrap_or(ruta.clone()).as_os_str().as_encoded_bytes()))
             } else {
-                std::fs::read(&ruta).map(|b| sha256(&b)).map_err(anyhow::Error::from)
+                persistencia::huella(&ruta)
             };
             let mut salida = PathBuf::new();
             let r = huella.and_then(|h| {
@@ -227,19 +303,17 @@ impl App {
             match a {
                 Aviso::Abrir(p) => self.analizar(p, ctx),
                 Aviso::AbrirBruto(ruta) => self.preguntar_bruto(ruta),
-                Aviso::Exportar(p) => {
-                    let Some(v) = self.vista() else { continue };
-                    match std::fs::write(&p, v.exportar_como(p.extension().and_then(|e| e.to_str()).unwrap_or("c"))) {
-                        Ok(()) => self.consola.push((false, format!("Exportado a {}", p.display()))),
-                        Err(e) => self.error = Some(format!("No se pudo exportar a {}: {e}", p.display())),
-                    }
+                Aviso::Exportar(de, p) => {
+                    let r = self.de_carpeta(&de).and_then(|v| persistencia::escribir_entero(&p, v.exportar_como(p.extension().and_then(|e| e.to_str()).unwrap_or("c")).as_bytes()).map_err(|e| format!("{e:#}")));
+                    self.exportado("", &p.clone(), r.map(|()| p));
                 }
-                Aviso::ExportarProyecto(p) => {
-                    let Some(v) = self.vista().filter(|v| v.proyecto().is_some()) else { continue };
-                    match copiar_nueva(&v.doc.dir, &p) {
-                        Ok(d) => self.consola.push((false, format!("Proyecto exportado a {}", d.display()))),
-                        Err(e) => self.error = Some(format!("No se pudo exportar a {}: {e}", p.display())),
-                    }
+                Aviso::ExportarCarpeta(de, p) => {
+                    let r = self.de_carpeta(&de).and_then(|v| v.carpeta_exportable().ok_or_else(|| "no tiene código que exportar".into())).and_then(|(de, nombre)| copiar_nueva(&de, &p, &nombre).map_err(|e| e.to_string()));
+                    self.exportado("", &p, r);
+                }
+                Aviso::ExportarGrafo(p) => {
+                    let r = self.exportar_grafo(&p);
+                    self.exportado("el grafo ", &p.clone(), r.map(|()| p));
                 }
                 Aviso::Listo(origen, r) => {
                     let Some(tarea) = self.tarea.take() else { continue };
@@ -247,13 +321,16 @@ impl App {
                     match r {
                         Ok(Abierto { docs, guardado, calculadas, avisos, .. }) => {
                             self.consola.push((false, match (tarea.correccion, guardado) {
+                                (Some(_), _) if !docs.iter().any(|d| matches!(d.contenido, Contenido::Nativo { .. })) => format!("Programa vuelto a escribir en {t:.1} s"),
                                 (Some(_), _) => format!("Corrección aplicada en {t:.1} s: {calculadas} funciones calculadas de nuevo"),
-                                (None, true) => format!("Análisis guardado, reabierto en {t:.1} s: {} programa(s)", docs.len()),
-                                _ => format!("Análisis terminado en {t:.1} s: {} programa(s)", docs.len()),
+                                (None, true) => format!("Análisis guardado, reabierto en {t:.1} s: {}", programas(&docs)),
+                                _ => format!("Análisis terminado en {t:.1} s: {}", programas(&docs)),
                             }));
                             self.consola.extend(avisos.into_iter().map(|a| (true, a)));
                             self.recordar(&origen.ruta);
                             let sitio = tarea.correccion.and_then(|_| self.sitio());
+                            let foco = self.mapa.foco.take().map(|f| f.id);
+                            self.mapa.olvidar();
                             let sigue = self.cola.iter().any(|x| x.2.is_some());
                             let mut primero = None;
                             for d in docs {
@@ -263,6 +340,7 @@ impl App {
                                     Some(j) => {
                                         let mut n = Vista::nueva(d);
                                         correcciones::heredar(&mut n, &self.vistas[j], sigue);
+                                        self.recolocar(j, &n.archivos);
                                         self.vistas[j] = n;
                                         primero.get_or_insert(j);
                                     }
@@ -274,14 +352,21 @@ impl App {
                             }
                             if let (Some(s), Some(de)) = (sitio, tarea.correccion) {
                                 self.volver(s);
+                                if let Some(id) = foco { self.recuperar_foco(&id) }
                                 self.contar(de);
+                                if !sigue { self.nombres_puestos(ctx) }
                             } else if let Some(i) = primero {
                                 self.elegir_doc(i);
                             }
                         }
-                        Err(_) if cancelado => self.consola.push((false, format!("Análisis de {} cancelado", tarea.nombre))),
+                        Err(_) if cancelado => {
+                            if tarea.correccion.is_some() { self.quitar_puestos() }
+                            self.consola.push((false, format!("Análisis de {} cancelado", tarea.nombre)));
+                        }
                         Err(e) => {
-                            let m = format!("No se pudo analizar {}: {e:#}", tarea.nombre);
+                            if tarea.correccion.is_some() { self.quitar_puestos() }
+                            let e = format!("{e:#}");
+                            let m = format!("No se pudo abrir {}: {}.", tarea.nombre, e.strip_prefix(&format!("{}: ", tarea.nombre)).unwrap_or(&e));
                             self.consola.push((true, m.clone()));
                             self.error = Some(m);
                         }
@@ -313,9 +398,8 @@ impl App {
     fn elegir_doc(&mut self, i: usize) {
         self.doc = i;
         (self.funcion, self.archivo, self.abierta, self.linea, self.instr, self.palabra) = (None, None, None, None, None, None);
-        (self.hallazgos, self.nivel) = (None, None);
-        self.filtro.clear();
         self.lista = Lista::Funciones;
+        self.soltar();
         let Some(v) = self.vista() else { return };
         if let Some(p) = v.programa() {
             let ini = ["main", "WinMain", "_main", "entry", "_start"].iter().find_map(|n| p.funciones.iter().position(|f| f.nombre == *n));
@@ -330,19 +414,72 @@ impl App {
         } else if !v.archivos.is_empty() {
             let sirve = |a: &PathBuf| !a.to_string_lossy().contains("AssemblyInfo") && !a.to_string_lossy().contains("META-INF");
             // Un juego trae también imágenes y binarios: se empieza por su código.
-            let k = v.archivos.iter().position(|a| paneles::es_codigo(a) && sirve(a)).or_else(|| v.archivos.iter().position(sirve)).unwrap_or(0);
+            let cabecera = |a: &PathBuf| a.extension().is_some_and(|e| e == "h");
+            let k = v.archivos.iter().position(|a| paneles::es_codigo(a) && sirve(a) && !cabecera(a)).or_else(|| v.archivos.iter().position(|a| paneles::es_codigo(a) && sirve(a))).or_else(|| v.archivos.iter().position(sirve)).unwrap_or(0);
             self.abrir_archivo(k);
         }
     }
 
+    /// Al cambiar de documento, lo que se buscaba en el otro ya no vale.
+    fn soltar(&mut self) {
+        (self.hallazgos, self.nivel, self.mapa.foco) = (None, None, None);
+        self.filtro.clear();
+        self.mapa.olvidar();
+    }
+    /// Dónde se está, para poder volver.
+    fn lugar(&self) -> Option<Lugar> {
+        let donde = match (self.funcion, self.archivo) {
+            (Some(f), _) => Donde::Funcion(f),
+            (_, Some(k)) => Donde::Archivo(k, self.linea),
+            _ => return None,
+        };
+        Some(Lugar { doc: self.doc, donde, foco: self.mapa.foco.as_ref().map(|f| f.id.clone()) })
+    }
+    fn apuntar(&mut self, l: Lugar) {
+        if let Some(x) = self.historial.get_mut(self.pos) {
+            if *x == l { return }
+            // Al ir a otro sitio, lo que falló en el anterior ya no dice nada.
+            if x.doc != l.doc || x.donde != l.donde { self.error = None }
+            // El mismo sitio, con más detalle: no es un paso más.
+            if x.doc == l.doc && x.donde == l.donde && x.foco.is_none() { *x = l; return }
+        }
+        self.historial.truncate(self.pos + 1);
+        self.historial.push(l);
+        self.pos = self.historial.len() - 1;
+    }
+    /// Abre un sitio sin tocar el historial.
+    fn llegar(&mut self, l: Lugar) {
+        if l.doc >= self.vistas.len() { return }
+        if l.doc != self.doc {
+            self.doc = l.doc;
+            self.lista = Lista::Funciones;
+            self.soltar();
+        }
+        match l.donde {
+            Donde::Funcion(f) => {
+                if self.funcion == Some(f) && self.archivo.is_none() { self.ir_lista = true } else { self.mostrar(l.doc, f) }
+            }
+            Donde::Archivo(k, linea) => {
+                self.funcion = None;
+                self.abrir_archivo(k);
+                if let Some(i) = linea {
+                    self.marcar_linea(i);
+                    self.ir_linea = Some(i);
+                }
+            }
+        }
+        match l.foco { Some(id) => self.recuperar_foco(&id), None => self.seguir() }
+    }
     /// Abre una función y la añade al historial.
     fn ir_a(&mut self, doc: usize, f: usize) {
-        if self.historial.get(self.pos) != Some(&(doc, f)) {
-            self.historial.truncate(self.pos + 1);
-            self.historial.push((doc, f));
-            self.pos = self.historial.len() - 1;
-        }
+        self.apuntar(Lugar { doc, donde: Donde::Funcion(f), foco: None });
         self.mostrar(doc, f);
+        self.seguir();
+    }
+    /// Abre un archivo y lo añade al historial.
+    fn ir_a_archivo(&mut self, k: usize) {
+        self.apuntar(Lugar { doc: self.doc, donde: Donde::Archivo(k, None), foco: None });
+        self.abrir_archivo(k);
     }
     fn mostrar(&mut self, doc: usize, f: usize) {
         self.doc = doc;
@@ -355,9 +492,9 @@ impl App {
         self.abierta = self.funcion.and_then(|f| self.vista().map(|v| Rc::new(v.abrir(f))));
     }
     fn mover_historial(&mut self, paso: isize) {
-        if let Some(&(d, f)) = self.pos.checked_add_signed(paso).and_then(|p| self.historial.get(p)) {
+        if let Some(l) = self.pos.checked_add_signed(paso).and_then(|p| self.historial.get(p)).cloned() {
             self.pos = self.pos.saturating_add_signed(paso);
-            self.mostrar(d, f);
+            self.llegar(l);
         }
     }
     fn abrir_archivo(&mut self, k: usize) {
@@ -369,6 +506,7 @@ impl App {
         (self.linea, self.palabra, self.ir_linea) = (None, None, Some(0));
         let dirs = vec![vec![]; lineas.len()];
         self.abierta = Some(Rc::new(Abierta::nueva(lineas, dirs)));
+        self.seguir();
     }
 
     /// Va a una dirección (0x...) o a un símbolo por su nombre.
@@ -414,86 +552,63 @@ impl App {
     }
 
     fn buscar(&mut self) {
-        let b = self.busqueda.to_lowercase();
-        let Some(v) = self.vista().filter(|_| !b.is_empty()) else {
-            self.hallazgos = None;
-            return;
-        };
-        let mut r = vec![];
-        let n = v.programa().map_or(v.archivos.len(), |p| p.funciones.len());
-        'fuera: for i in 0..n {
-            let ls = if v.programa().is_some() {
-                v.abrir(i).lineas
-            } else if let Some(d) = v.describir(i) {
-                d
-            } else {
-                if v.imagen(i).is_some() { continue }
-                datos::leer_texto(&v.archivos[i]).lines().map(String::from).collect()
-            };
-            for (k, l) in ls.iter().enumerate().filter(|(_, l)| l.to_lowercase().contains(&b)) {
-                r.push((i, k, l.trim().chars().take(200).collect()));
-                if r.len() == 1000 {
-                    break 'fuera;
-                }
-            }
-        }
-        self.hallazgos = Some(r);
+        self.hallazgos = self.vista().filter(|_| !self.busqueda.is_empty()).map(|v| v.buscar(&self.busqueda, 1000));
     }
 
-    fn pedir_archivo(&self, ctx: &egui::Context) {
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+    /// Pregunta una ruta sin parar la ventana. Lo que se hace con ella llega después, como cualquier otro aviso.
+    fn pedir_ruta(&self, ctx: &egui::Context, p: Pedido, aviso: impl FnOnce(PathBuf) -> Aviso + Send + 'static) {
+        let (tx, ctx, elegir) = (self.tx.clone(), ctx.clone(), self.elegir_ruta.clone());
         std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().set_title("Abrir programa").pick_file() {
-                let _ = tx.send(Aviso::Abrir(p));
+            if let Some(p) = elegir(p) {
+                let _ = tx.send(aviso(p));
                 ctx.request_repaint();
             }
         });
+    }
+    /// Quién elige las rutas, en lugar del diálogo del sistema.
+    pub fn con_rutas(mut self, f: impl Fn(Pedido) -> Option<PathBuf> + Send + Sync + 'static) -> App {
+        self.elegir_ruta = std::sync::Arc::new(f);
+        self
+    }
+    fn de_carpeta(&self, dir: &Path) -> Result<&Vista, String> {
+        self.vistas.iter().find(|v| v.doc.dir == dir).ok_or_else(|| "el programa ya se había cerrado".into())
+    }
+    /// Dice cómo acabó una exportación, donde se vea.
+    fn exportado(&mut self, que: &str, a: &Path, r: Result<PathBuf, String>) {
+        match r {
+            Ok(d) => {
+                self.consola.push((false, format!("Se ha exportado {que}a {}", d.display())));
+                (self.detalle, self.error) = (Detalle::Consola, None);
+            }
+            Err(e) => self.error = Some(format!("No se pudo exportar {que}a {}: {e}", a.display())),
+        }
+    }
+    fn pedir_archivo(&self, ctx: &egui::Context) {
+        self.pedir_ruta(ctx, Pedido::Abrir, Aviso::Abrir);
     }
     /// Pregunta qué procesador es y dónde se carga.
     pub fn preguntar_bruto(&mut self, ruta: PathBuf) {
         self.preguntar(Dialogo::Bruto { ruta, maquina: Maquina::X86_64, base: "0x0".into(), error: None });
     }
     fn pedir_bruto(&self, ctx: &egui::Context) {
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().set_title("Abrir código máquina sin formato").pick_file() {
-                let _ = tx.send(Aviso::AbrirBruto(p));
-                ctx.request_repaint();
-            }
-        });
+        self.pedir_ruta(ctx, Pedido::AbrirBruto, Aviso::AbrirBruto);
     }
     fn pedir_carpeta(&self, ctx: &egui::Context) {
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            if let Some(p) = rfd::FileDialog::new().set_title("Abrir la carpeta de un programa o un juego").pick_folder() {
-                let _ = tx.send(Aviso::Abrir(p));
-                ctx.request_repaint();
-            }
-        });
+        self.pedir_ruta(ctx, Pedido::AbrirCarpeta, Aviso::Abrir);
     }
     fn pedir_exportar(&self, ctx: &egui::Context) {
-        if self.vista().is_some_and(|v| v.proyecto().is_some()) {
-            let (tx, ctx) = (self.tx.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                if let Some(p) = rfd::FileDialog::new().set_title("Carpeta donde exportar el proyecto").pick_folder() {
-                    let _ = tx.send(Aviso::ExportarProyecto(p));
-                    ctx.request_repaint();
-                }
-            });
-            return;
-        }
-        let Some(v) = self.vista().filter(|v| v.programa().is_some()) else { return };
-        let (tx, ctx, n) = (self.tx.clone(), ctx.clone(), format!("{}.c", v.doc.nombre));
-        std::thread::spawn(move || {
-            let d = rfd::FileDialog::new().set_title("Exportar programa").set_file_name(n).add_filter("Código C", &["c"]);
-            if let Some(p) = crate::exportar::FORMATOS.iter().fold(d, |d, (e, t)| d.add_filter(*t, &[*e])).save_file() {
-                let _ = tx.send(Aviso::Exportar(p));
-                ctx.request_repaint();
-            }
-        });
+        let Some(v) = self.vista() else { return };
+        let de = v.doc.dir.clone();
+        if v.carpeta_exportable().is_some() { return self.pedir_ruta(ctx, Pedido::CarpetaDestino, |p| Aviso::ExportarCarpeta(de, p)) }
+        if v.programa().is_some() { self.pedir_ruta(ctx, Pedido::Programa(format!("{}.c", v.doc.nombre)), |p| Aviso::Exportar(de, p)) }
+    }
+    fn pedir_exportar_grafo(&self, ctx: &egui::Context) {
+        let Some(v) = self.vista() else { return };
+        self.pedir_ruta(ctx, Pedido::Grafo(format!("{}.graphml", v.doc.nombre)), Aviso::ExportarGrafo);
     }
 
     fn pedir_renombrar(&mut self) {
+        if self.archivo.is_some() { return self.pedir_nombre_gestionado() }
         let (Some(f), Some(v)) = (self.funcion, self.vista()) else { return };
         let w = self.palabra.clone().unwrap_or_else(|| v.programa().map_or(String::new(), |p| v.nombre(&p.funciones[f])));
         match v.objetivo(f, &w) {
@@ -521,7 +636,8 @@ impl App {
             (self.detalle, self.enfocar) = (Detalle::Buscar, Some("buscar"));
         }
         if k(M::COMMAND, Key::F) {
-            self.enfocar = Some("filtro");
+            // Con un solo archivo no hay lista que filtrar: se busca en él.
+            if self.vista().is_some_and(|v| v.programa().is_none() && v.archivos.len() < 2) { (self.detalle, self.enfocar) = (Detalle::Buscar, Some("buscar")) } else { self.enfocar = Some("filtro") }
         }
         if k(M::COMMAND, Key::O) {
             self.pedir_archivo(ctx);
@@ -535,11 +651,25 @@ impl App {
         if k(M::ALT, Key::ArrowRight) {
             self.mover_historial(1);
         }
+        if k(M::COMMAND, Key::W) { self.cerrar() }
+        if k(M::NONE, Key::F1) { self.dialogo = Some(Dialogo::Atajos) }
+        let nativo = self.vista().is_some_and(|v| v.programa().is_some());
+        for (t, d) in [(Key::Num1, Detalle::Evidencia), (Key::Num2, Detalle::Referencias), (Key::Num3, Detalle::Buscar), (Key::Num4, Detalle::Consola)] {
+            if k(M::COMMAND, t) {
+                self.detalle = d;
+                if d == Detalle::Buscar { self.enfocar = Some("buscar") }
+            }
+        }
+        for (t, paso) in [(Key::PageDown, 1), (Key::PageUp, -1)] {
+            if k(M::COMMAND, t) && let Some(i) = self.doc.checked_add_signed(paso).filter(|i| *i < self.vistas.len()) { self.elegir_doc(i) }
+        }
         // Las teclas sueltas no deben actuar mientras se escribe.
         if ctx.text_edit_focused() {
             return;
         }
-        if k(M::NONE, Key::G) {
+        let suelto = ctx.memory(|m| m.focused().is_none());
+        if suelto && self.tarea.is_some() && k(M::NONE, Key::Escape) { self.cancelar() }
+        if k(M::NONE, Key::G) && (nativo || self.hay_grafo()) {
             self.preguntar(Dialogo::IrA(String::new()));
         }
         if k(M::NONE, Key::L) {
@@ -548,26 +678,47 @@ impl App {
         if k(M::NONE, Key::Y) {
             self.pedir_firma();
         }
+        if k(M::NONE, Key::X) {
+            self.ver_referencias();
+        }
+        if k(M::NONE, Key::T) {
+            self.pedir_estructura();
+        }
+        // Con el foco del teclado en un control, el espacio lo pulsa.
+        if ctx.memory(|m| m.focused().is_none()) && self.hay_grafo() && k(M::NONE, Key::Space) {
+            self.en_grafo ^= true;
+        }
         if k(M::NONE, Key::Semicolon) {
             self.pedir_comentario();
         }
         for (t, paso) in [(Key::ArrowDown, 1), (Key::ArrowUp, -1)] {
             if k(M::COMMAND, t) {
+                if let Some(n) = self.archivo {
+                    if let Some(n) = n.checked_add_signed(paso).filter(|n| self.vista().is_some_and(|v| *n < v.archivos.len())) {
+                        self.ir_a_archivo(n);
+                        self.ir_lista = true;
+                    }
+                    continue;
+                }
                 let v = self.visibles();
                 let i = self.funcion.and_then(|f| v.iter().position(|x| *x == f));
                 if let Some(&f) = i.and_then(|i| i.checked_add_signed(paso)).and_then(|i| v.get(i)) {
                     self.ir_a(self.doc, f);
                 }
             }
-            if k(M::NONE, t) {
+            // Con el foco en un control, las flechas son suyas.
+            if suelto && k(M::NONE, t) {
                 let n = self.abierta.as_ref().map_or(0, |a| a.lineas.len());
                 let i = self.linea.map_or(Some(0), |l| l.checked_add_signed(paso));
                 if let Some(i) = i.filter(|i| *i < n) {
                     self.marcar_linea(i);
+                    self.palabra = None;
                     self.ir_linea = Some(i);
                 }
             }
         }
+        for (t, paso) in [(Key::ArrowRight, 1), (Key::ArrowLeft, -1)] { if suelto && k(M::NONE, t) { self.mover_palabra(paso) } }
+        if suelto && k(M::NONE, Key::Enter) && let Some(w) = self.palabra.clone() { self.seguir_palabra(&w) }
     }
     /// Selecciona una línea de C y muestra sus instrucciones.
     fn marcar_linea(&mut self, i: usize) {
@@ -576,6 +727,11 @@ impl App {
         let d = self.abierta.as_ref().and_then(|a| a.dirs.get(i)?.first().copied());
         if let (Some(d), Some(f), Some(p)) = (d, self.funcion, self.vista().and_then(|v| v.programa())) {
             self.ir_instr = p.funciones[f].instrucciones.iter().position(|x| x.dir == d);
+        }
+        // En un archivo, la línea dice en qué función se está.
+        if self.archivo.is_some() {
+            self.palabra = None;
+            self.seguir();
         }
     }
 
@@ -596,10 +752,13 @@ impl App {
         for p in ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>()) {
             self.analizar(p, &ctx);
         }
+        let vienen = ctx.input(|i| i.raw.hovered_files.len());
         self.atajos(&ctx);
         if self.tarea.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        // El foco solo se marca a quien se mueve con el teclado.
+        ctx.input(|i| if i.pointer.any_pressed() { self.teclado = false } else if i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })) { self.teclado = true });
         self.barras(ui);
         if self.vistas.is_empty() {
             self.inicio(ui);
@@ -607,8 +766,54 @@ impl App {
             self.trabajo(ui);
         }
         self.dialogos(&ctx);
+        if vienen > 0 { paneles::soltar(&ctx, vienen) }
+        if self.teclado && let Some(r) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).filter(|r| r.interact_rect.is_positive()) {
+            let q = if ctx.global_style().visuals.dark_mode { &tema::OSCURO } else { &tema::CLARO };
+            let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("foco")));
+            p.rect_stroke(r.interact_rect.intersect(ctx.content_rect().shrink(2.0)), 3.0, egui::Stroke::new(2.0, q.acento), egui::StrokeKind::Inside);
+        }
+    }
+    fn cerrar(&mut self) {
+        if self.doc >= self.vistas.len() { return }
+        self.vistas.remove(self.doc);
+        // El proyecto reconstruido se va con el último de sus programas.
+        let quedan: Vec<PathBuf> = self.vistas.iter().map(|v| v.doc.dir.clone()).collect();
+        self.vistas.retain(|v| !matches!(&v.doc.contenido, Contenido::Proyecto { programas, .. } if !programas.iter().any(|d| quedan.contains(d))));
+        self.historial.clear();
+        (self.pos, self.error) = (0, None);
+        self.elegir_doc(self.doc.min(self.vistas.len().saturating_sub(1)));
+    }
+    /// Abre lo que se llama así: en el programa o, si no es una función nativa, donde diga el grafo.
+    fn seguir_palabra(&mut self, w: &str) {
+        if self.archivo.is_none() && self.ir_a_texto(w) { return }
+        let r = match self.mapa.foco.clone().filter(|_| self.nodo_de_palabra(w).is_some()) { Some(f) => { self.ir_a_nodo(f.nodo); Ok(()) } None => Err(()) };
+        if r.is_err() { self.error = Some(format!("«{w}» no es algo de este programa que se pueda abrir.")) }
+    }
+    fn ir_a_nombre(&mut self, t: &str) -> Result<(), String> {
+        let nada = || format!("No hay nada que se llame «{t}».");
+        let (_, g, _) = self.grafo().ok_or_else(nada)?;
+        let n = crate::consultar::nombrable(g, t).map_err(|e| {
+            // Con muchos, los primeros dan idea de cómo decirlo mejor.
+            let l: Vec<&str> = e.lines().collect();
+            if l.len() > 5 { format!("{} {}…", l[0], l[1..5].iter().map(|x| x.trim()).collect::<Vec<_>>().join("; ")) } else { e }
+        })?;
+        self.ir_a_nodo(n);
+        Ok(())
+    }
+    /// Los nombres de la línea elegida, de izquierda a derecha y sin repetir.
+    fn mover_palabra(&mut self, paso: isize) {
+        let Some(l) = self.linea.and_then(|i| self.abierta.as_ref()?.lineas.get(i)) else { return };
+        let leng = self.archivo.and_then(|k| self.vista()?.archivos.get(k)).map_or(codigo::Lengua::C, |p| paneles::lengua(p));
+        let mut v: Vec<&str> = vec![];
+        for w in l.split(|c: char| !codigo::es_ident(c)).filter(|w| w.starts_with(|c: char| c.is_alphabetic() || c == '_')) { if !v.contains(&w) && !codigo::del_lenguaje(leng, w) { v.push(w) } }
+        if v.is_empty() { return }
+        let k = self.palabra.as_deref().and_then(|p| v.iter().position(|w| *w == p));
+        let k = k.map_or(if paso > 0 { 0 } else { v.len() - 1 }, |k| k.saturating_add_signed(paso).min(v.len() - 1));
+        self.palabra = Some(v[k].into());
+        self.seguir();
     }
     fn preguntar(&mut self, d: Dialogo) {
+        self.error = None;
         (self.dialogo, self.enfocar) = (Some(d), Some("campo"));
     }
     fn cancelar(&self) {
@@ -772,6 +977,48 @@ mod tests {
         let n = antes.lines().count();
         let mal = (0..n).filter(|i| antes.lines().nth(*i).unwrap().contains("acumulado") != quien(&b, *i)).count();
         assert!(mal == 0, "el nombre ha ido a otra variable:\n{antes}\n---\n{}", b.vistas[0].abrir(f).lineas.join("\n"));
+    }
+
+    /// Una función a la que llaman todas, en un programa de miles: ni la lista ni el dibujo pueden notarlo.
+    #[test]
+    fn grafo_enorme_fluido() {
+        use lev_comun::grafo::{unir, Certeza, Clase, Fuente, Obra, Relacion};
+        let d = tempfile::tempdir().unwrap();
+        let p = programa();
+        let (base, total) = (p.funciones[0].dir, 60_000u64);
+        let mut o = Obra::default();
+        let ids: Vec<_> = (0..total).map(|k| {
+            let dir = p.funciones.get(k as usize).map_or(base + 0x100_0000 + k * 16, |f| f.dir);
+            o.nodo(Clase::Funcion, &format!("f@{dir:x}"), &format!("funcion_{k}"))
+        }).collect();
+        for k in 1..total {
+            o.une(ids[k as usize], Relacion::Llama, ids[0], if k % 3 == 0 { Certeza::Deducida } else { Certeza::Segura }, Fuente::Codigo);
+            o.une(ids[k as usize], Relacion::Llama, ids[(k * 7919 % total) as usize], Certeza::Segura, Fuente::Codigo);
+        }
+        let grafo = Box::new(unir(vec![("prueba.exe".into(), o)]));
+        let mut a = app(p, d.path());
+        a.vistas.push(Vista::nueva(Documento {
+            nombre: "Proyecto".into(), origen: "prueba.exe".into(), dir: d.path().join("proyecto"), ficha: crate::ficha::de_proyecto(),
+            contenido: Contenido::Proyecto { proyecto: Default::default(), programas: vec![d.path().into()], grafo },
+        }));
+        a.elegir_doc(0);
+        a.ir_a(0, 0);
+        a.detalle = Detalle::Referencias;
+        a.mapa.saltos = 3;
+        let mut h = Harness::builder().with_size([1440.0, 900.0]).build_ui_state(|ui, a: &mut App| { tema::instalar(ui.ctx()); a.pintar(ui) }, a);
+        let tope = if cfg!(debug_assertions) { 400 } else { 33 };
+        for grafo in [false, true] {
+            h.state_mut().en_grafo = grafo;
+            h.run_steps(2);
+            let mide = |h: &mut Harness<App>| { let t = Instant::now(); h.run_steps(1); t.elapsed().as_millis() };
+            let ms = (0..10).map(|_| mide(&mut h)).min().unwrap();
+            // Pasar a otra función rehace la lista y el dibujo.
+            let cambio = (0..6).map(|k| { h.state_mut().ir_a(0, (k + 1) % 2); mide(&mut h) }).skip(1).step_by(2).min().unwrap();
+            println!("{total} funciones, grafo {grafo}: {ms} ms por fotograma, {cambio} ms al cambiar de función");
+            assert!(ms < tope && cambio < 3 * tope, "{ms} y {cambio} ms");
+        }
+        let (v, _) = h.state().mapa.visibles();
+        assert!(v > 20 && v <= 1 + 6 * 14, "{v} nodos dibujados");
     }
 
     /// Un programa con decenas de miles de funciones debe seguir respondiendo al instante.

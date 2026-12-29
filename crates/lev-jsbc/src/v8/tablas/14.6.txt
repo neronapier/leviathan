@@ -1223,6 +1223,7 @@ RuntimeId	2
 NativeContextIndex	1
 AbortReason	1
 EmbeddedFeedback	2
+RegInOut	s
 [instrucciones]
 Wide	None	
 ExtraWide	None	
@@ -1512,7 +1513,7 @@ ObserveNode
 ResolvePossiblyDirectEval
 VerifyType
 CheckTurboshaftTypeOf
-ENTRADA
+MaybePatchBinaryBaselineCode
 FunctionLogNextExecution
 OptimizeMaglevEager
 StartMaglevOptimizeJob
@@ -2012,9 +2013,114 @@ TypedArrayCopyElements
 TypedArrayGetBuffer
 TypedArraySet
 TypedArraySortFast
-FOR_EACH_INTRINSIC_WASM
-FOR_EACH_INTRINSIC_WASM_TEST
-FOR_EACH_INTRINSIC_WASM_DRUMBRAKE_TEST
+ThrowWasmJSPISuspendError
+ThrowWasmFXSuspendError
+ThrowWasmError
+TrapHandlerThrowWasmError
+ThrowWasmStackOverflow
+WasmI32AtomicWait
+WasmI64AtomicWait
+WasmMemoryGrow
+WasmStackGuard
+WasmStackGuardLoop
+WasmThrow
+WasmReThrow
+WasmThrowJSTypeError
+WasmThrowTypeError
+WasmThrowRangeError
+WasmThrowDataViewTypeError
+WasmThrowDataViewDetachedError
+WasmRefFunc
+WasmInternalFunctionCreateExternal
+WasmFunctionTableGet
+WasmFunctionTableSet
+WasmTableInit
+WasmTableCopy
+WasmTableGrow
+WasmTableFill
+WasmJSToWasmObject
+WasmGenericJSToWasmObject
+WasmGenericWasmToJSObject
+WasmCompileLazy
+WasmAllocateFeedbackVector
+WasmLiftoffDeoptFinish
+TierUpJSToWasmWrapper
+IsWasmExternalFunction
+TierUpWasmToJSWrapper
+WasmTriggerTierUp
+WasmDebugBreak
+WasmAllocateDescriptorStruct
+WasmArrayCopy
+WasmArrayNewSegment
+WasmArrayInitSegment
+WasmAllocateSuspender
+WasmAllocateContinuation
+WasmAllocateEmptyContinuation
+WasmAllocateBoundContinuation
+ClearWasmSuspenderResumeField
+WasmCastToSpecialPrimitiveArray
+WasmStringNewSegmentWtf8
+WasmStringNewWtf8
+WasmStringNewWtf8Array
+WasmStringNewWtf16
+WasmStringNewWtf16Array
+WasmStringConst
+WasmStringMeasureUtf8
+WasmStringMeasureWtf8
+WasmStringEncodeWtf8
+WasmStringEncodeWtf16
+WasmStringEncodeWtf8Array
+WasmStringToUtf8Array
+WasmStringAsWtf8
+WasmStringViewWtf8Encode
+WasmStringViewWtf8Slice
+WasmStringFromCodePoint
+WasmStringHash
+WasmSubstring
+WasmConfigureAllPrototypes
+WasmConfigureAllPrototypesOpt
+DebugCollectWasmCoverage
+WasmTypeAssertionFailed
+BuildRefTypeBitfield
+CheckIsOnCentralStack
+CountUnoptimizedWasmToJSWrapper
+DisallowWasmCodegen
+EstimateCurrentMemoryConsumption
+FlushLiftoffCode
+FreezeWasmLazyCompilation
+GenerateWasmCompilationHints
+GetWasmExceptionTagId
+GetWasmExceptionValues
+GetWasmRecoveredTrapCount
+HasUnoptimizedJSToJSWrapper
+HasUnoptimizedWasmToJSWrapper
+IsAsmWasmCode
+IsLiftoffFunction
+IsTurboFanFunction
+IsUncompiledWasmFunction
+IsWasmCode
+IsWasmDebugFunction
+IsWasmPartialOOBWriteNoop
+IsWasmTrapHandlerEnabled
+SetWasmCompileControls
+SetWasmInstantiateControls
+WasmArray
+WasmCompiledExportWrappersCount
+WasmDeoptsExecutedCount
+WasmDeoptsExecutedForFunction
+WasmEnterDebugging
+WasmGetNumberOfInstances
+WasmLeaveDebugging
+WasmNumCodeSpaces
+WasmStruct
+WasmSwitchToTheCentralStackCount
+WasmTierUpFunction
+WasmTraceEnter
+WasmTraceExit
+WasmTraceMemory
+WasmTriggerCodeGC
+WasmTraceGlobal
+WasmTriggerTierUpForTesting
 JSFinalizationRegistryRegisterWeakCellWithUnregisterToken
 JSWeakRefAddToKeptObjects
 [intrinsecas]
@@ -2925,6 +3031,7 @@ Script	128	8	debug_id
 Script	136	8	host_defined_options
 Script	144	8	source_hash
 [bits]
+BigInt	length	1	30
 ScopeFlags	scope_type	0	4
 ScopeFlags	sloppy_eval_can_extend_vars	4	1
 ScopeFlags	language_mode	5	1
@@ -3044,6 +3151,10 @@ FunctionKind	kClassStaticInitializerFunction	26
 FunctionKind	kClassStaticInitializerFunctionPrecededByMember	27
 FunctionKind	kInvalid	28
 FunctionKind	kLastFunctionKind	27
+ResumeMode	kNext	0
+ResumeMode	kReturn	1
+ResumeMode	kThrow	2
+ResumeMode	kRethrow	3
 ModuleImportPhase	kSource	0
 ModuleImportPhase	kDefer	1
 ModuleImportPhase	kEvaluation	2

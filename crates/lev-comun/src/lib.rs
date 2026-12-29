@@ -1,4 +1,6 @@
 //! Tipos que comparten los motores de Leviathan.
+pub use lev_grafo as grafo;
+pub use lev_grafo::renombrar::{Pedidos, Rechazos};
 
 /// Archivo de código recuperado. `ruta` es relativa, con «/» y sin componentes «..».
 #[derive(Clone, Debug, PartialEq)]
@@ -13,6 +15,55 @@ pub struct Salida {
     pub archivos: Vec<Archivo>,
     /// Lo que no se pudo recuperar, dicho con claridad.
     pub notas: Vec<String>,
+    /// Lo que se sabe del programa. Los archivos se citan por su `ruta`.
+    pub grafo: lev_grafo::Obra,
+}
+
+impl Salida {
+    /// Cambia nombres en el código ya escrito (Python, Lua, C, y las variables de los métodos en Java y C#). Devuelve lo que
+    /// no se ha podido cambiar, con su motivo.
+    pub fn renombrar(&mut self, pedidos: &Pedidos) -> Rechazos {
+        let mut v: Vec<(&str, &mut String)> = self.archivos.iter_mut().map(|a| (a.ruta.as_str(), &mut a.texto)).collect();
+        let (no, notas) = lev_grafo::escrito::renombrar(&mut v, &mut self.grafo, pedidos);
+        self.notas.extend(notas);
+        no
+    }
+    /// Las variables de cada función, en el orden en que se declaran.
+    fn variables(&self, funciones: &[&str]) -> std::collections::BTreeMap<String, Vec<String>> {
+        let mut r = std::collections::BTreeMap::new();
+        let nodos = self.grafo.nodos();
+        let archivos: std::collections::BTreeSet<u32> = funciones.iter().filter_map(|f| Some(nodos[self.grafo.hay(f)? as usize].archivo)).collect();
+        for a in archivos {
+            let Some(x) = self.grafo.ver(a).and_then(|n| self.archivos.iter().find(|x| x.ruta == n.nombre)) else { continue };
+            for v in lev_grafo::escrito::variables(&x.ruta, &x.texto, nodos.iter().filter(|n| n.archivo == a)) {
+                if let Some((f, n)) = lev_grafo::renombrar::de_local(&v.id) { r.entry(f.to_string()).or_insert_with(Vec::new).push(n.to_string()) }
+            }
+        }
+        r
+    }
+}
+
+/// Decompila con los nombres del usuario: `motor` pone los de clases, métodos y campos, y aquí se cambian los de las variables
+/// de cada método, que solo existen en el código escrito.
+pub fn con_variables(pedidos: &Pedidos, motor: impl Fn(&Pedidos) -> Result<(Salida, Rechazos), String>) -> Result<(Salida, Rechazos), String> {
+    let (suyas, resto): (Pedidos, Pedidos) = pedidos.clone().into_iter().partition(|p| p.0.starts_with("v@"));
+    let (mut s, mut no) = motor(&resto)?;
+    if suyas.is_empty() { return Ok((s, no)) }
+    if resto.is_empty() { no.extend(s.renombrar(&suyas)); return Ok((s, no)) }
+    // Una variable puede llamarse según su clase, que quizá ya se llame de otra forma: es la que ocupa el mismo lugar.
+    let funciones: Vec<&str> = suyas.keys().filter_map(|i| lev_grafo::renombrar::de_local(i)).map(|x| x.0).collect();
+    let (antes, ahora) = (motor(&Pedidos::new())?.0.variables(&funciones), s.variables(&funciones));
+    let mut de = Pedidos::new();
+    let mut ahora_pide = Pedidos::new();
+    for (id, n) in &suyas {
+        let Some((f, x)) = lev_grafo::renombrar::de_local(id) else { continue };
+        let nuevo = match (antes.get(f), ahora.get(f)) { (Some(a), Some(b)) if a.len() == b.len() => a.iter().position(|y| y == x).map(|k| b[k].clone()), _ => None }.unwrap_or_else(|| x.to_string());
+        let nuevo = lev_grafo::renombrar::local(f, &nuevo);
+        de.insert(nuevo.clone(), id.clone());
+        ahora_pide.insert(nuevo, n.clone());
+    }
+    no.extend(s.renombrar(&ahora_pide).into_iter().map(|(i, m)| (de.get(&i).cloned().unwrap_or(i), m)));
+    Ok((s, no))
 }
 
 /// Hilos propios de un motor, con la pila que necesita. Uno por motor, en un `static`.

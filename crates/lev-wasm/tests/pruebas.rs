@@ -559,19 +559,25 @@ fn en_wasmi(b: &[u8], rs: &[Option<ValType>]) -> String {
 }
 
 fn en_c(b: &[u8], rs: &[Option<ValType>], d: &std::path::Path) -> (String, lev_wasm::Recuento) {
-    let (s, k) = lev_wasm::decompilar_con_recuento(b).unwrap();
+    en_c_con(b, rs, d, |_| vec![])
+}
+/// `cambia` da los nombres nuevos: (el de antes, el de ahora).
+fn en_c_con(b: &[u8], rs: &[Option<ValType>], d: &std::path::Path, cambia: impl Fn(&mut lev_comun::Salida) -> Vec<(String, String)>) -> (String, lev_wasm::Recuento) {
+    let (mut s, k) = lev_wasm::decompilar_con_recuento(b).unwrap();
+    let nuevos: String = cambia(&mut s).iter().map(|(a, b)| format!("#define {a} {b}\n")).collect();
     std::fs::create_dir_all(d).unwrap();
     for a in &s.archivos {
         std::fs::write(d.join(&a.ruta), &a.texto).unwrap();
     }
     let mut c = String::from(
-        "#include <setjmp.h>\n#include <stdio.h>\n#include <inttypes.h>\nstatic jmp_buf salto;\n#define trampa() longjmp(salto, 1)\n#include \"modulo.c\"\n\
+        "#include <setjmp.h>\n#include <stdio.h>\n#include <inttypes.h>\nstatic jmp_buf salto;\n#define trampa() longjmp(salto, 1)\n#include \"modulo.c\"\n/* nombres */\n\
          static void v_i32(int32_t x) { printf(\"%\" PRIx32, (uint32_t)x); }\nstatic void v_i64(int64_t x) { printf(\"%\" PRIx64, (uint64_t)x); }\n\
          static void v_f32(float x) { if (x != x) printf(\"nan\"); else v_i32(w_bits_f32(x)); }\nstatic void v_f64(double x) { if (x != x) printf(\"nan\"); else v_i64(w_bits_f64(x)); }\n\
          static void estado(void) { uint64_t h = 0xcbf29ce484222325u; for (uint64_t i = 0; i < memoria_tam; i++) h = (h ^ memoria[i]) * 0x100000001b3u;\n\
          printf(\" \"); v_i32(ga); printf(\" \"); v_i64(gb); printf(\" \"); v_f32(gc); printf(\" \"); v_f64(gd); printf(\" %\" PRIx64 \"\\n\", h); }\n\
          int principal(void) { inicia();\n",
     );
+    c = c.replace("/* nombres */\n", &nuevos);
     for (k, r) in rs.iter().enumerate() {
         for (j, x) in ENTRADAS.iter().enumerate() {
             let ll = format!("e{k}(INT32_C({}) , w_bits_f64(w_f64_bits(0x{:x})), w_f32_bits(0x{:x}), w_f64_bits(0x{:x}))", if x.0 == i32::MIN { "-2147483647 - 1".into() } else { x.0.to_string() }, x.1, x.2.to_bits(), x.3.to_bits());
@@ -596,6 +602,40 @@ fn compila_y_ejecuta(d: &std::path::Path) -> String {
     assert!(r.status.success(), "gcc no acepta {}:\n{}", d.display(), String::from_utf8_lossy(&r.stderr).chars().take(3000).collect::<String>());
     let r = Command::new("timeout").arg("20").arg(d.join("prueba")).output().unwrap();
     String::from_utf8_lossy(&r.stdout).into_owned()
+}
+
+/// Con todos los nombres cambiados, el programa hace lo mismo.
+#[test]
+fn todos_los_nombres_cambiados() {
+    use lev_comun::grafo::{escrito::variables, Clase};
+    let d = carpeta("nombres");
+    for i in 0..12u64 {
+        let (b, rs) = genera(&mut Azar((i + 7001).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1));
+        let (sal, _) = en_c_con(&b, &rs, &d.join(i.to_string()), |s| {
+            let n = s.grafo.nodos().to_vec();
+            let mut p: lev_comun::Pedidos = n.iter().enumerate().filter(|x| matches!(x.1.clase, Clase::Funcion | Clase::Dato)).map(|(k, x)| (x.id.clone(), format!("zg{k}"))).collect();
+            let a = s.archivos.iter().find(|a| a.ruta == "modulo.c").unwrap();
+            p.extend(variables(&a.ruta, &a.texto, n.iter()).into_iter().enumerate().map(|(k, x)| (x.id, format!("zl{k}"))));
+            assert!(p.keys().any(|k| k.starts_with("v@")) && p.len() > 6, "{p:?}");
+            let no = s.renombrar(&p);
+            assert_eq!(no, vec![]);
+            n.iter().filter(|x| matches!(x.clase, Clase::Funcion | Clase::Dato) && !x.nombre.starts_with("memoria_")).filter_map(|x| Some((x.nombre.clone(), p.get(&x.id)?.clone()))).collect()
+        });
+        assert_eq!(sal, en_wasmi(&b, &rs), "{i}");
+    }
+}
+#[test]
+fn lo_que_no_se_puede_cambiar() {
+    let b = wat::parse_str(include_str!("programas/variado.wat")).unwrap();
+    let s = lev_wasm::decompilar(&b).unwrap();
+    let id = |n: &str| s.grafo.nodos().iter().find(|x| x.nombre == n).unwrap_or_else(|| panic!("{n}")).id.clone();
+    let m = s.grafo.nodos().iter().find(|x| x.id.starts_with("m@")).unwrap().id.clone();
+    for (i, n, dice) in [(id("suma"), "resta", "ya hay otro"), (id("suma"), "int", "no sirve"), (id("suma"), "memcpy", "cabecera"), (id("env.avisa"), "avisar", "es de fuera"), (m, "otro", "no tiene clases ni campos")] {
+        let mut r = s.clone();
+        let no = r.renombrar(&[(i.clone(), n.to_string())].into());
+        assert!(no.len() == 1 && no[0].1.contains(dice), "{i} {n}: {no:?}");
+        assert_eq!(r.archivos, s.archivos);
+    }
 }
 
 #[test]

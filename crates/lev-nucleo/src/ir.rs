@@ -148,6 +148,11 @@ pub struct Paso {
     pub fin: Fin,
 }
 
+/// Dirección que hace de registro de estado y control de coma flotante (FCSR, FPSCR), de 32 bits, según el ancho de un
+/// puntero. Nada de un programa está ahí.
+pub fn estado_fp(ptr: u8) -> u64 {
+    masc(ptr) & !0xf
+}
 pub fn masc(w: u8) -> u64 {
     if w >= 64 { u64::MAX } else { (1 << w) - 1 }
 }
