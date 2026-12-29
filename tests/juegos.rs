@@ -1,0 +1,76 @@
+//! Juegos abiertos con la aplicación entera: carpeta, ZIP y archivo suelto. Los archivos son propios, no de un juego.
+use leviathan::analisis::{analizar, Contenido, Control, Documento};
+use leviathan::verificar::Opciones;
+use std::path::Path;
+
+fn crc(b: &[u8]) -> u32 {
+    !b.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }))
+}
+/// ZIP sin comprimir.
+fn zip(v: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let (mut o, mut dir) = (vec![], vec![]);
+    for (n, d) in v {
+        let mut c = vec![];
+        for x in [20u16, 0, 0, 0, 0] { c.extend(x.to_le_bytes()) }
+        for x in [crc(d), d.len() as u32, d.len() as u32] { c.extend(x.to_le_bytes()) }
+        c.extend((n.len() as u16).to_le_bytes());
+        c.extend([0, 0]);
+        dir.extend([&b"PK\x01\x02\x14\0"[..], &c, &[0; 10], &(o.len() as u32).to_le_bytes(), n.as_bytes()].concat());
+        o.extend([&b"PK\x03\x04"[..], &c, n.as_bytes(), d].concat());
+    }
+    let i = o.len() as u32;
+    let n = (v.len() as u16).to_le_bytes();
+    o.extend(&dir);
+    o.extend([&b"PK\x05\x06\0\0\0\0"[..], &n, &n, &(dir.len() as u32).to_le_bytes(), &i.to_le_bytes(), &[0, 0]].concat());
+    o
+}
+fn abrir(ruta: &Path, salida: &Path) -> Vec<Documento> {
+    analizar(ruta, salida, &Opciones { entradas: 20, demostrar: false, ..Default::default() }, &Control::default()).unwrap()
+}
+/// Abre los mismos archivos como carpeta y como ZIP, y exige lo mismo de los dos.
+fn carpeta_y_zip(v: &[(&str, Vec<u8>)], comprueba: &dyn Fn(&[Documento], &Path)) {
+    let d = tempfile::tempdir().unwrap();
+    let c = d.path().join("juego");
+    for (n, b) in v {
+        std::fs::create_dir_all(c.join(n).parent().unwrap()).unwrap();
+        std::fs::write(c.join(n), b).unwrap();
+    }
+    std::fs::write(d.path().join("juego.zip"), zip(v)).unwrap();
+    for (ruta, sal) in [("juego", "s1"), ("juego.zip", "s2")] {
+        let s = d.path().join(sal);
+        let docs = abrir(&d.path().join(ruta), &s);
+        assert!(docs.iter().all(|d| !matches!(d.contenido, Contenido::Fallo(_))), "{ruta}");
+        comprueba(&docs, &s.join("juego/fuentes"));
+    }
+}
+fn notas(d: &Documento) -> &[String] {
+    match &d.contenido { Contenido::Fuentes(s) => &s.notas, _ => panic!("sin fuentes") }
+}
+fn lee(d: &Path, r: &str) -> String {
+    std::fs::read_to_string(d.join(r)).unwrap_or_else(|e| panic!("{r}: {e}"))
+}
+
+#[test]
+fn rpg_maker() {
+    let guion = b"(() => {\n    const nombre = \"Saludo\";\n    console.log(nombre);\n})();\n".to_vec();
+    let v = [
+        ("js/rmmz_core.js", b"Utils.RPGMAKER_VERSION = \"1.8.0\";\nfunction Utils() {}\n".to_vec()),
+        ("js/libs/otra.js", b"function otra() { return 1 === 2; }".to_vec()),
+        ("js/plugins/Saludo.js", guion.clone()),
+        ("data/CommonEvents.json", br#"[null,{"id":1,"name":"Inicio","switchId":1,"trigger":0,"list":[{"code":355,"indent":0,"parameters":["Saludo.di()"]},{"code":0,"indent":0,"parameters":[]}]}]"#.to_vec()),
+    ];
+    carpeta_y_zip(&v, &|docs, f| {
+        assert_eq!(docs[0].nombre, "Juego de RPG Maker");
+        assert!(docs[0].ficha.to_string().contains("MZ 1.8.0"), "{}", docs[0].ficha);
+        assert_eq!(lee(f, "js/plugins/Saludo.js").as_bytes(), guion);
+        assert!(lee(f, "data/CommonEvents.json.eventos.txt").contains("| Saludo.di()"));
+        // El JavaScript no se decompila además como programa aparte.
+        assert_eq!(docs.iter().filter(|d| matches!(d.contenido, Contenido::Fuentes(_))).count(), 1);
+        assert!(notas(&docs[0]).iter().any(|n| n.contains("bibliotecas públicas")));
+    });
+    // Un archivo de datos suelto.
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("Weapons.rxdata"), b"\x04\x08[\x07i\x06T").unwrap();
+    abrir(&d.path().join("Weapons.rxdata"), &d.path().join("s"));
+    assert_eq!(lee(&d.path().join("s/juego/fuentes"), "Weapons.rxdata.json"), "[1,true]\n");
+}

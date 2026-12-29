@@ -2229,6 +2229,9 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "image",
+ "lev-comun",
+ "lev-js",
+ "lev-lua",
  "lev-recursos",
  "lz4_flex",
  "lzma-rust2",

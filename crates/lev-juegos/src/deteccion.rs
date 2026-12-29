@@ -1,7 +1,7 @@
 //! Qué motor hizo el juego, deducido de sus archivos y no de sus nombres solamente.
 use crate::util::*;
 use std::collections::BTreeMap;
-use crate::{Arbol, gamemaker, godot, unity, unreal};
+use crate::{Arbol, gamemaker, godot, rpgmaker, unity, unreal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Motor {
@@ -160,9 +160,9 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
                 firme(&mut p, RpgMaker, "núcleo del motor");
                 p.entry(RpgMaker).or_default().version(format!("{} {v}", if h.starts_with("rpg") { "MV" } else { "MZ" }));
             }
-        } else if c.starts_with(&[4, 8]) && [".rxdata", ".rvdata", ".rvdata2"].iter().any(|e| h.ends_with(e)) {
+        } else if rpgmaker::marshal::es(&c) && let Some(v) = rpgmaker::de_ruby(&h) {
             firme(&mut p, RpgMaker, "datos serializados de Ruby");
-            p.entry(RpgMaker).or_default().version(match h.rsplit('.').next() { Some("rxdata") => "XP", Some("rvdata") => "VX", _ => "VX Ace" });
+            p.entry(RpgMaker).or_default().version(v);
         }
     }
     if let Some(u) = p.get_mut(&Unity) && u.variante.is_none() && ensamblados {
