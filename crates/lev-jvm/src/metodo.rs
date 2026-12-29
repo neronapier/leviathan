@@ -129,6 +129,7 @@ impl Ctx<'_> {
         let mut s = ssa::construir(&mut ir)?;
         if ir.dex {
             ssa::repartir_constantes(&mut ir, &mut s);
+            ssa::apartar_parametros(&mut ir, &mut s, self.mundo, &c.nombre, &m.tipo.args);
         }
         let (mut vars, zv) = ssa::a_variables(&mut ir, &s, self.mundo, &c.nombre, &m.tipo.args);
         ssa::tipar(&ir, &mut vars, m, &c.nombre, self.mundo)?;

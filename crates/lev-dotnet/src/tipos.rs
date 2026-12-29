@@ -43,6 +43,15 @@ impl Nom {
         let s = partes.join("/");
         if n.ns.is_empty() { s } else { format!("{}.{}", n.ns, s) }
     }
+    /// Cuántos tipos hay de este al más externo.
+    pub fn hondura(&self) -> usize {
+        let (mut n, mut k) = (self, 1);
+        while let Some(p) = &n.padre {
+            n = p;
+            k += 1;
+        }
+        k
+    }
     pub fn raiz(&self) -> &Nom {
         let mut n = self;
         while let Some(p) = &n.padre {
@@ -307,9 +316,16 @@ pub struct LectorFirma<'a> {
 }
 
 const PROF_MAX: u32 = 60;
+/// Nodos que puede tener una firma, contando los TypeSpec que cita. Uno que se cita a sí mismo crecería sin fin.
+const NODOS_MAX: u32 = 60_000;
+thread_local!(static NODOS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 
 impl<'a> LectorFirma<'a> {
     pub fn nuevo(d: &'a [u8], r: &'a dyn Resolutor, prof: u32) -> Self {
+        // Las firmas citadas se leen con `prof` mayor que cero, en el mismo hilo y dentro de la que las cita.
+        if prof == 0 {
+            NODOS.set(0);
+        }
         LectorFirma { d, p: 0, r, prof }
     }
     fn byte(&mut self) -> Option<u8> {
@@ -329,7 +345,8 @@ impl<'a> LectorFirma<'a> {
 
     pub fn tipo(&mut self) -> Option<Tipo> {
         self.prof += 1;
-        if self.prof > PROF_MAX {
+        NODOS.set(NODOS.get() + 1);
+        if self.prof > PROF_MAX || NODOS.get() > NODOS_MAX {
             return None;
         }
         let r = self.tipo_();

@@ -23,6 +23,8 @@ mod metodo;
 pub mod modulo;
 mod nombres;
 pub mod paquete;
+#[doc(hidden)]
+pub mod pasos;
 mod patron_tipo;
 pub mod patrones;
 mod pe;

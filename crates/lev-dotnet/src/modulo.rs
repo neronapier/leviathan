@@ -154,6 +154,46 @@ impl Resolutor for Modulo<'_> {
     }
 }
 
+/// Varias filas pueden señalar el mismo cuerpo, firma, nombre o miembros, y así un archivo pequeño declara un contenido
+/// enorme. Los compiladores comparten poco; pasado un límite, amplio respecto al tamaño del archivo, se rechaza.
+fn sin_multiplicar(pe: &Pe, me: &Meta) -> Result<(), String> {
+    let tope = (32u64 << 20) + 16 * me.datos.len() as u64;
+    let mut n = 0u64;
+    for (tb, textos, blobs) in [
+        (t::TYPEDEF, &[1, 2][..], &[][..]),
+        (t::TYPEREF, &[1, 2], &[]),
+        (t::FIELD, &[1], &[2]),
+        (t::METHOD, &[3], &[4]),
+        (t::PARAM, &[2], &[]),
+        (t::MEMBERREF, &[1], &[2]),
+        (t::PROPERTY, &[1], &[2]),
+        (t::EVENT, &[1], &[]),
+        (t::GENERICPARAM, &[3], &[]),
+        (t::CONSTANT, &[], &[2]),
+        (t::CUSTOMATTRIBUTE, &[], &[2]),
+        (t::STANDALONESIG, &[], &[0]),
+        (t::TYPESPEC, &[], &[0]),
+        (t::METHODSPEC, &[], &[1]),
+    ] {
+        for f in 1..=me.filas(tb) {
+            n += textos.iter().map(|c| me.cadena(me.celda(tb, f, *c)).len() as u64).sum::<u64>();
+            n += blobs.iter().map(|c| me.blob_de(tb, f, *c).len() as u64).sum::<u64>();
+            if n > tope {
+                break;
+            }
+        }
+    }
+    // Cada fila hija cuenta como lo poco que ocupa.
+    for (tb, col, hija) in [(t::TYPEDEF, 4, t::FIELD), (t::TYPEDEF, 5, t::METHOD), (t::METHOD, 5, t::PARAM), (t::PROPERTYMAP, 1, t::PROPERTY), (t::EVENTMAP, 1, t::EVENT)] {
+        n += (1..=me.filas(tb)).map(|f| me.rango(tb, f, col, hija).len() as u64 * 32).sum::<u64>();
+    }
+    n += (1..=me.filas(t::METHOD)).map(|f| crate::il::ocupa(pe, me.celda(t::METHOD, f, 0)) as u64).sum::<u64>();
+    if n > tope {
+        return Err(format!("ensamblado dañado o malicioso: sus filas comparten datos hasta declarar más de {} MiB de contenido en un archivo de {} KiB", tope >> 20, me.datos.len() >> 10));
+    }
+    Ok(())
+}
+
 impl<'a> Modulo<'a> {
     pub fn abrir(datos: &'a [u8]) -> Result<Modulo<'a>, String> {
         Self::abrir_con(datos, None)
@@ -176,6 +216,7 @@ impl<'a> Modulo<'a> {
         if n_tipos == 0 {
             return Err("el módulo no define ningún tipo".into());
         }
+        sin_multiplicar(&pe, &meta)?;
         let mut m = Modulo {
             noms_def: vec![],
             noms_ref: vec![],
@@ -325,7 +366,7 @@ impl<'a> Modulo<'a> {
         for i in 1..=n_ref {
             let mut cadena = vec![i];
             while let (t::TYPEREF, p) = me.codificada(t::TYPEREF, *cadena.last().unwrap(), 0) {
-                if p == 0 || p > n_ref || cadena.len() > 64 {
+                if p == 0 || p > n_ref || cadena.len() > 64 || refs[*cadena.last().unwrap() as usize].is_some() {
                     break;
                 }
                 cadena.push(p);
@@ -335,6 +376,10 @@ impl<'a> Modulo<'a> {
                 if let Some(n) = &refs[x as usize] {
                     padre = Some(n.clone());
                     continue;
+                }
+                // Un anidamiento así de hondo solo lo traen metadatos dañados: como con TypeDef, se corta.
+                if padre.as_ref().is_some_and(|p| p.hondura() > 64) {
+                    padre = None;
                 }
                 let (tb, f) = me.codificada(t::TYPEREF, x, 0);
                 let (nombre, ns) = (me.texto(t::TYPEREF, x, 1), me.texto(t::TYPEREF, x, 2));
