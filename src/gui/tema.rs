@@ -32,21 +32,21 @@ const fn c(x: u32) -> Color32 {
     Color32::from_rgb((x >> 16) as u8, (x >> 8) as u8, x as u8)
 }
 
-// Azul petróleo: descansa la vista en sesiones largas y deja libres verde, ocre y coral
-// para lo único que debe destacar, el nivel de evidencia.
+// Los colores de la marca, el verde del mar y el hueso de la serpiente, muy rebajados: descansan la vista en sesiones largas
+// y dejan que destaque lo único que debe hacerlo, el nivel de evidencia.
 pub static OSCURO: Paleta = Paleta {
-    panel: c(0x1b2a2e), hoja: c(0x142024), campo: c(0x101a1d), borde: c(0x2f4348), sobre: c(0x26393e),
-    texto: c(0xdbe5e4), tenue: c(0xa0b3b4), acento: c(0x5fc3cf), sobre_acento: c(0x0c1a1d),
-    seleccion: c(0x224850), enlace: c(0x1f383d),
-    n2: c(0x85cc92), n1: c(0xe2b65c), n0: c(0xa0b3b4), mal: c(0xf69684),
-    clave: c(0x86b9ea), tipo: c(0x74cdbb), numero: c(0xe6b98c), cadena: c(0xbfd18a), comentario: c(0xa2b3b4), funcion: c(0xeadba6),
+    panel: c(0x142a28), hoja: c(0x0d1f1e), campo: c(0x091716), borde: c(0x2b4643), sobre: c(0x1d3835),
+    texto: c(0xece6d8), tenue: c(0xa9b8b0), acento: c(0x62c4b6), sobre_acento: c(0x07211f),
+    seleccion: c(0x1c4a45), enlace: c(0x173b38),
+    n2: c(0x9ed07a), n1: c(0xe2b65c), n0: c(0xa9b8b0), mal: c(0xf69684),
+    clave: c(0x8fbdec), tipo: c(0x7ccfc0), numero: c(0xe6b98c), cadena: c(0xc4d48c), comentario: c(0xa4b3ac), funcion: c(0xeadba6),
 };
 pub static CLARO: Paleta = Paleta {
-    panel: c(0xe6eded), hoja: c(0xfbfdfd), campo: c(0xffffff), borde: c(0xc0cdce), sobre: c(0xd6e1e2),
-    texto: c(0x172a2e), tenue: c(0x4c6265), acento: c(0x0b6a78), sobre_acento: c(0xffffff),
-    seleccion: c(0xc3e3e8), enlace: c(0xe0f0f2),
-    n2: c(0x1f6f34), n1: c(0x865500), n0: c(0x4c6265), mal: c(0xb3321c),
-    clave: c(0x1c56a0), tipo: c(0x0a6c5c), numero: c(0x90500f), cadena: c(0x4f6a08), comentario: c(0x516567), funcion: c(0x6b5200),
+    panel: c(0xe4ebe6), hoja: c(0xfafcf9), campo: c(0xffffff), borde: c(0xbccbc4), sobre: c(0xd4e0da),
+    texto: c(0x12302d), tenue: c(0x47605a), acento: c(0x0c625b), sobre_acento: c(0xffffff),
+    seleccion: c(0xbfe2d9), enlace: c(0xdff0ea),
+    n2: c(0x2f6b12), n1: c(0x7f5000), n0: c(0x47605a), mal: c(0xaa2e18),
+    clave: c(0x1c549c), tipo: c(0x0a6657), numero: c(0x884b0c), cadena: c(0x4a6408), comentario: c(0x4b615a), funcion: c(0x654d00),
 };
 
 pub fn p(ui: &egui::Ui) -> &'static Paleta {
@@ -205,43 +205,46 @@ pub fn marca(pt: &Painter, o: Pos2, cat: Cat, q: &Paleta) {
     }
 }
 
-/// Emblema: el lomo del Leviatán asomando sobre la línea del agua.
-pub fn emblema(pt: &Painter, centro: Pos2, ancho: f32, q: &Paleta) {
-    let u = ancho / 100.0;
-    let base = centro.y + 16.0 * u;
-    let g = Stroke::new(6.0 * u, q.acento);
-    for (x, r) in [(-24.0, 20.0), (12.0, 13.0), (36.0, 8.0)] {
-        let o = Pos2::new(centro.x + x * u, base);
-        let pts = (0..=28)
-            .map(|i| {
-                let a = std::f32::consts::PI * (1.0 + i as f32 / 28.0);
-                o + Vec2::new(a.cos() * r * u, a.sin() * r * 1.35 * u)
-            })
-            .collect();
-        pt.add(Shape::line(pts, g));
+/// Imagen de un solo color con lo que cubre cada píxel; el color se lo da quien la pinta.
+fn mascara(ctx: &egui::Context, id: &str, w: u32, h: u32, haz: impl FnOnce() -> Vec<f32>) -> egui::TextureHandle {
+    let id = egui::Id::unique(("marca", id, w, h));
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) { return t }
+    let px = haz().into_iter().map(|a| Color32::from_white_alpha((a * 255.0).round() as u8)).collect();
+    let t = ctx.load_texture("marca", egui::ColorImage::new([w as usize, h as usize], px), egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    t
+}
+/// La marca y el nombre, uno junto al otro. `alto`: el de la marca.
+pub fn logotipo(ui: &mut egui::Ui, alto: f32, q: &Paleta) {
+    use crate::marca;
+    let ppp = ui.ctx().pixels_per_point();
+    let px = |x: f32| (x * ppp).round().max(1.0) as u32;
+    // El nombre es mucho más bajo que la marca: así pesan lo mismo.
+    let (n, h) = (px(alto), px(alto * 0.4));
+    let w = (marca::PROPORCION * h as f32).ceil() as u32;
+    let (ancho, hueco) = (w as f32 / ppp, alto * 0.16);
+    // Sin el aire de su izquierda, para que el anillo quede en línea con lo que haya debajo.
+    let aire = alto * marca::AIRE;
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(alto - aire + hueco + ancho, alto), egui::Sense::hover());
+    let r = r.translate(Vec2::new(-aire, 0.0));
+    // Un lector de pantalla no lee un dibujo.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "Leviathan"));
+    let en = |p: Pos2| Pos2::new((p.x * ppp).round() / ppp, (p.y * ppp).round() / ppp);
+    let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    for (k, c) in [q.texto, q.acento].into_iter().enumerate() {
+        let t = mascara(ui.ctx(), ["serpiente", "mar"][k], n, n, || { let [s, m] = marca::marca(n); if k == 0 { s } else { m } });
+        ui.painter().image(t.id(), egui::Rect::from_min_size(en(r.min), Vec2::splat(n as f32 / ppp)), uv, c);
     }
-    pt.line_segment([Pos2::new(centro.x - 50.0 * u, base + 5.0 * u), Pos2::new(centro.x + 50.0 * u, base + 5.0 * u)], Stroke::new(2.0 * u, q.tenue));
+    let t = mascara(ui.ctx(), "nombre", w, h, || marca::nombre(h).1);
+    // Centrado con el anillo, que queda algo por debajo del centro de la marca.
+    let y = r.top() + alto * 0.52 - h as f32 / ppp / 2.0;
+    ui.painter().image(t.id(), egui::Rect::from_min_size(en(Pos2::new(r.left() + alto + hueco, y)), Vec2::new(w as f32, h as f32) / ppp), uv, q.texto);
 }
 
-/// Icono de la ventana: el emblema sobre fondo oscuro.
+/// Icono de la ventana.
 pub fn icono() -> egui::IconData {
-    const N: i32 = 128;
-    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
-    let (q, base) = (&OSCURO, 84.0f32);
-    for y in 0..N {
-        for x in 0..N {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            // Cobertura de cada trazo según la distancia a su centro.
-            let lomo = [(34.0, 24.0), (75.0, 15.0), (102.0, 9.0)].iter().map(|&(cx, r): &(f32, f32)| if py > base { 9.0 } else { ((px - cx).hypot((py - base) / 1.35) - r).abs() });
-            let lomo = (4.5 - lomo.fold(9.0, f32::min)).clamp(0.0, 1.0);
-            let agua = if (10.0..118.0).contains(&px) { (2.0 - (py - base - 6.0).abs()).clamp(0.0, 1.0) } else { 0.0 };
-            let (dx, dy) = ((px - 64.0).abs() - 42.0, (py - 64.0).abs() - 42.0);
-            let borde = (22.5 - dx.max(0.0).hypot(dy.max(0.0))).clamp(0.0, 1.0);
-            let c = q.hoja.lerp_to_gamma(q.tenue, agua).lerp_to_gamma(q.acento, lomo);
-            rgba.extend([c.r(), c.g(), c.b(), (borde * 255.0) as u8]);
-        }
-    }
-    egui::IconData { rgba, width: N as u32, height: N as u32 }
+    const N: u32 = 128;
+    egui::IconData { rgba: crate::marca::icono(N), width: N, height: N }
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ pub mod c;
 mod altura;
 pub mod convenio;
 pub mod emular;
+pub mod formato;
 pub mod func;
 pub mod generar;
 pub mod f80;

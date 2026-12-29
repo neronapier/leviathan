@@ -316,10 +316,11 @@ impl Tipador<'_> {
                     Some(match self.apunta(e) { A::Est(k) => format!("{} *", self.ts.estructuras[k].nombre).into(), _ => Arc::from("void *") })
                 } else { None };
                 *e = E::Mem(t, Box::new(x));
-                // Un campo que es puntero se usa como tal; si se leía con signo, se convierte.
+                // Un campo que es puntero se usa como tal; si se leía con signo, se convierte, y si se leía como
+                // real, se toman sus bits.
                 if let (Some(a), E::Mem(t, x)) = (ap, &*e) {
                     let m = E::Apunta(Box::new(E::Mem(N64, x.clone())), a);
-                    *e = if *t == N64 { m } else { E::Cast(*t, Box::new(m)) };
+                    *e = match *t { N64 => m, Ty::F(_) => E::Bits(*t, Box::new(m)), t => E::Cast(t, Box::new(m)) };
                 }
             }
             E::Var(n, t) if *t == N64 => { let n = n.clone(); *e = self.variable(&n) }

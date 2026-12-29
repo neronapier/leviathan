@@ -1,34 +1,11 @@
-//! El icono de los instalables: el mismo emblema que dibuja `src/gui/tema.rs::icono` en la ventana, a cualquier tamaño.
+//! El icono de los instalables: el mismo que el de la ventana, a cualquier tamaño.
 use anyhow::Result;
 
-const HOJA: [f32; 3] = [0x14 as f32, 0x20 as f32, 0x24 as f32];
-const TENUE: [f32; 3] = [0x93 as f32, 0xa9 as f32, 0xaa as f32];
-const ACENTO: [f32; 3] = [0x5f as f32, 0xc3 as f32, 0xcf as f32];
+#[allow(dead_code)]
+#[path = "../../src/marca.rs"]
+mod marca;
+use marca::icono as rgba;
 
-/// Píxeles RGBA de un icono de lado `n`.
-pub fn rgba(n: u32) -> Vec<u8> {
-    let (e, base) = (128.0 / n as f32, 84.0f32);
-    let borde_suave = |x: f32| (x / e).clamp(0.0, 1.0);
-    // Muy pequeño, el trazo de siempre no llega a un píxel.
-    let grueso = if n <= 24 { 6.0 } else { 4.0 };
-    let mut v = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let (px, py) = ((x as f32 + 0.5) * e, (y as f32 + 0.5) * e);
-            let lomo = [(34.0f32, 24.0f32), (75.0, 15.0), (102.0, 9.0)].iter().map(|&(cx, r)| if py > base { 99.0 } else { ((px - cx).hypot((py - base) / 1.35) - r).abs() }).fold(99.0, f32::min);
-            let lomo = borde_suave(grueso + e / 2.0 - lomo);
-            let agua = if (10.0..118.0).contains(&px) { borde_suave(1.5 + e / 2.0 - (py - base - 6.0).abs()) } else { 0.0 };
-            let (dx, dy) = ((px - 64.0).abs() - 42.0, (py - 64.0).abs() - 42.0);
-            let borde = borde_suave(22.0 + e / 2.0 - dx.max(0.0).hypot(dy.max(0.0)));
-            for k in 0..3 {
-                let c = HOJA[k] + (TENUE[k] - HOJA[k]) * agua;
-                v.push((c + (ACENTO[k] - c) * lomo).round() as u8);
-            }
-            v.push((borde * 255.0) as u8);
-        }
-    }
-    v
-}
 pub fn png(n: u32) -> Result<Vec<u8>> {
     let mut v = Vec::new();
     let mut e = png::Encoder::new(&mut v, n, n);

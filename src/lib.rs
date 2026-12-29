@@ -11,6 +11,7 @@ pub mod ia;
 pub mod identificar;
 pub mod juegos;
 pub mod lenguaje;
+pub mod marca;
 pub mod material;
 pub mod memoria;
 pub mod modelo;
