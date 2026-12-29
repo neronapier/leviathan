@@ -83,6 +83,10 @@ pub trait Entorno: Sync {
     fn duda_de(&self, _dir: u64) -> Option<&'static str> {
         None
     }
+    /// ¿Se la llama de una forma que no se conoce? Entonces tampoco es seguro lo que hace quien la llama.
+    fn sin_convenio(&self, _dir: u64) -> bool {
+        false
+    }
     /// Tipo de retorno que exigen quienes llaman a la función, si contradice el deducido.
     fn retorno_exigido(&self, _dir: u64) -> Option<Ret> {
         None
@@ -207,6 +211,8 @@ pub struct Func {
     pub prologo: FxHashMap<u64, Destino>,
     /// Go: registros de argumentos que recibe como mucho.
     entran: Option<(u8, u8)>,
+    /// Go: llama con la pila en otro sitio.
+    otra_pila: bool,
     /// Dudas que impiden certificar la función.
     pub dudas: BTreeSet<String>,
 }
@@ -350,8 +356,8 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
         let nuevas = f.resolver_saltos(e, &mut tablas) | f.fijar_destinos(&mut tablas);
         if !nuevas {
             let pide = if f.conv.go.is_some() { f.retorno_go(e, e.retorno_exigido(dir)) } else { f.retorno(e.retorno_exigido(dir)); None };
-            if f.conv.go.is_some() && f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { sp, .. } if pila(&f.g, sp).is_none())) {
-                return Err("cambia de pila y salta a otra gorrutina: no es una función y no se puede escribir en C".into());
+            if f.conv.go.is_some() && (f.otra_pila || f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { sp, .. } if pila(&f.g, sp).is_none()))) {
+                return Err("cambia de pila: no se puede escribir en C".into());
             }
             if f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { .. })) {
                 f.dudas.insert(SALTO_ABIERTO.into());
@@ -361,6 +367,14 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
             if let Some((pide, n)) = pide {
                 f.votos_go(pide, n);
                 f.restos_usados();
+            }
+            // Entre rutinas de ensamblador se pasan valores en los registros que quieren.
+            let raras: Vec<u64> = f.b.iter().flat_map(|b| &b.ef).filter_map(|x| match &x.1 { Ef::Llamar { a: Objetivo::Directo(d), go: Some(_), .. } => Some(*d), _ => None }).filter(|d| e.sin_convenio(*d)).collect();
+            if !raras.is_empty() {
+                if f.usados().iter().any(|n| matches!(n, Nodo::Indef(_))) {
+                    return Err("Go: recoge valores de una rutina de ensamblador que no sigue ningún convenio conocido".into());
+                }
+                f.dudas.insert("Go: llama a una rutina que no sigue ningún convenio conocido".into());
             }
             f.conservados(e, &tablas);
             return Ok(f);
@@ -569,7 +583,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: e.retorno_exigido(dir), ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -915,20 +929,22 @@ impl Constructor<'_> {
             mas.push(x);
             vals.push(v);
         }
+        // El compilador da por perdidos todos los registros; el ensamblador puede contar con lo que hace cada rutina.
         let todos = Regs::de(conv.volatiles);
+        let cambia = firma.as_ref().filter(|_| self.f.entran.is_none()).and_then(|f| f.modifica).map_or(todos, |m| m.comun(todos));
         if a != Objetivo::Directo(self.f.dir) {
-            self.f.modifica = self.f.modifica.une(todos);
+            self.f.modifica = self.f.modifica.une(cambia);
         }
         let no_vuelve = firma.as_ref().is_some_and(|f| f.no_vuelve);
         let al = self.f.g.k(0, 64);
         let (st0, st1) = (self.f.g.tmp(64).0, self.f.g.tmp(16).0);
         self.ef.push((dir, Ef::Llamar { t, flot: tf, seg: ts, st: [st0, st1], a, firma, args: vec![], cand: Some(Box::new(Candidatos { ent, flot, al, sp })), go: Some(Box::new(LlamadaGo { conv, mas, ret })) }));
-        for r in conv.volatiles {
+        for r in conv.volatiles.iter().filter(|r| cambia.tiene(**r)) {
             let i = self.f.g.indef(r.ancho());
             self.act.insert(r.0 as u32, i);
         }
         let rs: Vec<Reg> = conv.resultados((u8::MAX, u8::MAX)).collect();
-        for (k, (r, v)) in rs.into_iter().zip(vals).enumerate() {
+        for (k, (r, v)) in rs.into_iter().zip(vals).enumerate().filter(|x| cambia.tiene(x.1.0)) {
             let corto = k == 0 && ret == Ret::Entero(32) || k == go.ent.len() && ret == Ret::Flotante(32);
             let v = if corto { let x = self.f.g.un(U::Trunc, v, 32); self.f.g.un(U::Zext, x, 64) } else { v };
             self.act.insert(r.0 as u32, v);
@@ -1124,7 +1140,7 @@ impl Func {
                     let x86 = regs && matches!(self.conv.arq, Arq::X64 | Arq::X86);
                     if x86 && (Reg::vacio(0)..=Reg::vacio(7)).contains(&Reg(v as u8)) { self.g.k(1, 1) }
                     else if x86 && v == Reg::CW.0 as u32 { self.g.k(0x37f, 16) }
-                    else if regs || v >= PARAM { let r = self.g.reg(Reg(v as u8)); self.g.un(U::Trunc, r, w) } else { self.g.indef(w) }
+                    else if regs || (PARAM..LOCALES).contains(&v) { let r = self.g.reg(Reg(v as u8)); self.g.un(U::Trunc, r, w) } else { self.g.indef(w) }
                 } else if self.b[b].pred.len() == 1 {
                     let p = self.b[b].pred[0];
                     sal[p].get(&v).copied().unwrap_or_else(|| entrada[p][&v])
@@ -1753,6 +1769,9 @@ impl Func {
     fn argumentos_go(&mut self, b: usize, k: usize) {
         let Ef::Llamar { firma, cand: Some(c), go: Some(go), .. } = self.b[b].ef[k].1.clone() else { return };
         let (dir, conv) = (self.b[b].ef[k].0, go.conv);
+        // Con otra pila, lo que haga la rutina llamada no es de esta función.
+        let base = match self.g.n(c.sp) { Nodo::Bin(B::Add, a, k) if self.g.constante(k).is_some() => a, _ => c.sp };
+        self.otra_pila |= pila(&self.g, c.sp).is_none() && self.g.n(base) != Nodo::Reg(Reg::MARCO);
         let mut args = vec![];
         match &firma {
             Some(f) => for (l, w) in &f.params {
@@ -1843,8 +1862,8 @@ impl Func {
     fn valores_de_go(&mut self) {
         let Some(go) = &self.conv.go else { return };
         if !go.ceros.is_empty() {
-            let z = self.g.k(0, 64);
-            self.rehacer(&go.ceros.iter().map(|r| (Nodo::Reg(*r), z)).collect());
+            let sub = go.ceros.iter().map(|r| (Nodo::Reg(*r), self.g.k(0, r.ancho()))).collect();
+            self.rehacer(&sub);
         }
     }
     /// Go: la zona de argumentos es de quien llama. Si la función recibe o devuelve algo por ella, se accede a través de
@@ -2090,7 +2109,7 @@ impl Func {
             if !seguro || w > 64 || (param && z < grupos[k].1) || (param && a / hueco > 50) {
                 continue;
             }
-            let v = if param { PARAM + (a / hueco) as u32 } else { k as u32 };
+            let v = if param { PARAM + (a / hueco) as u32 } else if (k as u32) < PARAM { k as u32 } else { LOCALES + k as u32 };
             self.var_w.insert(v, w as u8);
             for d in a..z {
                 var.insert(d, (v, a));
@@ -3124,10 +3143,16 @@ impl Func {
     fn casos(&self, b: usize, v: Id, nivel: u32, ctx: &Ctx) -> Option<(Id, BTreeMap<u64, u64>, bool)> {
         if let Some(x) = self.indice(v, nivel, ctx.defs, ctx.e) {
             if let Some((vals, muestra)) = self.valores(x, b, ctx, 0, true) {
-                return Some((x, self.destinos_de(v, x, vals, ctx.defs, ctx.e)?, muestra));
+                let hoja = (x, self.destinos_de(v, x, vals, ctx.defs, ctx.e)?, muestra);
+                // De un muestreo se escapan valores (los bits que tapa una máscara): mejor un cálculo intermedio acotado.
+                let exacto = muestra.then(|| self.casos_calculados(b, v, nivel, ctx).filter(|c| !c.2)).flatten();
+                return Some(exacto.unwrap_or(hoja));
             }
         }
-        // El índice puede ser un cálculo con varias variables, comparado ya calculado.
+        self.casos_calculados(b, v, nivel, ctx)
+    }
+    /// El índice puede ser un cálculo con varias variables, comparado ya calculado.
+    fn casos_calculados(&self, b: usize, v: Id, nivel: u32, ctx: &Ctx) -> Option<(Id, BTreeMap<u64, u64>, bool)> {
         self.cortes(v, nivel, ctx).into_iter().rev().find_map(|x| {
             let (vals, muestra) = self.valores(x, b, ctx, 0, false)?;
             Some((x, self.destinos_de(v, x, vals, ctx.defs, ctx.e)?, muestra))
@@ -3420,6 +3445,8 @@ impl Func {
 
 /// Primer número de las variables que son parámetros en la pila (`Reg` 200 en adelante).
 pub const PARAM: u32 = 200;
+/// Desde aquí se numeran las variables de la pila que ya no caben antes de `PARAM`.
+const LOCALES: u32 = 256;
 
 struct Copia<'a> {
     viejo: Grafo,

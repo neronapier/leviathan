@@ -207,6 +207,9 @@ impl Entorno for Prog {
     fn por_puntero(&self, d: u64) -> bool {
         self.go.as_ref().is_none_or(|g| g.citadas.contains(&d))
     }
+    fn sin_convenio(&self, d: u64) -> bool {
+        self.go.as_ref().is_some_and(|g| g.datos.funciones.get(&d).is_none_or(|f| f.abi == lev_binario::go_meta::AbiGo::Desconocida))
+    }
     fn duda_de(&self, d: u64) -> Option<&'static str> {
         self.go.as_ref()?.duda(d)
     }

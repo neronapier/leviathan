@@ -25,7 +25,7 @@ const FUERA: &str = "Go: rutina del runtime que lee o cambia el estado de la gor
 /// Rutinas que no vuelven a quien las llama y no lo muestran en su código.
 const SIN_VUELTA: &[&str] = &["runtime.panicBounds", "runtime.gogo", "runtime.goexit", "runtime.abort", "runtime.exit", "runtime.gopanic", "runtime.throw", "runtime.fatal", "runtime.fatalthrow", "runtime.fatalpanic"];
 /// Cambian de pila o de gorrutina: su efecto no es el de una función.
-const FUERA_DE_CONVENIO: &[&str] = &["runtime.gogo", "runtime.mcall", "runtime.systemstack", "runtime.morestack", "runtime.morestack_noctxt", "runtime.asmcgocall", "runtime.cgocallback", "runtime.goexit", "runtime.rt0_go", "runtime.mstart", "runtime.sigreturn__sigaction", "runtime.asyncPreempt", "runtime.debugCallV2", "runtime.panicBounds", "runtime.sigtramp", "runtime.sigreturn"];
+const FUERA_DE_CONVENIO: &[&str] = &["runtime.gogo", "runtime.mcall", "runtime.systemstack", "runtime.morestack", "runtime.morestack_noctxt", "runtime.asmcgocall", "runtime.cgocallback", "runtime.goexit", "runtime.rt0_go", "runtime.mstart", "runtime.sigreturn__sigaction", "runtime.asyncPreempt", "runtime.debugCallV2", "runtime.panicBounds", "runtime.sigtramp", "runtime.cgoSigtramp", "runtime.sigreturn"];
 
 /// Registros de argumentos y de resultados de las rutinas de ensamblador que el runtime declara en Go.
 const DECLARADAS: &[(&str, u8, u8)] = &[

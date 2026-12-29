@@ -183,7 +183,7 @@ const GO_ARM_ENT: [Reg; 19] = une::<16, 3, 19>(seguidos(64, 1), [Reg::x(26), Reg
 const GO_ARM_FLOT: [Reg; 16] = seguidos(96, 2);
 /// Todos menos X18 (de la plataforma), X28 (la gorrutina), X29 y SP.
 const VOL_GO_ARM: [Reg; 96] = une::<92, 4, 96>(une::<28, 64, 92>(une::<18, 10, 28>(seguidos(64, 1), une::<9, 1, 10>(seguidos(83, 1), [Reg(94)])), seguidos(96, 1)), BANDERAS_ARM);
-const GO64: Go = Go { clase: ClaseGo::Interna, ent: GO64_ENT.split_at(9).0, flot: &GO64_FLOT, ceros: &[Reg(62), Reg(63)], desp: 8, gorrutina: Some(Reg(14)), contexto: Reg::RDX };
+const GO64: Go = Go { clase: ClaseGo::Interna, ent: GO64_ENT.split_at(9).0, flot: &GO64_FLOT, ceros: &[Reg(62), Reg(63), Reg::DF], desp: 8, gorrutina: Some(Reg(14)), contexto: Reg::RDX };
 const GO_ARM: Go = Go { clase: ClaseGo::Interna, ent: GO_ARM_ENT.split_at(16).0, flot: &GO_ARM_FLOT, ceros: &[], desp: 8, gorrutina: Some(Reg::x(28)), contexto: Reg::x(26) };
 pub static GO_X64: Convenio = Convenio {
     arq: Arq::X64, ptr: 64,
