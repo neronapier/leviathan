@@ -75,7 +75,8 @@ fn sin_aclarar(e: &dyn Entorno, dir: u64) -> bool {
 /// ¿Deja esta llamada sin definir los bits altos de su resultado? Las reglas de llamada no dicen qué hay ahí tras un `int`.
 fn es_sucia(conv: &Convenio, a: &Objetivo, f: Option<&Firma>) -> bool {
     // RISC-V, MIPS y PowerPC de 64 bits sí lo dicen: extienden el signo.
-    conv.ptr == 64 && conv.corto != Corto::Signo && f.is_some_and(|f| matches!(f.ret, Ret::Entero(..64)) && (f.sucia || matches!(a, Objetivo::Importada(_))))
+    // Con registros de 32 bits, un `int` los llena.
+    conv.corto != Corto::Signo && f.is_some_and(|f| if conv.ptr == 32 { f.sucia && matches!(f.ret, Ret::Entero(..32)) } else { matches!(f.ret, Ret::Entero(..64)) && (f.sucia || matches!(a, Objetivo::Importada(_))) })
 }
 /// Compatibilidad: registros de argumentos enteros en x86-64.
 pub fn enteros(win: bool) -> &'static [Reg] {
@@ -3573,7 +3574,8 @@ impl Func {
         } else if en || matches!(exigido, Some(Ret::Entero(_))) && (rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) || cabe(&pe, Some(self.conv.ent))) {
             // Con que en un camino los bits altos sean lo que dejó una llamada, quien llama no puede contar con ellos.
             let sucios = self.sucios();
-            let w = if mitad || self.conv.corto == Corto::Signo { 64 } else { rs.iter().map(|x| self.definidos(x.0, true, &sucios, &mut FxHashMap::default())).filter(|w| *w >= 8).min().unwrap_or(64) };
+            let w = if self.conv.corto == Corto::Signo { 64 } else { rs.iter().map(|x| self.definidos(x.0, true, &sucios, &mut FxHashMap::default())).filter(|w| *w >= 8).min().unwrap_or(64) };
+            let w = if mitad && w >= 32 { 64 } else { w };
             self.sucia = w < 64;
             Ret::Entero(match w { 8..16 => 8, 16..32 => 16, 32..64 => 32, _ if mitad || rs.iter().all(|x| entero(self, x.0)) => 32, _ if self.corto => { self.sucia = true; 32 } _ => 64 })
         } else {
@@ -3690,6 +3692,8 @@ impl Func {
         let mut de = |i: Id| self.definidos(i, sigue, sucios, visto);
         let w = match self.g.n(i) {
             Nodo::Indef(_) => 0,
+            // Lo que hubiera al entrar donde se devuelve el resultado, si por ahí no llegan argumentos.
+            Nodo::Reg(r) if r == self.conv.ent && !self.conv.enteros.contains(&r) => 0,
             Nodo::Tmp(t) => if self.restos.contains(&t) { 0 } else { sucios.get(&t).map_or(64, |x| x.0) },
             Nodo::Phi(p) => self.phis[&p].args.iter().map(|a| de(*a)).filter(|w| !solo || *w > 0).min().unwrap_or(0),
             Nodo::Si(_, a, b) => de(a).min(de(b)),
