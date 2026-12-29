@@ -12,6 +12,18 @@ use std::time::{Duration, Instant};
 const RESPUESTA: u64 = 1 << 20;
 const ARRANQUE: Duration = Duration::from_secs(300);
 
+fn orden(motor: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut o = Command::new(motor);
+    #[cfg(windows)]
+    {
+        // Sin ventana de consola.
+        use std::os::windows::process::CommandExt;
+        o.creation_flags(0x0800_0000);
+    }
+    o
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Peticion {
     pub id: u64,
@@ -90,15 +102,9 @@ impl Proceso {
     pub fn arrancar(a: &Ajustes, cancelar: &AtomicBool) -> Result<Self, Fallo> {
         let mal = |e: String| Fallo::Proceso(e);
         comprobar_modelo(&a.modelo).map_err(mal)?;
-        let mut o = Command::new(&a.motor);
+        let mut o = orden(&a.motor);
         o.arg("servir").arg("--modelo").arg(&a.modelo).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if a.cpu { o.arg("--cpu"); }
-        #[cfg(windows)]
-        {
-            // Sin ventana de consola.
-            use std::os::windows::process::CommandExt;
-            o.creation_flags(0x0800_0000);
-        }
         let mut hijo = o.spawn().map_err(|e| mal(format!("no se pudo arrancar {}: {e}", a.motor.display())))?;
         let (Some(entrada), Some(salida), Some(errores)) = (hijo.stdin.take(), hijo.stdout.take(), hijo.stderr.take()) else { return Err(mal("no se puede hablar con el proceso de la IA".into())) };
         let (tx, lineas) = sync_channel(4);
@@ -191,7 +197,7 @@ pub struct Descargable {
     pub sha256: String,
 }
 pub fn descargables(motor: &Path) -> Result<Vec<Descargable>, String> {
-    let r = Command::new(motor).arg("modelos").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("no se pudo arrancar {}: {e}", motor.display()))?;
+    let r = orden(motor).arg("modelos").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("no se pudo arrancar {}: {e}", motor.display()))?;
     serde_json::from_slice(&r.stdout).map_err(|_| "el proceso de la IA no dice qué modelos hay".into())
 }
 /// Baja un modelo. La suma la comprueba quien lo baja, antes de dar por bueno el archivo.
@@ -199,13 +205,8 @@ pub fn descargar(motor: &Path, id: &str, carpeta: &Path, cancelar: &AtomicBool, 
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Paso { hecho: u64, total: u64, archivo: Option<PathBuf> }
-    let mut o = Command::new(motor);
+    let mut o = orden(motor);
     o.arg("descargar").arg(id).arg(carpeta).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        o.creation_flags(0x0800_0000);
-    }
     let mut h = o.spawn().map_err(|e| Fallo::Proceso(format!("no se pudo arrancar {}: {e}", motor.display())))?;
     let (Some(s), Some(e)) = (h.stdout.take(), h.stderr.take()) else { return Err(Fallo::Proceso("no se puede hablar con el proceso de la IA".into())) };
     let (tx, rx) = sync_channel(64);
