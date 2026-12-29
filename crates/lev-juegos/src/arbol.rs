@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub trait Arbol: Sync {
+    /// Archivos que no son del conjunto, pero están al lado y se pueden consultar.
+    fn vecinos(&self) -> &[String] {
+        &[]
+    }
     /// Rutas relativas con «/», ordenadas.
     fn rutas(&self) -> &[String];
     fn largo(&self, ruta: &str) -> u64;
@@ -92,13 +96,70 @@ impl Arbol for Carpeta {
             let i = pos as usize;
             return self.leer(ruta).and_then(|b| b.get(i..).map(|b| b[..n.min(b.len())].to_vec())).unwrap_or_default();
         }
-        std::fs::File::open(self.raiz.join(ruta)).and_then(|mut f| f.seek(SeekFrom::Start(pos)).map(|_| f)).map_or(vec![], |f| inicio(f, n))
+        del_disco(&self.raiz.join(ruta), pos, n)
     }
+}
+pub(crate) fn del_disco(ruta: &Path, pos: u64, n: usize) -> Vec<u8> {
+    std::fs::File::open(ruta).and_then(|mut f| f.seek(SeekFrom::Start(pos)).map(|_| f)).map_or(vec![], |f| inicio(f, n))
 }
 fn inicio(f: std::fs::File, n: usize) -> Vec<u8> {
     let mut v = vec![];
     _ = f.take(n as u64).read_to_end(&mut v);
     v
+}
+
+/// Un solo archivo abierto por su cuenta. Los de su carpeta no forman parte de él, pero le dan los datos que guarda fuera.
+pub struct Suelto {
+    propio: [String; 1],
+    datos: Arc<Vec<u8>>,
+    /// Por su nombre en minúsculas: los juegos hechos en Windows no siempre lo citan igual.
+    junto: BTreeMap<String, (PathBuf, u64)>,
+    vecinos: Vec<String>,
+}
+impl Suelto {
+    pub fn nuevo(ruta: &Path, datos: Vec<u8>) -> Self {
+        let nombre = ruta.file_name().map_or("archivo".into(), |n| n.to_string_lossy().into_owned());
+        let dir = ruta.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let mut o = Suelto { propio: [nombre.clone()], datos: Arc::new(datos), junto: BTreeMap::new(), vecinos: vec![] };
+        for (d, p) in [(dir.to_path_buf(), ""), (dir.join("Resources"), "Resources/")] {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten().take(MAX_ARCHIVOS) {
+                let (Ok(t), Some(n)) = (e.file_type(), e.file_name().to_str().map(|n| format!("{p}{n}"))) else { continue };
+                if !t.is_file() || n == nombre { continue }
+                o.junto.insert(n.to_lowercase(), (e.path(), e.metadata().map_or(0, |m| m.len())));
+                o.vecinos.push(n);
+            }
+        }
+        o.vecinos.sort();
+        o
+    }
+    /// Devuelve el archivo, sin copiarlo si nadie más lo tiene.
+    pub fn soltar(self) -> (String, Vec<u8>) {
+        let [n] = self.propio;
+        (n, Arc::unwrap_or_clone(self.datos))
+    }
+}
+impl Arbol for Suelto {
+    fn vecinos(&self) -> &[String] {
+        &self.vecinos
+    }
+    fn rutas(&self) -> &[String] {
+        &self.propio
+    }
+    fn largo(&self, ruta: &str) -> u64 {
+        if ruta == self.propio[0] { return self.datos.len() as u64 }
+        self.junto.get(&ruta.to_lowercase()).map_or(0, |x| x.1)
+    }
+    fn leer(&self, ruta: &str) -> Option<Arc<Vec<u8>>> {
+        if ruta == self.propio[0] { return Some(self.datos.clone()) }
+        let x = self.junto.get(&ruta.to_lowercase()).filter(|x| x.1 <= crate::util::TOPE as u64)?;
+        std::fs::read(&x.0).ok().map(Arc::new)
+    }
+    fn trozo(&self, ruta: &str, pos: u64, n: usize) -> Vec<u8> {
+        if ruta == self.propio[0] {
+            return usize::try_from(pos).ok().and_then(|i| self.datos.get(i..)).map_or(vec![], |b| b[..n.min(b.len())].to_vec());
+        }
+        self.junto.get(&ruta.to_lowercase()).map_or(vec![], |x| del_disco(&x.0, pos, n))
+    }
 }
 
 /// Archivos en memoria.

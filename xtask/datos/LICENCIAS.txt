@@ -22,5 +22,7 @@ Interfaz pública de Kotlin (kotlin.idx) | kotlin-stdlib 2.5.0 | Apache-2.0 | ht
 Funciones del entorno de Go (go_runtime.tsv) | fuentes de Go 1.27.4; las explicaciones son propias | BSD-3-Clause | https://github.com/golang/go
 Tablas de instrucciones de Hermes | BytecodeList.def y Builtins.def de 11 versiones, de la 0.6.0 a la 260318099.0.9 | MIT | https://github.com/facebook/hermes
 Tablas de instrucciones de V8 | fuentes de V8 y programas oficiales de Node 18, 20, 22, 24 y 26 y de Electron 30, 36, 41 y 45 | BSD-3-Clause (V8); MIT (Node y Electron) | https://github.com/v8/v8, https://github.com/nodejs/node y https://github.com/electron/electron
+Cabeceras de códigos de Vorbis (vorbis.lzma) | las que genera libvorbis 1.3.7 para cada frecuencia, número de canales y calidad | BSD-3-Clause | https://xiph.org/vorbis
+Orden de los campos de los objetos de Unity (campos.txt) | escrito para Leviathan consultando la tabla de tipos de UnityPy 1.25.4, que viene de AssetRipper.Tpk | MIT | https://github.com/K0lb3/UnityPy y https://github.com/AssetRipper/Tpk
 Huellas de V8 en Electron | índice oficial de publicaciones de Electron, 29-12-2026 | MIT | https://releases.electronjs.org
 @DATOS@
