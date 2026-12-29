@@ -312,16 +312,16 @@ impl B<'_> {
         if m.raiz_de(v) == "uninitialized_value" { return Ok(Ex::Nulo) }
         match m.clase(v) {
             "shared_function_info" => self.func(v, ctx),
-            "object_boilerplate_description" => self.objeto(v, ctx),
+            "object_boilerplate_description" => self.objeto(v, ctx, false),
             "array_boilerplate_description" => self.matriz(v, ctx, prof),
             _ => self.constante(v),
         }
     }
 
-    fn objeto(&self, v: Val, ctx: Ambito) -> Result<Ex, String> {
+    fn objeto(&self, v: Val, ctx: Ambito, sin_padre: bool) -> Result<Ex, String> {
         let (e, fl) = self.literal(v, ctx)?;
         let mut r: Vec<Miembro> = e.into_iter().map(|(k, v)| Miembro::Valor(k, v)).collect();
-        if fl & 16 != 0 { r.insert(0, Miembro::Valor(Ex::Interna("__proto__"), Ex::Nulo)) }
+        if sin_padre || fl & 16 != 0 { r.insert(0, Miembro::Valor(Ex::Interna("__proto__"), Ex::Nulo)) }
         Ok(Ex::Objeto(r))
     }
 
@@ -723,7 +723,7 @@ impl B<'_> {
                     pon = Some(Ex::Regex(p, cad(&[('d', 7), ('g', 0), ('i', 1), ('m', 2), ('s', 5), ('u', 4), ('v', 8), ('y', 3)].iter().filter(|x| i.a[2] >> x.1 & 1 == 1).map(|x| x.0).collect::<String>())));
                 }
                 "CreateArrayLiteral" => pon = Some(self.matriz(self.con(i.a[0]), e.ctx, 0)?),
-                "CreateObjectLiteral" => pon = Some(self.objeto(self.con(i.a[0]), e.ctx)?),
+                "CreateObjectLiteral" => pon = Some(self.objeto(self.con(i.a[0]), e.ctx, i.a[2] & 16 != 0)?),
                 "CreateEmptyArrayLiteral" => pon = Some(Ex::Matriz(vec![])), "CreateEmptyObjectLiteral" => pon = Some(Ex::Objeto(vec![])),
                 "CreateArrayFromIterable" => pon = Some(Ex::Matriz(vec![Ex::Expande(acc.b())])),
                 "CloneObject" => pon = Some(Ex::Objeto(vec![Miembro::Expande(r(0, self)?)])),

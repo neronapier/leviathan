@@ -187,7 +187,7 @@ fn ficha(b: &mut Vec<Bloque>, h: u32) -> bool {
 /// Definición única de cada variable.
 fn unicas(c: &Cuerpo) -> FxHashMap<Var, Ex> {
     let mut m: FxHashMap<Var, Option<Ex>> = FxHashMap::default();
-    for x in &c.bloques { for o in &x.ops { if let Op::Pon(v, e) = o { m.entry(*v).and_modify(|d| *d = None).or_insert_with(|| matches!(e, Ex::Casilla(..) | Ex::Func(..) | Ex::Ayuda(Ay::PrivGet | Ay::PrivSet, _)).then(|| e.clone())); } } }
+    for x in &c.bloques { for o in &x.ops { if let Op::Pon(v, e) = o { m.entry(*v).and_modify(|d| *d = None).or_insert_with(|| matches!(e, Ex::Casilla(..) | Ex::Func(..) | Ex::Ayuda(Ay::PrivGet | Ay::PrivSet | Ay::PrivPar, _)).then(|| e.clone())); } } }
     m.into_iter().filter_map(|(v, e)| Some((v, e?))).collect()
 }
 
@@ -214,6 +214,7 @@ fn privados(c: &mut Cuerpo, nom: &Nombres) {
     pon(c, &un);
     let un: FxHashMap<Var, Ex> = unicas(c).into_iter().filter(|(_, e)| matches!(e, Ex::Ayuda(Ay::PrivGet | Ay::PrivSet, _))).collect();
     pon(c, &un);
+    for x in &mut c.bloques { x.ops.retain(|o| !matches!(o, Op::Pon(v, _) if un.contains_key(v))) }
     for x in &mut c.bloques { x.cambia(&mut |e| {
         if let Ex::LlamaCon(f, o, a) = e {
             if priv_(f) { *e = Ex::Llama(o.toma().prop(f.toma()).b(), std::mem::take(a)); return }
@@ -267,6 +268,7 @@ fn clases(ar: &Archivo, c: &mut Cuerpo, nom: &Nombres) -> Result<(), String> {
             }
         }
         // Miembros privados.
+        let mut pares: Vec<Var> = vec![];
         for (i, o) in x.ops.iter().enumerate() {
             let Op::Haz(Ex::Asigna(s, w)) = o else { continue };
             if !es(s, "#") { continue }
@@ -275,7 +277,7 @@ fn clases(ar: &Archivo, c: &mut Cuerpo, nom: &Nombres) -> Result<(), String> {
             match val(w) {
                 Ex::Interna("%privado") => {}
                 f @ Ex::Func(..) if miembro(kind(&f)) => cl.miembros.push((kind(&f).contains("Static"), Miembro::Valor(s, f))),
-                Ex::Ayuda(Ay::PrivPar, p) => for (i, e) in p.iter().enumerate() { let f = val(e); if matches!(f, Ex::Func(..)) { cl.miembros.push((kind(&f).contains("Static"), if i == 0 { Miembro::Get(s.clone(), f) } else { Miembro::Set(s.clone(), f) })) } },
+                Ex::Ayuda(Ay::PrivPar, p) => { if let Ex::Var(v) = **w { pares.push(v) } for (i, e) in p.iter().enumerate() { let f = val(e); if matches!(f, Ex::Func(..)) { cl.miembros.push((kind(&f).contains("Static"), if i == 0 { Miembro::Get(s.clone(), f) } else { Miembro::Set(s.clone(), f) })) } } }
                 _ => return Err("miembro privado en una forma desconocida".into()),
             }
         }
@@ -293,7 +295,7 @@ fn clases(ar: &Archivo, c: &mut Cuerpo, nom: &Nombres) -> Result<(), String> {
         let mut d = d;
         if let Some(p) = proto { x.ops.insert(d + 1, Op::Pon(p, Ex::Var(cv).prop(Ex::Str(cad("prototype"))))); quita.iter_mut().for_each(|q| if *q > d { *q += 1 }) }
         for q in quita.into_iter().rev() { x.ops.remove(q); if q < d { d -= 1 } }
-        x.ops.retain(|o| !matches!(o, Op::Pon(u32::MAX, _)));
+        x.ops.retain(|o| !matches!(o, Op::Pon(u32::MAX, _)) && !matches!(o, Op::Pon(v, Ex::Ayuda(Ay::PrivPar, _)) if pares.contains(v)));
         let Some(p) = x.ops.iter().position(|o| matches!(o, Op::Pon(v, Ex::Clase(_)) if *v == cv)) else { return Err("clase perdida".into()) };
         d = p;
         // Las claves y la base se calculan dentro de la propia clase, en el mismo orden.
