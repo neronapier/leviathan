@@ -35,7 +35,7 @@ pub fn bajar(ar: &Archivo, t: &Tabla, f: &Funcion, ins: &[Instr]) -> Result<Baja
                 let d = u32e(cod, b.saturating_add(k as usize * 4)).ok_or("tabla de saltos cortada")? as i32;
                 let d = valida(i.pos as i64 + d as i64)?;
                 ini.push(d);
-                v.push((Ex::Num((min + k) as f64), d));
+                v.push((Ex::num((min + k) as f64), d));
             }
             tablas.insert(i.pos, v);
         }
@@ -92,7 +92,7 @@ pub fn bajar(ar: &Archivo, t: &Tabla, f: &Funcion, ins: &[Instr]) -> Result<Baja
             k += 1;
             let sig = || if hasta < fin { Ok(bi as u32 + 1) } else { Err("el código termina en un salto condicional") };
             let v = |n: usize| Ex::Var(i.r(n));
-            let num = |n: usize| Ex::Num(i.a[n] as f64);
+            let num = |n: usize| Ex::num(i.a[n] as f64);
             let s = |n: usize| ar.cadena(i.r(n)).map(Ex::Str);
             let arg = |n: u64| marco.checked_sub(reserva + n as u32).map(Ex::Var).ok_or("argumentos fuera del marco");
             let args = |n: u64| -> Result<Vec<Ex>, String> {
@@ -206,7 +206,7 @@ pub fn bajar(ar: &Archivo, t: &Tabla, f: &Funcion, ins: &[Instr]) -> Result<Baja
                 "CallWithNewTarget" => {
                     let n = if i.op.ends_with("Long") {
                         // El número de argumentos está en un registro, cargado como constante en el mismo bloque.
-                        ops.iter().rev().find_map(|o| match o { Op::Pon(r, e) if *r == i.r(3) => Some(if let Ex::Num(n) = e { Some(*n as u64) } else { None }), _ => None }).flatten().ok_or("número de argumentos desconocido")?
+                        ops.iter().rev().find_map(|o| match o { Op::Pon(r, e) if *r == i.r(3) => Some(if let Ex::Num(Real(n)) = e { Some(*n as u64) } else { None }), _ => None }).flatten().ok_or("número de argumentos desconocido")?
                     } else { i.a[3] };
                     let mut q = vec![v(1), v(2)];
                     q.extend(args(n)?.into_iter().skip(1));
@@ -251,19 +251,19 @@ pub fn bajar(ar: &Archivo, t: &Tabla, f: &Funcion, ins: &[Instr]) -> Result<Baja
                 "SelectObject" => pon(v(2)),
                 "LoadParam" => pon(if i.a[1] == 0 { Ex::Este } else { Ex::Param(i.r(1) - 1) }),
                 "LoadConstUInt8" => pon(num(1)),
-                "LoadConstInt" => pon(Ex::Num(i.a[1] as i64 as f64)),
-                "LoadConstDouble" => pon(Ex::Num(f64::from_bits(i.a[1]))),
+                "LoadConstInt" => pon(Ex::num(i.a[1] as i64 as f64)),
+                "LoadConstDouble" => pon(Ex::num(f64::from_bits(i.a[1]))),
                 "LoadConstBigInt" => pon(Ex::BigInt(ar.enteros.get(i.a[1] as usize).cloned().ok_or("entero grande inexistente")?)),
                 "LoadConstString" => pon(s(1)?),
                 "LoadConstEmpty" => pon(Ex::Vacio), "LoadConstUndefined" => pon(Ex::Indef), "LoadConstNull" => pon(Ex::Nulo),
-                "LoadConstTrue" => pon(Ex::Bool(true)), "LoadConstFalse" => pon(Ex::Bool(false)), "LoadConstZero" => pon(Ex::Num(0.0)),
+                "LoadConstTrue" => pon(Ex::Bool(true)), "LoadConstFalse" => pon(Ex::Bool(false)), "LoadConstZero" => pon(Ex::num(0.0)),
                 "CoerceThisNS" => pon(v(1)),
                 "LoadThisNS" => pon(Ex::Este),
                 "ToNumber" => pon(Ex::Un(Uni::Mas, v(1).b())),
                 // Distinto de `+x`: admite enteros grandes.
                 "ToNumeric" => pon(ay(Ay::ANumero, vec![v(1)])),
-                "ToInt32" => pon(Ex::Bin(Bin::O, v(1).b(), Ex::Num(0.0).b())),
-                "ToUint32" => pon(Ex::Bin(Bin::DerU, v(1).b(), Ex::Num(0.0).b())),
+                "ToInt32" => pon(Ex::Bin(Bin::O, v(1).b(), Ex::num(0.0).b())),
+                "ToUint32" => pon(Ex::Bin(Bin::DerU, v(1).b(), Ex::num(0.0).b())),
                 "AddEmptyString" => pon(Ex::Plantilla(vec![cad(""), cad("")], vec![v(1)])),
                 "ToPropertyKey" => pon(ay(Ay::AClave, vec![v(1)])),
                 "GetArgumentsPropByVal" | "GetArgumentsPropByValLoose" | "GetArgumentsPropByValStrict" => pon(Ex::Args.prop(v(1))),
@@ -384,7 +384,7 @@ pub fn interna(n: &'static str, mut a: Vec<Ex>) -> Result<Ex, String> {
         ("exponentiationOperator", 2) => { let b = a.remove(1); Ok(Ex::Bin(Bin::Exp, a.remove(0).b(), b.b())) }
         ("setFunctionName", _) => ay(Ay::NombraFn, a),
         ("exportAll", 2) => ay(Ay::ExportaTodo, a),
-        ("requireFast", 1) => Ok(Ex::Llama(Ex::Global(cad("require")).b(), a)),
+        ("requireFast", 1) => Ok(Ex::Llama(Ex::Interna("$modulo").b(), a)),
         ("makeAsyncIterator", 1) => ay(Ay::IterAsinc, a),
         ("awaitAsyncGenerator", 1) => ay(Ay::EsperaGen, a),
         _ => Err(format!("función interna {p} con {} argumentos sin traducir", a.len())),

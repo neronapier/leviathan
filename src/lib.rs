@@ -1,5 +1,6 @@
 pub mod analisis;
 pub mod bruto;
+pub mod correcciones;
 pub mod exportar;
 pub mod ficha;
 pub mod go;
@@ -8,9 +9,11 @@ pub mod identificar;
 pub mod juegos;
 pub mod lenguaje;
 pub mod material;
+pub mod memoria;
 pub mod modelo;
 pub mod motores;
 pub mod nativo;
+pub mod persistencia;
 pub mod recursos;
 pub mod verificar;
 

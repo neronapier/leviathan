@@ -61,7 +61,7 @@ pub fn separar(i: &Indice) -> Origenes {
         if let Some(b) = &f.biblioteca {
             pon(&mut o, k, Origen::Biblioteca, Certeza::Deducido, Evidencia::en(f.dir, format!("coincide con la firma de {b}")));
         }
-        if f.origen_nombre != OrigenNombre::Inventado && let Some(q) = por_nombre(&f.nombre) {
+        if !matches!(f.origen_nombre, OrigenNombre::Inventado | OrigenNombre::Usuario) && let Some(q) = por_nombre(&f.nombre) {
             pon(&mut o, k, q, Certeza::Deducido, Evidencia::en(f.dir, format!("su nombre es {}", f.nombre)));
         }
         if let Some(b) = f.fuente.as_deref().and_then(ruta_ajena) {

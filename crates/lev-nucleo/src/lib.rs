@@ -10,6 +10,7 @@ pub mod emular;
 pub mod func;
 pub mod generar;
 pub mod f80;
+pub mod fijar;
 pub mod ir;
 pub mod maquina;
 pub mod mips;

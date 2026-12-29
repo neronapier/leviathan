@@ -6,7 +6,7 @@ use crate::modelo::{parse_hex, sanear, Funcion, Programa};
 use crate::verificar::{Informe, Nivel};
 use lev_proyecto::proyecto::{Proyecto, Ref};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Nombres y comentarios del analista. Las claves son direcciones en hexadecimal.
@@ -16,6 +16,8 @@ pub struct Notas {
     pub simbolos: BTreeMap<String, String>,
     /// Función -> nombre original -> nombre nuevo.
     pub locales: BTreeMap<String, BTreeMap<String, String>>,
+    /// Instrucciones de las líneas donde estaba cada local. Su nombre original cambia al corregir una firma; esto, apenas.
+    pub sitios: BTreeMap<String, BTreeMap<String, BTreeSet<u64>>>,
     pub comentarios: BTreeMap<String, String>,
 }
 pub fn clave(d: u64) -> String {
@@ -25,6 +27,10 @@ pub fn clave(d: u64) -> String {
 pub struct Vista {
     pub doc: Documento,
     pub notas: Notas,
+    /// Función -> nombre que tiene ahora la local -> el de `notas.locales`.
+    locales: BTreeMap<String, BTreeMap<String, String>>,
+    /// Nombres ya corregidos que el C aún no lleva: se está repitiendo.
+    adelantados: BTreeMap<u64, String>,
     pub por_dir: HashMap<u64, usize>,
     /// Funciones que llaman a cada función.
     pub llamadores: Vec<Vec<usize>>,
@@ -60,6 +66,63 @@ pub struct Abierta {
 pub enum Objetivo {
     Simbolo(u64),
     Local(u64, String),
+    Tipo(String),
+    /// Tipo y desplazamiento.
+    Campo(String, u64),
+}
+
+/// Vacío también vale: restaura el original.
+fn es_de_c(n: &str) -> Result<(), String> {
+    if super::codigo::reservada(n) {
+        return Err(format!("{n} es una palabra reservada de C."));
+    }
+    if n.starts_with(|c: char| c.is_ascii_digit()) || !n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("Usa solo letras sin tilde, números y guion bajo, sin empezar por un número.".into());
+    }
+    Ok(())
+}
+/// Parámetros y variables que declara una función.
+fn declaradas(c: &str) -> HashSet<&str> {
+    fn ultima(l: &str) -> Option<&str> {
+        l.trim_end_matches([';', ',', ')']).split(|c| !es_ident(c)).rfind(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit()))
+    }
+    let Some(cuerpo) = c.find('{') else { return HashSet::new() };
+    let params = c[..cuerpo].split(['(', ',', ')']).skip(1).filter_map(ultima);
+    params.chain(c[cuerpo..].lines().skip(1).take_while(|l| !l.trim().is_empty()).filter_map(ultima)).collect()
+}
+/// Instrucciones de las líneas en que aparece cada local.
+fn sitios(f: &Funcion) -> HashMap<&str, BTreeSet<u64>> {
+    let Some(c) = &f.c else { return HashMap::new() };
+    let mut m: HashMap<&str, BTreeSet<u64>> = declaradas(c).into_iter().map(|w| (w, BTreeSet::new())).collect();
+    let lineas: Vec<&str> = c.lines().collect();
+    for l in &f.lineas {
+        let Some(t) = l.n.checked_sub(1).and_then(|n| lineas.get(n)) else { continue };
+        for w in t.split(|c| !es_ident(c)) {
+            if let Some(s) = m.get_mut(w) { s.extend(l.dirs.iter().filter_map(|d| parse_hex(d))) }
+        }
+    }
+    m
+}
+/// Dónde está ahora cada local renombrada: donde estaba o, si se han numerado de otra forma, en la que ocupa sus mismas
+/// instrucciones. Si no está claro cuál es, no se le pone el nombre a ninguna.
+fn situar(notas: &Notas, por_dir: &HashMap<u64, usize>, p: &Programa) -> BTreeMap<String, BTreeMap<String, String>> {
+    notas.locales.iter().map(|(k, m)| {
+        let (Some(antes), Some(f)) = (notas.sitios.get(k), parse_hex(k).and_then(|d| por_dir.get(&d)).map(|i| &p.funciones[*i])) else {
+            return (k.clone(), m.keys().map(|v| (v.clone(), v.clone())).collect());
+        };
+        let ahora = sitios(f);
+        let parecido = |a: &BTreeSet<u64>, b: &BTreeSet<u64>| a.intersection(b).count() as f32 / a.union(b).count().max(1) as f32;
+        let mut r = BTreeMap::new();
+        for v in m.keys() {
+            let Some(s) = antes.get(v).filter(|s| !s.is_empty()) else { r.insert(v.clone(), v.clone()); continue };
+            // Los parámetros no cambian de número.
+            if ahora.get(&v[..]).is_some_and(|x| x == s || v.starts_with("param_")) { r.insert(v.clone(), v.clone()); continue }
+            let mut c: Vec<(f32, &str)> = ahora.iter().filter(|x| !x.0.starts_with("param_")).map(|(w, x)| (parecido(s, x), *w)).filter(|x| x.0 >= 0.5).collect();
+            c.sort_by(|a, b| b.0.total_cmp(&a.0));
+            if c.first().is_some_and(|x| c.get(1).is_none_or(|y| y.0 < x.0)) { r.entry(c[0].1.to_string()).or_insert_with(|| v.clone()); }
+        }
+        (k.clone(), r)
+    }).collect()
 }
 
 /// Contenido de un archivo recuperado, o qué es si no es texto.
@@ -119,7 +182,8 @@ impl Vista {
             }
             _ => vec![],
         };
-        Self { doc, notas, por_dir, llamadores, importaciones, cadenas, secciones, archivos, modulos }
+        let locales = match &doc.contenido { Contenido::Nativo { programa, .. } => situar(&notas, &por_dir, programa), _ => BTreeMap::new() };
+        Self { doc, notas, locales, adelantados: BTreeMap::new(), por_dir, llamadores, importaciones, cadenas, secciones, archivos, modulos }
     }
 
     pub fn programa(&self) -> Option<&Programa> {
@@ -190,14 +254,31 @@ impl Vista {
         }
     }
     pub fn nombre(&self, f: &Funcion) -> String {
-        self.notas.simbolos.get(&clave(f.dir)).cloned().unwrap_or_else(|| f.nombre.clone())
+        self.puesto(f.dir).cloned().unwrap_or_else(|| f.nombre.clone())
+    }
+    /// Nombre que le ha dado el analista y que el C no lleva.
+    fn puesto(&self, d: u64) -> Option<&String> {
+        self.adelantados.get(&d).or_else(|| self.notas.simbolos.get(&clave(d)))
+    }
+    pub fn adelantados(&self) -> impl Iterator<Item = (&u64, &String)> {
+        self.adelantados.iter()
+    }
+    /// Muestra ya un nombre que el C aún no lleva. Vacío, deja el del C.
+    pub fn adelantar(&mut self, d: u64, n: &str) -> Result<(), String> {
+        if n.is_empty() { self.adelantados.remove(&d); } else { self.adelantados.insert(d, n.into()); }
+        if self.notas.simbolos.remove(&clave(d)).is_some() { self.guardar() } else { Ok(()) }
+    }
+    pub fn anotar_nombre(&mut self, d: u64, n: &str) -> Result<(), String> {
+        self.notas.simbolos.insert(clave(d), n.into());
+        self.guardar()
     }
 
     /// Sustituciones que se aplican al texto de una función.
     fn cambios(&self, f: &Funcion) -> HashMap<String, String> {
-        let mut m: HashMap<String, String> = self.notas.locales.get(&clave(f.dir)).cloned().unwrap_or_default().into_iter().collect();
+        let k = clave(f.dir);
+        let mut m: HashMap<String, String> = self.locales.get(&k).into_iter().flatten().filter_map(|(ahora, v)| Some((ahora.clone(), self.notas.locales.get(&k)?.get(v)?.clone()))).collect();
         for (n, d) in f.refs.iter().map(|r| (&r.nombre, r.dir)).chain([(&f.nombre, f.dir), (&f.id, f.dir)]) {
-            if let Some(x) = self.notas.simbolos.get(&clave(d)) {
+            if let Some(x) = self.puesto(d) {
                 m.insert(n.clone(), x.clone());
                 m.insert(sanear(n), x.clone());
             }
@@ -245,32 +326,35 @@ impl Vista {
         }
         // Solo son locales los nombres que la función declara: parámetros y variables.
         let original = m.iter().find(|(_, v)| *v == palabra).map_or(palabra.to_string(), |(k, _)| k.clone());
-        let declarada = |l: &str| {
-            let l = l.trim_end_matches([';', ',', ')']);
-            l.split(|c| !es_ident(c)).rfind(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit())) == Some(&original[..])
-        };
         let c = f.c.as_deref()?;
-        let cuerpo = c.find('{')?;
-        let params = c[..cuerpo].split(['(', ',', ')']).skip(1).any(declarada);
-        let vars = c[cuerpo..].lines().skip(1).take_while(|l| !l.trim().is_empty()).any(declarada);
-        (params || vars).then_some(Objetivo::Local(f.dir, original))
+        if declaradas(c).contains(&original[..]) {
+            return Some(Objetivo::Local(f.dir, original));
+        }
+        let tipos = &self.programa()?.tipos;
+        if tipos.iter().any(|t| t.nombre == palabra) {
+            return Some(Objetivo::Tipo(palabra.into()));
+        }
+        // Un campo, si solo lo tiene uno de los tipos que aparecen en la función.
+        let palabras: HashSet<&str> = c.split(|c| !es_ident(c)).collect();
+        let mut de = tipos.iter().filter(|t| palabras.contains(&t.nombre[..])).filter_map(|t| Some(Objetivo::Campo(t.nombre.clone(), t.campos.iter().find(|x| x.nombre == palabra)?.desp)));
+        de.next().filter(|_| de.next().is_none())
+    }
+    /// ¿Es un nombre de C que aquí no usa otra cosa?
+    pub fn comprobar_nombre(&self, d: u64, nuevo: &str) -> Result<(), String> {
+        es_de_c(nuevo)?;
+        if !nuevo.is_empty() && self.choca(d, nuevo) {
+            return Err(format!("{nuevo} ya se usa donde aparece este símbolo."));
+        }
+        Ok(())
     }
 
     /// Un nombre vacío restaura el original.
     pub fn renombrar(&mut self, o: &Objetivo, nuevo: &str) -> Result<(), String> {
         let nuevo = nuevo.trim();
-        let valido = !nuevo.starts_with(|c: char| c.is_ascii_digit()) && nuevo.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if super::codigo::reservada(nuevo) {
-            return Err(format!("{nuevo} es una palabra reservada de C."));
-        }
-        if !valido {
-            return Err("Usa solo letras sin tilde, números y guion bajo, sin empezar por un número.".into());
-        }
+        es_de_c(nuevo)?;
         let (mapa, k) = match o {
             Objetivo::Simbolo(d) => {
-                if !nuevo.is_empty() && self.choca(*d, nuevo) {
-                    return Err(format!("{nuevo} ya se usa donde aparece este símbolo."));
-                }
+                self.comprobar_nombre(*d, nuevo)?;
                 (&mut self.notas.simbolos, clave(*d))
             }
             Objetivo::Local(f, n) => {
@@ -279,8 +363,10 @@ impl Vista {
                 if !nuevo.is_empty() && nuevo != n && usados.contains(nuevo) {
                     return Err(format!("{nuevo} ya se usa en esta función."));
                 }
+                self.fijar_locales(*f, n);
                 (self.notas.locales.entry(clave(*f)).or_default(), n.clone())
             }
+            Objetivo::Tipo(_) | Objetivo::Campo(..) => return Err("Los tipos se corrigen en el programa, no como anotación.".into()),
         };
         if nuevo.is_empty() {
             mapa.remove(&k);
@@ -289,13 +375,27 @@ impl Vista {
         }
         self.guardar()
     }
+    /// Pone las locales renombradas de una función con el nombre y el sitio que tienen ahora, y prepara `n`.
+    fn fijar_locales(&mut self, d: u64, n: &str) {
+        let k = clave(d);
+        let Some(f) = self.por_dir.get(&d).and_then(|i| self.programa()?.funciones.get(*i)) else { return };
+        let ahora = sitios(f);
+        let mut de = self.locales.get(&k).cloned().unwrap_or_default();
+        de.entry(n.into()).or_insert_with(|| n.into());
+        let viejas = self.notas.locales.get(&k).cloned().unwrap_or_default();
+        let nuevas = de.iter().filter_map(|(a, v)| Some((a.clone(), viejas.get(v)?.clone()))).collect();
+        let donde = de.keys().filter_map(|a| Some((a.clone(), ahora.get(&a[..])?.clone()))).collect();
+        self.locales.insert(k.clone(), de.keys().map(|a| (a.clone(), a.clone())).collect());
+        self.notas.locales.insert(k.clone(), nuevas);
+        self.notas.sitios.insert(k, donde);
+    }
     /// ¿Otro símbolo se llama así, o ya aparece ese nombre en alguna función que usa este?
     fn choca(&self, d: u64, nuevo: &str) -> bool {
         let Some(p) = self.programa() else { return false };
         let otra = p.funciones.iter().any(|f| f.dir != d && (self.nombre(f) == nuevo || f.nombre == nuevo));
         let usa = |f: &Funcion| f.dir == d || f.refs.iter().any(|r| r.dir == d);
         let aparece = |i: usize| self.abrir(i).lineas.iter().any(|l| l.split(|c| !es_ident(c)).any(|w| w == nuevo));
-        let actual = p.funciones.iter().filter(|f| f.dir == d).map(|f| self.nombre(f)).chain(self.notas.simbolos.get(&clave(d)).cloned()).any(|n| n == nuevo);
+        let actual = p.funciones.iter().filter(|f| f.dir == d).map(|f| self.nombre(f)).chain(self.puesto(d).cloned()).any(|n| n == nuevo);
         let original = p.funciones.iter().any(|f| f.dir == d && f.nombre == nuevo) || p.funciones.iter().flat_map(|f| &f.refs).any(|r| r.dir == d && r.nombre == nuevo);
         !actual && !original && (otra || self.notas.simbolos.iter().any(|(k, v)| v == nuevo && *k != clave(d)) || (0..p.funciones.len()).any(|i| usa(&p.funciones[i]) && aparece(i)))
     }
@@ -321,7 +421,7 @@ impl Vista {
     }
     pub fn exportar(&self) -> String {
         let Some(p) = self.programa() else { return String::new() };
-        let m = p.funciones.iter().filter_map(|f| Some((f.id.clone(), self.notas.simbolos.get(&clave(f.dir))?.clone()))).collect();
+        let m = p.funciones.iter().filter_map(|f| Some((f.id.clone(), self.puesto(f.dir)?.clone()))).collect();
         let mut s = format!("/* {}: {} */\n{}", self.doc.nombre, p.formato, sustituir(&p.cabecera, &m));
         for (i, f) in p.funciones.iter().enumerate() {
             s.push_str(&format!("\n/* 0x{:x} | {} */\n{}\n", f.dir, self.cat(i).nombre(), self.abrir(i).lineas.join("\n")));

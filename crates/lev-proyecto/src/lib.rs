@@ -9,6 +9,7 @@
 //! assert!(p.texto("src/principal.c").unwrap().contains("int principal(void)"));
 //! ```
 #![forbid(unsafe_code)]
+pub mod ancla;
 mod comprobar;
 mod emitir;
 mod gestionado;
@@ -29,6 +30,7 @@ pub mod texto;
 #[doc(hidden)]
 pub mod tipos;
 
+pub use ancla::{Ancla, CorreccionTipos};
 pub use comprobar::comprobar;
 pub use material::Material;
 pub use proyecto::*;

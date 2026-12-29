@@ -10,11 +10,19 @@ use lev_juegos::{Arbol, Carpeta, Memoria};
 use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
 use lev_proyecto::proyecto::Proyecto;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+
+/// Lo que se sabe de otros análisis del mismo archivo, y lo que ha corregido el usuario.
+#[derive(Default)]
+pub struct Sesion {
+    pub memoria: crate::memoria::Memoria,
+    pub correcciones: crate::correcciones::Correcciones,
+}
 
 /// Progreso y cancelación, visibles desde otro hilo.
 #[derive(Default)]
@@ -22,6 +30,7 @@ pub struct Control {
     pub cancelar: Arc<AtomicBool>,
     pub hechas: AtomicUsize,
     pub total: AtomicUsize,
+    sesion: RwLock<Arc<Sesion>>,
     etapa: Mutex<String>,
 }
 impl Control {
@@ -37,6 +46,12 @@ impl Control {
         }
         Ok(())
     }
+    pub fn sesion(&self) -> Arc<Sesion> {
+        self.sesion.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub fn poner_sesion(&self, s: Sesion) {
+        *self.sesion.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(s);
+    }
     pub fn comprobar(&self) -> Result<()> {
         if self.cancelar.load(Relaxed) {
             bail!("análisis cancelado");
@@ -45,11 +60,12 @@ impl Control {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub enum Contenido {
     /// Código máquina: C y un informe por función.
     Nativo { programa: Box<Programa>, informes: Option<Vec<Informe>>, aviso: Option<String> },
     /// Código de alto nivel recuperado de bytecode.
-    Fuentes(Salida),
+    Fuentes(#[serde(with = "motores::guardar")] Salida),
     /// Imágenes, audio, fuentes, bases de datos… que acompañan a los programas.
     Recursos(Vec<Recurso>),
     /// Todo lo anterior, relacionado. `programas` es la carpeta de cada unidad del proyecto.
@@ -57,6 +73,7 @@ pub enum Contenido {
     Fallo(String),
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Documento {
     pub nombre: String,
     pub origen: PathBuf,
@@ -100,6 +117,15 @@ fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>,
                 return Ok(());
             }
             // Un ejecutable con un añadido ilegible sigue siendo un ejecutable.
+            Err(e) => avisos.push(format!("{ruta}: {e}")),
+        }
+    }
+    // En el primer nivel ya lo ha hecho quien llama.
+    if t.clase == Clase::Bytecode && (1..NIVELES).contains(&nivel) && lev_paquetes::reconocer(&datos).is_some() {
+        match lev_paquetes::abrir_con(&datos, lev_paquetes::Limites::default()) {
+            Ok(a) => for e in a.entradas.into_iter().filter(|e| motores::ajeno(&e.ruta, &e.datos)) {
+                desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, NIVELES, us, rs, avisos, ctl)?;
+            },
             Err(e) => avisos.push(format!("{ruta}: {e}")),
         }
     }
@@ -218,7 +244,16 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                         desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
                         // Unity con Mono lleva sus ensamblados de .NET dentro del APK.
                         let mut nativos = HashSet::new();
-                        for (r, d) in a.soltar().filter(|(r, _)| juego.is_some() && juegos::propio(r)) {
+                        for (r, d) in a.soltar() {
+                            if juego.is_none() {
+                                if motores::ajeno(&r, &d) {
+                                    desempaquetar(format!("{nombre}/{r}"), d, NIVELES, &mut us, &mut rs, &mut avisos, ctl)?;
+                                }
+                                continue;
+                            }
+                            if !juegos::propio(&r) {
+                                continue;
+                            }
                             if juegos::nativo_propio(&ms, &r) && identificar_bytes(&d).clase == Clase::Nativo {
                                 // La misma biblioteca va una vez por procesador: basta una, y la primera es la de arm64.
                                 if !nativos.insert(r.rsplit('/').next().unwrap_or(&r).to_string()) {

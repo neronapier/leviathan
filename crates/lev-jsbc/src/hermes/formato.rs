@@ -57,12 +57,27 @@ impl<'a> Cursor<'a> {
     }
 }
 
-pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
+/// También la forma «delta», que guarda las diferencias con otro archivo y lleva la magia negada.
+pub fn es(b: &[u8]) -> bool { u64e(b, 0).is_some_and(|m| m == MAGIA || m == !MAGIA) }
+
+pub fn describir(b: &[u8]) -> (String, Option<String>) {
+    let falta = admite(b).err();
+    (match u32e(b, 8) { Some(v) if u64e(b, 0) == Some(MAGIA) => format!("Hermes (bytecode versión {v})"), _ => "Hermes".into() }, falta)
+}
+
+/// Versión, si es una de las contrastadas.
+fn admite(b: &[u8]) -> Result<u32, String> {
+    if u64e(b, 0) == Some(!MAGIA) { return Err("bytecode de Hermes en forma «delta»: solo guarda diferencias con otro archivo, sin el cual no se puede leer".into()) }
     if u64e(b, 0) != Some(MAGIA) { return Err("no es bytecode de Hermes".into()) }
     let version = u32e(b, 8).ok_or("bytecode de Hermes cortado en la cabecera")?;
     if !CONTRASTADAS.contains(&version) {
-        return Err(format!("bytecode de Hermes versión {version}: aún no se ha contrastado (admitidas: {})", CONTRASTADAS.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")));
+        return Err(format!("bytecode de Hermes versión {version}: no se ha contrastado y no se decompila, para no inventar código (admitidas: {})", CONTRASTADAS.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(", ")));
     }
+    Ok(version)
+}
+
+pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
+    let version = admite(b)?;
     if b.len() < 128 { return Err("bytecode de Hermes cortado en la cabecera".into()) }
     let mut p = 32;
     let mut sig = || { let v = u32e(b, p).unwrap_or(0); p += 4; v };
@@ -73,7 +88,7 @@ pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
     let (nreg, treg) = (sig(), sig());
     let (tarr, tcla) = (sig(), sig());
     let (tval, nformas) = if nuevo { let n = sig(); sig(); (0, n) } else { (sig(), 0) };
-    let _segmento = sig();
+    let segmento = sig();
     let nmod = sig();
     if version >= 84 { sig(); }
     sig();
@@ -98,7 +113,13 @@ pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
     let datos_big = c.sec("los enteros grandes", tbig, 1)?;
     c.sec("la tabla de expresiones regulares", nreg, 8)?;
     c.sec("las expresiones regulares", treg, 1)?;
-    let mods = c.sec("la tabla de módulos", nmod, 8)?;
+    // Hasta la versión 76, la tabla ya resuelta solo lleva la función: el número de módulo es su posición.
+    let resueltos = opciones & 2 != 0;
+    let modulos: Vec<(u32, u32)> = if resueltos && version < 83 {
+        c.sec("la tabla de módulos", nmod, 4)?.as_chunks::<4>().0.iter().enumerate().map(|(i, x)| (segmento.wrapping_add(i as u32), u32::from_le_bytes(*x))).collect()
+    } else {
+        c.sec("la tabla de módulos", nmod, 8)?.as_chunks::<8>().0.iter().map(|x| (u32e(x, 0).unwrap_or(0), u32e(x, 4).unwrap_or(0))).collect()
+    };
 
     // Las cadenas repetidas comparten zona: se limita lo que ocupan juntas.
     let mut total = 0usize;
@@ -122,8 +143,7 @@ pub fn leer(b: &[u8]) -> Result<Archivo<'_>, String> {
         let (o, n) = (u32e(tabla_big, i * 8).unwrap_or(0) as usize, u32e(tabla_big, i * 8 + 4).unwrap_or(0) as usize);
         decimal(o.checked_add(n).and_then(|f| datos_big.get(o..f)).unwrap_or(&[])).into()
     }).collect();
-    let modulos = mods.as_chunks::<8>().0.iter().map(|x| (u32e(x, 0).unwrap_or(0), u32e(x, 4).unwrap_or(0))).collect();
-    Ok(Archivo { b, version, global, cadenas, funciones, enteros, arrays, claves, valores, formas, modulos, modulos_resueltos: opciones & 2 != 0, notas })
+    Ok(Archivo { b, version, global, cadenas, funciones, enteros, arrays, claves, valores, formas, modulos, modulos_resueltos: resueltos, notas })
 }
 
 fn funcion(b: &[u8], c: &[u8], version: u32) -> Result<Funcion, String> {
@@ -210,12 +230,12 @@ impl Archivo<'_> {
                     0 => Ex::Nulo,
                     1 => Ex::Bool(true),
                     2 => Ex::Bool(false),
-                    3 => Ex::Num(f64::from_bits(u64e(saca(&mut b, 8).ok_or_else(mal)?, 0).unwrap_or(0))),
+                    3 => Ex::num(f64::from_bits(u64e(saca(&mut b, 8).ok_or_else(mal)?, 0).unwrap_or(0))),
                     4 => Ex::Str(self.cadena(u32e(saca(&mut b, 4).ok_or_else(mal)?, 0).unwrap_or(0))?),
                     5 => Ex::Str(self.cadena(u16e(saca(&mut b, 2).ok_or_else(mal)?, 0).unwrap_or(0) as u32)?),
                     6 if self.version >= 97 => Ex::Indef,
                     6 => Ex::Str(self.cadena(saca(&mut b, 1).ok_or_else(mal)?[0] as u32)?),
-                    _ => Ex::Num(u32e(saca(&mut b, 4).ok_or_else(mal)?, 0).unwrap_or(0) as i32 as f64),
+                    _ => Ex::num(u32e(saca(&mut b, 4).ok_or_else(mal)?, 0).unwrap_or(0) as i32 as f64),
                 });
             }
             if k == 0 && b.is_empty() { return Err(mal()) }
