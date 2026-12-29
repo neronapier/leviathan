@@ -19,6 +19,11 @@ F long bits_del_doble(double x) { union { double r; long i; } u; u.r = x * 2; re
 struct ventana { const char *sig, *base; unsigned n; };
 static const char lleno[] = "..final";
 F void vacia(struct ventana *v, int k) { if (k) { v->base = lleno; v->sig = lleno + 2; } v->n = (unsigned)(v->sig - v->base); }
+// El hueco va justo detrás de un texto, donde empieza el siguiente; la distancia, ya calculada o no.
+F void tras(struct ventana *v) { v->base = " "; v->sig = v->base + 2; v->n = 2; }
+F void tras_o_igual(struct ventana *v, int k) { if (k) { v->base = " "; v->sig = v->base + 2; } v->n = (unsigned)(v->sig - v->base); }
+F const char *siguiente(int k) { return k ? "siguiente" : "tercero"; }
+F long hueco(struct ventana *v) { return v->sig - v->base; }
 int main(void) {
     struct ventana w = { ordenes[0].nombre, ordenes[0].nombre, 9 };
     for (int k = 0; k < 2; k++) { vacia(&w, k); printf("%u %s %d\n", w.n, w.sig, (int)(w.sig - w.base)); }
@@ -26,6 +31,8 @@ int main(void) {
     printf("%d\n", cuenta(ordenes, 4));
     struct celda c[4] = { { { .r = 2.5 }, 0, 8 }, { { .i = -7 }, 0, 4 }, { { .i = 0 }, "5.75", 2 }, { { .i = 3 }, 0, 1 } };
     for (int k = 0; k < 4; k++) { double v = valor(c + k); a_real(c + k); printf("%.3f %.3f\n", v, c[k].u.r); }
+    tras(&w); printf("%u %ld\n", w.n, hueco(&w));
+    w.sig = w.base; tras_o_igual(&w, 0); printf("%u %ld\n", w.n, hueco(&w)); tras_o_igual(&w, 1); printf("%u %ld %s %s\n", w.n, hueco(&w), siguiente(0), siguiente(1));
     printf("%lx %lx %lx\n", bits(2.5), de_numero(-7.25), bits_del_doble(1.5));
     return 0;
 }

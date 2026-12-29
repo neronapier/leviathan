@@ -214,7 +214,7 @@ impl<'a> Vista<'a> {
         let (mut visto, mut comparadas) = (FxHashSet::default(), FxHashSet::default());
         while let Some(i) = pend.pop() {
             match f.g.n(i) {
-                Nodo::Const(c) if f.g.w(i) == 64 => { comparadas.insert(c); }
+                Nodo::Const(c) if f.g.w(i) >= 32 => { comparadas.insert(c); }
                 Nodo::Phi(q) if visto.insert(i) => pend.extend(f.phis.get(&q).into_iter().flat_map(|x| &x.args)),
                 // La resta de dos punteros se guarda a menudo en 32 bits.
                 Nodo::Un(U::Trunc | U::Neg, x) => pend.push(x),
@@ -228,6 +228,15 @@ impl<'a> Vista<'a> {
             let mut dentro = usadas.range(c + 1..=c + p.bin.cadenas[*k].texto.len() as u64).copied().peekable();
             if dentro.peek().is_some() { comparadas.insert(*c); }
             comparadas.extend(dentro);
+        }
+        // El final de un texto es también el principio del que le sigue. Si se guardan los dos punteros, su distancia puede
+        // importar a otra función (así empieza zstd una ventana vacía).
+        let guardadas: BTreeSet<u64> = f.b.iter().flat_map(|b| &b.ef).filter_map(|e| if let Ef::Escribir { val, .. } = e.1 { f.g.constante(val) } else { None }).filter(|c| *c >= 0x100).collect();
+        for c in &guardadas {
+            let Some(r) = p.bin.region(*c).filter(|r| de_datos(r)) else { continue };
+            let datos = r.datos.get((c - r.dir) as usize..).unwrap_or_default();
+            let Some(n) = datos.iter().take(400).position(|x| *x == 0) else { continue };
+            if guardadas.contains(&(c + n as u64 + 1)) { comparadas.extend([*c, c + n as u64 + 1]); }
         }
         Vista { p, d, rip, numeros, comparadas, citados: RefCell::default() }
     }
