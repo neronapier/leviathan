@@ -232,7 +232,8 @@ pub struct Func {
     /// Lo que deja en el registro de los reales al volver, y las funciones de las que puede ser si es de otra.
     pub real: (Real, Vec<u64>),
     /// Pasa a otra función, sin tocarlos, registros que no se sabe si son parámetros suyos: hasta cuál.
-    pub quiza: u8,
+    /// Con `true`, a alguna de la que no se sabe la firma.
+    pub quiza: (u8, bool),
     /// Registros que quedan puestos al llamar a otra función sin que ella los pida: la función, cuántos con ese, y si no se
     /// ponen aquí sino que ya estaban así al entrar.
     pub puestos: Vec<(u64, u8, bool)>,
@@ -712,7 +713,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], real: (Real::Quiza, vec![]), quiza: 0, puestos: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, rellenos, supuestas: BTreeMap::new(), dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], real: (Real::Quiza, vec![]), quiza: (0, false), puestos: vec![], niega: vec![], fija_segundo: false, segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, rellenos, supuestas: BTreeMap::new(), dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -2179,8 +2180,8 @@ impl Func {
                         if sabido.is_none() && (doble(self, v) || !limpio(self, v, r)) {
                             // Puede que lo pasara quien llamó a esta función y aquí no se toque: eso solo se ve allí.
                             if doble(self, v) || !self.sin_tocar(v, r) { break }
-                            if !self.tras_llamada(b, k, r) {
-                                self.quiza = self.quiza.max(hasta as u8 + 1);
+                            if self.g.n(v) != Nodo::Reg(r) || !self.tras_llamada(b, k, r) {
+                                self.quiza = (self.quiza.0.max(hasta as u8 + 1), self.quiza.1 || firma.is_none());
                                 if *puestos.get_or_insert_with(|| e.firma(self.dir | PUESTOS).map_or(0, |f| f.params.len())) <= hasta { break }
                             }
                         }

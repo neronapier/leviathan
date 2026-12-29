@@ -23,7 +23,7 @@ pub struct Resumen {
     pub llama: Vec<u64>,
     pub retornos_usados: Vec<(u64, Ret)>,
     pub real: (Real, Vec<u64>),
-    pub quiza: u8,
+    pub quiza: (u8, bool),
     pub puestos: Vec<(u64, u8, bool)>,
     pub fija_segundo: bool,
     pub niega: Vec<(u8, Option<Vec<(u64, u8)>>)>,
@@ -60,7 +60,7 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
     // Lo que cada función deja en el registro de los reales: `Func::real`.
     let mut reales: FxHashMap<u64, (Real, Vec<u64>)> = FxHashMap::default();
     // Funciones que pasan a otra registros que no tocan, hasta cuál; lo que cada una deja puesto al llamar, y a quién llama.
-    let mut quizas: FxHashMap<u64, u8> = FxHashMap::default();
+    let mut quizas: FxHashMap<u64, (u8, bool)> = FxHashMap::default();
     let mut puestos: FxHashMap<u64, Vec<(u64, u8, bool)>> = FxHashMap::default();
     let mut llamadas: FxHashMap<u64, Vec<u64>> = FxHashMap::default();
     // Go: registros que cada función no puede devolver, y los que ya se sabe que no devuelve.
@@ -76,7 +76,7 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         for (d, r) in res {
             let nueva = r.map(|Resumen { firma: mut f, llama, retornos_usados: ret, real, quiza, puestos: pone, fija_segundo: segundo, niega: no }| {
                 reales.insert(d, real);
-                if quiza > 0 { quizas.insert(d, quiza); }
+                if quiza.0 > 0 { quizas.insert(d, quiza); }
                 if pone.is_empty() { puestos.remove(&d); } else { puestos.insert(d, pone); }
                 llamadas.insert(d, llama.clone());
                 if no.is_empty() { niegan.remove(&d); } else { niegan.insert(d, no); }
@@ -157,7 +157,7 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                 llamadas.values().flatten().filter(|d| quizas.contains_key(d)).for_each(|d| *veces.entry(*d).or_default() += 1);
                 let mut sitios: FxHashMap<(u64, u8), Vec<Option<u64>>> = FxHashMap::default();
                 for (de, v) in &puestos {
-                    v.iter().filter(|x| quizas.get(&x.0).is_some_and(|q| x.1 <= *q)).for_each(|(d, n, pasa)| sitios.entry((*d, *n)).or_default().push(pasa.then_some(*de)));
+                    v.iter().filter(|x| quizas.get(&x.0).is_some_and(|q| x.1 <= q.0)).for_each(|(d, n, pasa)| sitios.entry((*d, *n)).or_default().push(pasa.then_some(*de)));
                 }
                 let mut orden: Vec<u64> = quizas.keys().copied().collect();
                 orden.sort_unstable();
@@ -167,10 +167,13 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                         let ya = fs.get(&(d | PUESTOS)).map_or(0, |f| f.params.len()) as u8;
                         let suyos = fs.get(d).map_or(0, |f| f.params.iter().filter(|p| matches!(p.0, Lugar::Entero(_))).count()) as u8;
                         let vale = |n: u8| n <= suyos || sitios.get(&(*d, n)).is_some_and(|v| {
-                            2 * v.iter().filter(|x| x.is_none_or(|g| fs.get(&(g | PUESTOS)).is_some_and(|f| f.params.len() >= n as usize))).count() >= veces.get(d).copied().unwrap_or(0).max(1)
+                            let (ponen, todas) = (v.iter().filter(|x| x.is_none_or(|g| fs.get(&(g | PUESTOS)).is_some_and(|f| f.params.len() >= n as usize))).count(), veces.get(d).copied().unwrap_or(0).max(1));
+                            // Sin firma no se sabe si la otra lo espera: basta una que no lo ponga para que sea un resto.
+                            if quizas[d].1 { ponen >= todas } else { 2 * ponen >= todas }
                         });
-                        let n = (1..=quizas[d]).take_while(|n| *n <= ya || vale(*n)).last().unwrap_or(0);
+                        let n = (1..=quizas[d].0).take_while(|n| *n <= ya || vale(*n)).last().unwrap_or(0);
                         if n > ya {
+                            if std::env::var("LEV_DEPURA").is_ok() { eprintln!("puestos {ronda} {}: {n} de {:?}, veces {:?} sitios {:?}", nombre(*d), quizas[d], veces.get(d), sitios.get(&(*d, n)).map(|v| v.len())); }
                             fs.insert(d | PUESTOS, Firma { nombre: String::new(), params: (0..n).map(|k| (Lugar::Entero(k), 64)).collect(), ret: Ret::Desconocido, variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false });
                             sig.insert(*d);
                             cambia = true;
