@@ -137,13 +137,13 @@ pub fn estructurar(c: &mut Cuerpo) -> Result<Vec<St>, String> {
     }
     if bucles.values().map(|l| l.len()).sum::<usize>() > 20_000_000 { return Err("demasiados bucles anidados".into()) }
     let nucleo = bucles.clone();
-    ampliar_bucles(b, &mut bucles, &hij, &pr, &rpo);
+    let final_: FxHashSet<u32> = b.iter().filter_map(|x| if let Fin::FinFinal(h) = x.fin { Some(h) } else { None }).collect();
+    ampliar_bucles(b, &final_, &mut bucles, &hij, &pr, &rpo);
     // Bucle más interior de cada bloque (por el núcleo del bucle).
     let mut cab: Vec<u32> = bucles.keys().copied().collect();
     cab.sort_by_key(|h| (std::cmp::Reverse(bucles[h].len()), rpo[*h as usize]));
 
     // Zonas protegidas.
-    let final_: FxHashSet<u32> = b.iter().filter_map(|x| if let Fin::FinFinal(h) = x.fin { Some(h) } else { None }).collect();
     let mut zonas: Vec<Cont> = vec![];
     let mut tareas: Vec<(FxHashSet<u32>, Vec<u32>)> = vec![((0..n as u32).collect(), vec![])];
     let mut coste = 0usize;
@@ -362,7 +362,7 @@ pub fn copiar_retornos(b: &mut Vec<Bloque>) {
 }
 
 /// Mete en cada bucle las salidas que terminan por sí solas (`if (x) return y`), menos la principal.
-fn ampliar_bucles(b: &[Bloque], bucles: &mut FxHashMap<u32, FxHashSet<u32>>, hij: &[Vec<u32>], pr: &[Vec<u32>], rpo: &[u32]) {
+fn ampliar_bucles(b: &[Bloque], final_: &FxHashSet<u32>, bucles: &mut FxHashMap<u32, FxHashSet<u32>>, hij: &[Vec<u32>], pr: &[Vec<u32>], rpo: &[u32]) {
     let mut cab: Vec<u32> = bucles.keys().copied().collect();
     cab.sort_by_key(|h| (bucles[h].len(), rpo[*h as usize]));
     let todos: Vec<(u32, FxHashSet<u32>)> = cab.iter().map(|h| (*h, bucles[h].clone())).collect();
@@ -372,6 +372,16 @@ fn ampliar_bucles(b: &[Bloque], bucles: &mut FxHashMap<u32, FxHashSet<u32>>, hij
         sal.sort_by_key(|x| rpo[*x as usize]);
         let mut cerradas = vec![];
         let mut hay_abierta = false;
+        // El código de un `finally` cuya zona está en el bucle va con ella, salvo que la zona abarque el bucle entero.
+        let mut finales = vec![];
+        sal.retain(|s| {
+            if !final_.contains(s) || !b.iter().enumerate().all(|(i, x)| !x.man.contains(s) || l.contains(&(i as u32))) || l.iter().all(|x| b[*x as usize].man.contains(s)) { return true }
+            let mut v = vec![*s];
+            let mut k = 0;
+            while k < v.len() { v.extend(&hij[v[k] as usize]); k += 1 }
+            finales.push(v);
+            false
+        });
         for &s in &sal {
             // Todo lo dominado por `s` acaba sin salir de ahí.
             let mut v = vec![s];
@@ -391,7 +401,7 @@ fn ampliar_bucles(b: &[Bloque], bucles: &mut FxHashMap<u32, FxHashSet<u32>>, hij
         }
         for (g, m) in todos.iter() {
             // También en los bucles que contienen a este.
-            if m.contains(h) && m.len() >= l.len() && let Some(x) = bucles.get_mut(g) { for c in &cerradas { x.extend(c) } }
+            if m.contains(h) && m.len() >= l.len() && let Some(x) = bucles.get_mut(g) { for c in &cerradas { x.extend(c) } for c in &finales { x.extend(c) } }
         }
     }
 }

@@ -59,7 +59,12 @@ fn funcion(ar: &formato::Archivo, t: &Tabla, i: u32, de: Option<u32>) -> Fun {
     let ins = match instr::decodificar(t, &ar.b[f.ini..], f.ini, f.tam) { Ok(v) => v, Err(e) => { r.cuerpo = Err((e, String::new())); return r } };
     // Si juntar los `finally` no deja una forma escribible, se dejan sus copias.
     let global = i == ar.global;
-    let prueba = |finales, propios| recuperar(ar, t, f, &ins, global, de, finales, propios);
+    let prueba = |finales, propios| {
+        let r = recuperar(ar, t, f, &ins, global, de, finales, propios);
+        #[cfg(feature = "traza")]
+        if let Err(e) = &r { eprintln!("función {i}, finales {finales}, propios {propios}: {e}") }
+        r
+    };
     match prueba(true, false).or_else(|_| prueba(true, true)).or_else(|_| prueba(false, false)).or_else(|_| prueba(false, true)) {
         Ok(x) => { r.cuerpo = Ok(x.cuerpo); r.ambitos = x.ambitos; r.cede = x.cede; r.absorbe = x.absorbe }
         Err(e) => r.cuerpo = Err((e, desensamblar(ar, t, &ins))),
