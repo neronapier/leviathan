@@ -127,7 +127,9 @@ pub fn explicar(b: &[u8]) -> String {
     };
     let largo = c.fuente & 0x7fff_ffff;
     let clase = if c.fuente >> 31 == 1 { "módulo" } else { "guion" };
-    let no = if admitida(&c).is_some() { "La versión se admite, pero sin los datos completos no se decompila" } else { "El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código" };
+    let no = if let Some((n, m)) = admitida(&c).and_then(|a| otra_disposicion(b, &c, a.1)) {
+        return format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}). Su primer objeto ocupa {n} palabras y no {m}: la escribió una compilación con otra disposición de la memoria (lo habitual, con punteros comprimidos, como Electron en 64 bits desde su versión 14), que no se ha contrastado: no se decompila, para no inventar código", c.hash_version, c.hash_opciones);
+    } else if admitida(&c).is_some() { "La versión se admite, pero sin los datos completos no se decompila" } else { "El formato cambia con cada versión de V8 y esta no se ha contrastado: no se decompila, para no inventar código" };
     let mal = if c.datos.is_none() { ". Además, el archivo está cortado o dañado: su tamaño no es el que declara" } else { "" };
     format!("caché de código de V8 {v} (hash de versión {:08x}, de opciones {:08x}, número mágico {:08x}; {clase} original de {largo} caracteres){mal}. {no}", c.hash_version, c.hash_opciones, c.magia)
 }
@@ -135,8 +137,18 @@ pub fn explicar(b: &[u8]) -> String {
 /// Versión de la caché y su tabla, si está entre las admitidas.
 fn admitida(c: &Cache) -> Option<([u32; 4], &'static tabla::Tabla)> { versiones(c.hash_version).into_iter().find_map(|v| Some((v, tabla::Tabla::de(v)?))) }
 
+/// El primer objeto es siempre la función principal. Si no mide lo que debe, la compilación de V8 coloca la memoria de
+/// otra forma (punteros comprimidos, como en Electron de 64 bits): (palabras que ocupa, palabras esperadas).
+fn otra_disposicion(b: &[u8], c: &Cache, t: &tabla::Tabla) -> Option<(usize, usize)> {
+    let mut p = c.datos?;
+    if *b.get(p)? > 3 { return None }
+    p += 1;
+    let (n, m) = (memoria::uint30(b, &mut p)? as usize, t.palabras("SharedFunctionInfo"));
+    (n != m).then_some((n, m))
+}
+
 /// ¿Se puede intentar decompilar?
-pub fn legible(b: &[u8]) -> bool { instantanea(b).is_none() && cache(b).is_some_and(|c| c.datos.is_some() && admitida(&c).is_some()) }
+pub fn legible(b: &[u8]) -> bool { instantanea(b).is_none() && cache(b).is_some_and(|c| c.datos.is_some() && admitida(&c).is_some_and(|a| otra_disposicion(b, &c, a.1).is_none())) }
 
 /// Los objetos de una caché, si su versión tiene tabla.
 fn objetos(b: &[u8]) -> Result<memoria::Memoria, String> {

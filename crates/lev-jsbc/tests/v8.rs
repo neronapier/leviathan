@@ -285,6 +285,20 @@ fn versiones_no_admitidas() {
     for x in [&b"\x01\x02\xde\xc0"[..], &[0xa9, 6, 0xde, 0xc0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4], b"function f() {}", b"", &[0; 200]] { assert_eq!(reconocer(x), None) }
 }
 
+/// Con punteros comprimidos los objetos miden otra cosa. Se dice, y no se intenta leer con las posiciones de siempre.
+#[test]
+fn otra_disposicion() {
+    for (v, ini, palabras) in [("10.2", 24, 9u8), ("14.6", 32, 12)] {
+        let mut b = std::fs::read(datos().join("v8").join(v).join("clases.jsc")).unwrap();
+        assert!(b[ini] <= 3 && b[ini + 1] & 3 == 0);
+        b[ini + 1] = palabras << 2;
+        assert_eq!(reconocer(&b), Some(V8));
+        let e = decompilar(&b).unwrap_err();
+        assert!(e.contains("punteros comprimidos") && e.contains(&format!("{palabras} palabras")) && e.contains("no se decompila"), "{v}: {e}");
+        assert_eq!(lev_jsbc::describir(&b).unwrap().1, Some(e));
+    }
+}
+
 /// El hash que V8 calculaba de su versión hasta la 11, escrito aparte del que se prueba.
 fn hash_antiguo(v: [u32; 4]) -> u32 {
     const M: u64 = 0xc6a4_a793_5bd1_e995;

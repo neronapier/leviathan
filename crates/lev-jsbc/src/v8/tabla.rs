@@ -129,6 +129,8 @@ impl Tabla {
     /// ¿Distingue el archivo la compilación del motor, además de su versión?
     pub fn con_suma(&self) -> bool { self.lectura.iter().any(|l| l.0.is_some()) }
     pub fn campo(&self, clase: &'static str, campo: &'static str) -> Result<(usize, usize), String> { self.campos.get(&(clase, campo)).copied().ok_or_else(|| format!("campo {campo} de {clase} desconocido")) }
+    /// Lo que ocupa un objeto de esa clase, en palabras. El relleno del final puede no existir y no cambia el resultado.
+    pub fn palabras(&self, clase: &str) -> usize { self.campos.iter().filter(|c| c.0.0 == clase && !c.0.1.contains("padding")).map(|c| c.1.0 + c.1.1).max().unwrap_or(0).div_ceil(8) }
     pub fn bits(&self, e: &'static str, campo: &'static str, v: u32) -> u32 { self.bits.get(&(e, campo)).map_or(0, |&(d, a)| v >> d & ((1u64 << a) - 1) as u32) }
     pub fn enumerado(&self, e: &'static str, v: u32) -> &'static str { self.enumeraciones.get(e).and_then(|l| l.iter().find(|x| x.1 == v)).map_or("", |x| x.0) }
 }
