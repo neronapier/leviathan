@@ -1433,7 +1433,19 @@ impl<'c, 'a> Original<'c, 'a> {
                                 (z.1, if c.0 == 0 { z.0 } else { self.or.nodo(So::Si(c, x, y), wa, w, z.1) })
                             }
                             #[cfg(feature = "ampliado")]
-                            Op::Fma(x, y, z) => (emular::fma(e(x).1, e(y).1, e(z).1, w), 0),
+                            Op::Fma(x, y, z) => {
+                                let (x, y, z) = (e(x), e(y), e(z));
+                                let v = emular::fma(x.1, y.1, z.1, w);
+                                // Para proponer entradas basta seguirla como un producto y una suma. En x86 y ARM64 cambiaría las
+                                // entradas que se prueban y con ellas los resultados ya medidos.
+                                if x.0 | y.0 | z.0 == 0 || matches!(conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) {
+                                    (v, 0)
+                                } else {
+                                    let p = emular::bin(B::FMul, x.1, y.1, w);
+                                    let n = if x.0 | y.0 == 0 { 0 } else { self.or.nodo(So::Bin(B::FMul, x, y), w, w, p) };
+                                    (v, self.or.nodo(So::Bin(B::FAdd, (n, p), z), w, w, v))
+                                }
+                            }
                             #[cfg(feature = "ampliado")]
                             Op::Real80(o, p, v) => (crate::f80::opera(o, p, v.map(|x| e(x).1), w), 0),
                         };
@@ -2431,7 +2443,10 @@ impl Busca {
         }
         let mut veces: FxHashMap<u32, u32> = FxHashMap::default();
         let camino = std::mem::take(&mut o.camino);
-        for p in &camino {
+        // También la última vuelta de cada bucle: el último elemento de una tabla solo se ve ahí. En x86 y ARM64 cambiaría
+        // las entradas que se prueban y con ellas los resultados ya medidos.
+        let ultimas: FxHashMap<u32, usize> = if matches!(o.cx.conv.arq, Arq::X64 | Arq::X86 | Arq::Arm64) { FxHashMap::default() } else { camino.iter().enumerate().map(|(i, p)| (p.sitio, i)).collect() };
+        for (i, p) in camino.iter().enumerate() {
             let n = veces.entry(p.sitio).or_default();
             *n += 1;
             let n = *n;
@@ -2439,11 +2454,21 @@ impl Busca {
                 continue;
             }
             previas.push((p.nodo, p.si));
-            if n > 4 {
+            let ultima = n > 4 && ultimas.get(&p.sitio) == Some(&i) && !o.sitios[p.sitio as usize].orden;
+            if n > 4 && !ultima {
                 continue;
             }
             let previas = &previas[..previas.len() - 1];
             let previas = &previas[previas.len().saturating_sub(200)..];
+            if ultima {
+                // Con cuenta propia: haberla igualado en otra vuelta no dice nada de esta.
+                let s = &o.sitios[p.sitio as usize];
+                let s = o.sitio(s.dir, p.sitio as u16, 12);
+                cmps.clear();
+                o.or.comparaciones(p.nodo, &mut cmps);
+                self.fronteras(e, o, s, &cmps, previas, valida);
+                continue;
+            }
             // Salida 0: que se cumpla; 1: que no.
             let otra = (p.sitio, p.si as u8);
             if o.sitios[p.sitio as usize].visto != 3 && o.or.es_canario(p.nodo) {
@@ -2531,6 +2556,19 @@ impl Busca {
                 if o.sitios[s as usize].visto >> otra.1 & 1 == 0 && self.cabe(otra, 12) {
                     let x = o.or.alcanzar(k, n.v ^ 1, &previas, &mut self.azar, 12);
                     self.proponer(2, otra, e, &x);
+                }
+            }
+            // En PowerPC cargar y guardar un `float` conserva el signo y la carga de un NaN, y el C lo escribe bit a bit.
+            if op == B::FDesord && n.wa == 64 && a.0 == b.0 && a.0 != 0 && matches!(o.cx.conv.arq, Arq::Ppc(_)) {
+                for (i, t) in [u64::MAX, 0x7ff0_0000_2000_0000, 0xfff5_5555_5555_5555].into_iter().enumerate() {
+                    let meta = (o.sitio(n.de.0, n.de.1, 9 + i as u8), 0);
+                    if valida && a.1 == t && o.or.influye(k) {
+                        o.sitios[meta.0 as usize].visto |= 1;
+                    }
+                    if o.sitios[meta.0 as usize].visto == 0 && self.cabe(meta, 16) {
+                        let x = o.or.alcanzar(a.0, t, &previas, &mut self.azar, 8);
+                        self.proponer(2, meta, e, &x);
+                    }
                 }
             }
             // No basta con verla en los dos sentidos: su resultado tiene que llegar a notarse. En un máximo
