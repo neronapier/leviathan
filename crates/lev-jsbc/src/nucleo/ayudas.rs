@@ -10,7 +10,7 @@ pub fn texto(a: Ay) -> (&'static str, &'static [Ay], &'static str) {
         Vivo => ("$vivo", &[], "const $vivo = (t) => (t === undefined || t.fin ? undefined : t);"),
         Cierra => ("$cierra", &[], "const $cierra = (t, callar) => { if (t === undefined || t.fin) return; t.fin = true; if (callar) { try { t.i.return?.(); } catch {} return; } const f = t.i.return; if (f == null) return; const r = f.call(t.i); if (Object(r) !== r) throw new TypeError(\"iterator.return() did not return an object\"); };"),
         Claves => ("$claves", &[], "const $claves = (o) => (o == null ? undefined : (function* () { for (const k in o) yield k; })());"),
-        SiguienteClave => ("$siguienteClave", &[], "const $siguienteClave = (t) => t.next().value;"),
+        SiguienteClave => ("$siguienteClave", &[], "const $siguienteClave = (t) => (t === undefined ? undefined : t.next().value);"),
         Define => ("$define", &[], "const $define = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });"),
         DefineOculto => ("$defineOculto", &[], "const $defineOculto = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: false, configurable: true });"),
         Accesor => ("$accesor", &[], "const $accesor = (o, k, get, set) => { const d = { enumerable: true, configurable: true }; if (get) d.get = get; if (set) d.set = set; Object.defineProperty(o, k, d); };"),
@@ -36,7 +36,7 @@ pub fn texto(a: Ay) -> (&'static str, &'static [Ay], &'static str) {
         PrivCambia => ("$privCambia", &[], "const $privCambia = (o, p, v) => { if (!p.datos.has(o)) throw new TypeError(`Cannot write private member ${p.nombre}`); p.datos.set(o, v); };"),
         NombraFn => ("$nombra", &[], "const $nombra = (f, n, pre) => { const s = typeof n === \"symbol\" ? (n.description === undefined ? \"\" : `[${n.description}]`) : String(n); Object.defineProperty(f, \"name\", { value: pre ? `${pre} ${s}` : s, configurable: true }); return f; };"),
         AClave => ("$aClave", &[], "const $aClave = (k) => { if (typeof k === \"symbol\") return k; const p = Reflect.ownKeys({ [k]: 0 })[0]; return p; };"),
-        NoVacio => ("$iniciada", &[SinIniciar], "const $iniciada = (v) => { if (v === $vacio) throw new ReferenceError(\"accessing an uninitialized variable\"); return v; };"),
+        NoVacio => ("$iniciada", &[SinIniciar], "const $iniciada = (v, n) => { if (v === $vacio) throw new ReferenceError(n === undefined ? \"accessing an uninitialized variable\" : `Cannot access '${n}' before initialization`); return v; };"),
         SinIniciar => ("$vacio", &[], "const $vacio = Symbol(\"sin iniciar\");"),
         NoIndef => ("$definida", &[], "const $definida = (v) => { if (v === undefined) throw new ReferenceError(\"accessing an uninitialized variable\"); return v; };"),
         ExportaTodo => ("$exportaTodo", &[], "const $exportaTodo = (e, m) => { for (const k of Object.keys(m)) if (k !== \"default\") e[k] = m[k]; };"),
@@ -45,7 +45,9 @@ pub fn texto(a: Ay) -> (&'static str, &'static [Ay], &'static str) {
         ANumero => ("$numero", &[], "const $numero = (x) => x++;"),
         Mas1 => ("$mas1", &[], "const $mas1 = (x) => ++x;"),
         Menos1 => ("$menos1", &[], "const $menos1 = (x) => --x;"),
+        RestoIter => ("$restoDe", &[Siguiente], "const $restoDe = (t) => { const a = []; while (true) { const x = $siguiente(t); if (t.fin) return a; a[a.length] = x; } };"),
+        DeSinc => ("$deSinc", &[], "const $deSinc = (i) => (async function* () { yield* { [Symbol.iterator]: () => i }; })();"),
         // Se escriben con sintaxis o funciones corrientes.
-        Resto | Construye | Padre | CreaThis | Elige | Prototipo | LeeCon | PonCon | EsteSuelto => ("", &[], ""),
+        Valor | Resto | Construye | Padre | Prototipo | LeeCon | PonCon | DefClase | PrivPar | PrivGet | PrivSet | IteradorA | SiguienteA | CierraA => ("", &[], ""),
     }
 }

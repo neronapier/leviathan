@@ -135,10 +135,36 @@ fn dentro_de_electron() {
     let d = tempfile::tempdir().unwrap();
     let v8 = lee("crates/lev-jsbc/tests/datos/v8/suma.jsc");
     assert_eq!(ficha::analizar(&v8).compilador, "V8 14.6.202.34");
-    let paquete = asar(&[("main.js", b"const b = require(\"bytenode\");\nmodule.exports = require(\"./suma.jsc\");\n"), ("suma.jsc", &v8), ("movil.hbc", &hbc("99-O/clases"))]);
+    let mut otra = v8.clone();
+    otra[4..8].copy_from_slice(&[1, 2, 3, 4]);
+    let clases = ["10.2", "11.3", "12.4", "13.6", "14.6"].map(|v| (format!("clases{v}.jsc"), lee(&format!("crates/lev-jsbc/tests/datos/v8/{v}/clases.jsc"))));
+    let movil = hbc("99-O/clases");
+    let mut dentro: Vec<(&str, &[u8])> = vec![("main.js", b"const b = require(\"bytenode\");\nmodule.exports = require(\"./suma.jsc\");\n"), ("suma.jsc", &v8), ("otra.jsc", &otra), ("movil.hbc", &movil)];
+    dentro.extend(clases.iter().map(|(n, b)| (n.as_str(), &b[..])));
+    let paquete = asar(&dentro);
     let docs = abrir(d.path(), "app.asar", &paquete);
     fuente(doc(&docs, "main.js"), "programa.js");
     assert_eq!(node(&fuente(doc(&docs, "movil.hbc"), "programa.js")), node(&raiz("crates/lev-jsbc/tests/datos/js/clases.js")));
-    let Contenido::Fallo(e) = &doc(&docs, "suma.jsc").contenido else { panic!("no se decompila V8") };
-    assert!(e.contains("14.6.202.34") && e.contains("97ffbd52"), "{e}");
+    let suma = doc(&docs, "suma.jsc");
+    assert_eq!((suma.ficha.compilador.as_str(), suma.ficha.lenguaje.as_str()), ("V8 14.6.202.34", "JavaScript o TypeScript"));
+    // Compilado sin `--no-lazy`: el cuerpo de `suma` no está en el archivo y se dice.
+    let t = std::fs::read_to_string(fuente(suma, "programa.js")).unwrap();
+    assert!(t.contains("console.log(suma(2, 3), \"hola\")") && t.contains("V8 aún no la había compilado"), "{t}");
+    for v in ["10.2", "11.3", "12.4", "13.6", "14.6"] {
+        let js = fuente(doc(&docs, &format!("clases{v}.jsc")), "programa.js");
+        assert_eq!(node(&js), node(&raiz("crates/lev-jsbc/tests/datos/js/clases.js")), "{v}");
+    }
+    let Contenido::Fallo(e) = &doc(&docs, "otra.jsc").contenido else { panic!("versión no admitida") };
+    assert!(e.contains("04030201") && e.contains("no se decompila"), "{e}");
+}
+
+/// Un `.jsc` suelto: identificar, ficha y decompilar.
+#[test]
+fn v8_suelto() {
+    let d = tempfile::tempdir().unwrap();
+    let b = lee("crates/lev-jsbc/tests/datos/v8/13.6/sintaxis.jsc");
+    let f = ficha::analizar(&b);
+    assert!(f.compilador.starts_with("V8 13.6.") && f.decompilable.starts_with("Sí"), "{} {}", f.compilador, f.decompilable);
+    let docs = abrir(d.path(), "sintaxis.jsc", &b);
+    assert_eq!(node(&fuente(&docs[0], "programa.js")), node(&raiz("crates/lev-jsbc/tests/datos/v8/js/sintaxis.js")));
 }
