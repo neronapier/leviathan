@@ -11,6 +11,7 @@ pub mod func;
 pub mod generar;
 pub mod f80;
 pub mod ir;
+pub mod maquina;
 pub mod mips;
 pub mod ppc;
 pub mod programa;
