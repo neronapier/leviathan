@@ -5,6 +5,7 @@ pub mod consultar;
 pub mod correcciones;
 pub mod exportar;
 pub mod ficha;
+pub mod firmas;
 pub mod go;
 pub mod gui;
 pub mod ia;

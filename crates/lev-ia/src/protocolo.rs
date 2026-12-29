@@ -68,4 +68,25 @@ pub struct Listo {
     pub listo: bool,
     pub modelo: String,
     pub donde: String,
+    /// Parte del modelo va en el procesador: cada función puede tardar minutos.
+    #[serde(default)]
+    pub lento: bool,
+}
+/// Dónde iría el modelo ahora mismo, sin cargarlo.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Vistazo {
+    pub donde: String,
+    pub lento: bool,
+    /// Si va a ir lento, por qué.
+    pub porque: String,
+}
+/// Cómo va la pregunta en marcha. Sale varias veces antes que la respuesta.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct EnMarcha { pub id: u64, pub avance: Avance }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Avance {
+    /// Qué parte ha leído de la pregunta, de 0 a 1.
+    pub leido: f32,
+    /// Trozos de palabra que lleva, entre lo que piensa y lo que contesta.
+    pub escritos: u64,
 }

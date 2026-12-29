@@ -47,38 +47,40 @@ fn autores(p: &Value) -> String {
     let v: Vec<_> = p["authors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if v.is_empty() { "los del repositorio".into() } else { v.join(", ") }
 }
-/// Escribe la lista para un destino. `fuente` es el árbol del commit; `sueltos`, las carpetas con los textos de lo que no viene
+/// Escribe la lista para un destino. `proyectos` son las carpetas de lo que se instala; `sueltos`, las carpetas con los textos de lo que no viene
 /// de crates.io.
-pub fn lista(cargo: &Path, fuente: &Path, destino: &str, propias: &str, sueltos: &[&Path]) -> Result<String> {
-    let o = Command::new(cargo).current_dir(fuente).args(["metadata", "--locked", "--format-version", "1", "--filter-platform", destino]).output()?;
-    ensure!(o.status.success(), "cargo metadata: {}", String::from_utf8_lossy(&o.stderr));
-    let m: Value = serde_json::from_slice(&o.stdout)?;
-    let paquetes: BTreeMap<&str, &Value> = m["packages"].as_array().context("sin paquetes")?.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
-    let nodos: BTreeMap<&str, &Value> = m["resolve"]["nodes"].as_array().context("sin dependencias")?.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
-    // Solo lo que se enlaza: lo de compilar y lo de probar no se distribuye.
-    let mut hay = BTreeSet::new();
-    let mut cola = vec![m["resolve"]["root"].as_str().context("sin raíz")?];
-    while let Some(i) = cola.pop() {
-        if !hay.insert(i) { continue }
-        for d in nodos.get(i).and_then(|n| n["deps"].as_array()).into_iter().flatten() {
-            let macro_ = d["pkg"].as_str().and_then(|p| paquetes.get(p)).is_some_and(|p| p["targets"].as_array().into_iter().flatten().any(|t| t["kind"][0] == "proc-macro"));
-            if !macro_ && d["dep_kinds"].as_array().into_iter().flatten().any(|k| k["kind"].is_null()) { cola.extend(d["pkg"].as_str()) }
-        }
-    }
+pub fn lista(cargo: &Path, proyectos: &[PathBuf], destino: &str, propias: &str, sueltos: &[&Path]) -> Result<String> {
     let mut filas = BTreeSet::new();
     let mut cuerpos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for i in hay {
-        let p = paquetes[i];
-        if p["source"].is_null() { continue }
-        let (n, l) = (format!("{} {}", p["name"].as_str().unwrap_or_default(), p["version"].as_str().unwrap_or_default()), p["license"].as_str().unwrap_or("sin declarar"));
-        ensure!(admitida(l), "{n}: la licencia «{l}» no está entre las admitidas");
-        let dir = Path::new(p["manifest_path"].as_str().unwrap_or_default()).parent().context("sin carpeta")?;
-        let mut v = Vec::new();
-        textos(dir, 3, &mut v);
-        filas.insert(format!("{n} | {l} | {}{}", p["repository"].as_str().unwrap_or("-"), if v.is_empty() { format!(" | el paquete no trae el texto; autores: {}", autores(p)) } else { String::new() }));
-        for t in v {
-            let t = String::from_utf8_lossy(&std::fs::read(&t)?).replace('\r', "").trim().to_owned();
-            if !t.is_empty() { cuerpos.entry(t).or_default().insert(n.clone()); }
+    for proyecto in proyectos {
+        let o = Command::new(cargo).current_dir(proyecto).args(["metadata", "--locked", "--format-version", "1", "--filter-platform", destino]).output()?;
+        ensure!(o.status.success(), "cargo metadata: {}", String::from_utf8_lossy(&o.stderr));
+        let m: Value = serde_json::from_slice(&o.stdout)?;
+        let paquetes: BTreeMap<&str, &Value> = m["packages"].as_array().context("sin paquetes")?.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
+        let nodos: BTreeMap<&str, &Value> = m["resolve"]["nodes"].as_array().context("sin dependencias")?.iter().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
+        // Solo lo que se enlaza: lo de compilar y lo de probar no se distribuye.
+        let mut hay = BTreeSet::new();
+        let mut cola = vec![m["resolve"]["root"].as_str().context("sin raíz")?];
+        while let Some(i) = cola.pop() {
+            if !hay.insert(i) { continue }
+            for d in nodos.get(i).and_then(|n| n["deps"].as_array()).into_iter().flatten() {
+                let macro_ = d["pkg"].as_str().and_then(|p| paquetes.get(p)).is_some_and(|p| p["targets"].as_array().into_iter().flatten().any(|t| t["kind"][0] == "proc-macro"));
+                if !macro_ && d["dep_kinds"].as_array().into_iter().flatten().any(|k| k["kind"].is_null()) { cola.extend(d["pkg"].as_str()) }
+            }
+        }
+        for i in hay {
+            let p = paquetes[i];
+            if p["source"].is_null() { continue }
+            let (n, l) = (format!("{} {}", p["name"].as_str().unwrap_or_default(), p["version"].as_str().unwrap_or_default()), p["license"].as_str().unwrap_or("sin declarar"));
+            ensure!(admitida(l), "{n}: la licencia «{l}» no está entre las admitidas");
+            let dir = Path::new(p["manifest_path"].as_str().unwrap_or_default()).parent().context("sin carpeta")?;
+            let mut v = Vec::new();
+            textos(dir, 3, &mut v);
+            filas.insert(format!("{n} | {l} | {}{}", p["repository"].as_str().unwrap_or("-"), if v.is_empty() { format!(" | el paquete no trae el texto; autores: {}", autores(p)) } else { String::new() }));
+            for t in v {
+                let t = String::from_utf8_lossy(&std::fs::read(&t)?).replace('\r', "").trim().to_owned();
+                if !t.is_empty() { cuerpos.entry(t).or_default().insert(n.clone()); }
+            }
         }
     }
     for d in sueltos {

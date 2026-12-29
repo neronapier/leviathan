@@ -174,7 +174,7 @@ fn main() -> Result<()> {
             for e in &encargos {
                 for (de, n) in e.nombres() { *hay.entry(clase(de, n)).or_default() += 1 }
             }
-            ia::trabajar(&aj, &encargos, &mut proceso, &Default::default(), &mut |s| match s {
+            ia::trabajar(&aj, &encargos, &mut proceso, &Default::default(), &mut |v| { eprintln!("lento: {}", v.porque); true }, &mut |s| match s {
                 Suceso::Hecha { dir, de, .. } => {
                     let Some(f) = verdad.get(&dir) else { return };
                     for q in de.propuestas.iter().filter(|q| q.de != "r") {
@@ -195,6 +195,7 @@ fn main() -> Result<()> {
                     if let Some(r) = de.propuestas.iter().find(|q| q.de == "r") { println!("{nombre}\t{}\tresumen\t\t{}\t\t\t{}", f.nombre, r.texto, r.contradice) }
                 }
                 Suceso::Fallo { nombre, motivo } => eprintln!("{nombre}: {motivo}"),
+                Suceso::Avance(_) => {}
                 Suceso::Listo(l) => eprintln!("{} en {}", l.modelo, l.donde),
             }).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         }
