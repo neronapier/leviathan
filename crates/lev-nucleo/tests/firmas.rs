@@ -215,26 +215,27 @@ fn repone_su_real_tras_una_llamada_y_lo_devuelve() {
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Flotante(64), "{c}");
 }
-/// Un `void` que solo usa su puntero acaba igual que otro que lo devuelve: sin nadie que lo aclare, queda la duda.
+/// Un `void` que solo usa su puntero acaba igual que otro que lo devuelve: sin nadie que lo aclare, se devuelve lo que queda
+/// en el registro, que es fiel en los dos casos, y consta que quizá no devolvía nada.
 #[test]
 fn no_se_sabe_si_devuelve_el_parametro_que_no_toca() {
-    let duda = |p: &Prog, k: usize| { let (f, c) = texto(p, k); (f.ret, f.dudas.contains(DEVUELVE_PROPIO), c) };
+    let duda = |p: &Prog, k: usize| { let (f, c) = texto(p, k); assert!(!f.dudas.contains(DEVUELVE_PROPIO), "{c}"); (f.ret, f.quiza, c) };
     let (r, d, c) = duda(&arm64(&[&[PONE, RET]], None), 0);
-    assert!(r == Ret::Nada && d, "{c}");
+    assert!(r == Ret::Entero(64) && d, "{c}");
     // Quien la llama tira el resultado: guarda 0 y lo devuelve.
     let tira: &[u32] = &[ABRE, bl(3, 0), 0xd2800000, CIERRA, RET];
     let (r, d, c) = duda(&arm64(&[&[PONE, RET], tira], None), 0);
     assert!(r == Ret::Nada && !d, "{c}");
     // Pero, si también pueden llamarla desde fuera, no se han visto todas.
     let (r, d, c) = duda(&arm64(&[&[PONE, RET], tira], Some(0)), 0);
-    assert!(r == Ret::Nada && d, "{c}");
+    assert!(r == Ret::Entero(64) && d, "{c}");
     // Quien la llama lee después x0, que `f0` no toca: puede ser el resultado, o que quien compiló lo supiera intacto.
     let (r, d, c) = duda(&arm64(&[&[PONE, RET], &[ABRE, bl(3, 0), 0xb9400000, CIERRA, RET]], None), 0);
-    assert!(r == Ret::Nada && d, "{c}");
+    assert!(r == Ret::Entero(64) && d, "{c}");
     // Si `f0` pierde x0 y lo repone, quien lo lee usa el resultado: `*(int *)f0(p, x)`.
     let repuesta: &[u32] = &[0xaa0003e2, 0xd2800000, 0xaa0203e0, PONE, RET];
     let (r, d, c) = duda(&arm64(&[repuesta], None), 0);
-    assert!(r == Ret::Nada && d, "{c}");
+    assert!(r == Ret::Entero(64) && d, "{c}");
     let (r, d, c) = duda(&arm64(&[repuesta, &[ABRE, bl(6, 0), 0xb9400000, CIERRA, RET]], None), 0);
     assert!(r == Ret::Entero(64) && !d, "{r:?} {d} {c}");
     // Quien la llama vuelve con lo que ella deje: la duda es de las dos.

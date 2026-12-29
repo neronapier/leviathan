@@ -57,6 +57,11 @@ fn exigido(e: &dyn Entorno, dir: u64) -> Option<Ret> {
     e.pedida(dir).and_then(|p| p.ret).or_else(|| e.retorno_exigido(dir).filter(|r| *r != Ret::Desconocido))
 }
 
+/// ¿Se ha quedado sin aclarar si esta función devuelve algo? Entonces devuelve lo que haya en el registro de retorno, si se sabe.
+fn sin_aclarar(e: &dyn Entorno, dir: u64) -> bool {
+    e.convenio_de(dir).go.is_none() && e.retorno_exigido(dir) == Some(Ret::Desconocido) && e.pedida(dir).is_none_or(|p| p.ret.is_none())
+}
+
 /// ¿Deja esta llamada sin definir los bits altos de su resultado? Las reglas de llamada no dicen qué hay ahí tras un `int`.
 fn es_sucia(conv: &Convenio, a: &Objetivo, f: Option<&Firma>) -> bool {
     // RISC-V, MIPS y PowerPC de 64 bits sí lo dicen: extienden el signo.
@@ -246,6 +251,10 @@ pub struct Func {
     pub pisa_real: bool,
     /// Parece no devolver nada, pero vuelve con un parámetro suyo en el registro de retorno: no se sabe si lo devuelve.
     pub ambigua: bool,
+    /// Nada aclara si devuelve algo.
+    pub quiza: bool,
+    /// Resultados de llamadas a funciones de las que nada aclara si devuelven algo.
+    dudosos: FxHashSet<u32>,
     /// Sin devolver nada, funciones cuyo resultado sigue en el registro de retorno al volver.
     pub pasa: Vec<u64>,
     /// Funciones que no devuelven nada ni tocan ese registro, y tras las que se lee: o devuelven su parámetro, o quien compiló
@@ -441,11 +450,12 @@ pub fn construir(e: &dyn Entorno, dir: u64) -> Result<Func, String> {
             if f.b.iter().flat_map(|b| &b.ef).any(|x| matches!(x.1, Ef::Leer { dir, .. } | Ef::Escribir { dir, .. } if f.g.constante(dir) == Some(estado))) {
                 f.dudas.insert("lee o cambia el estado de coma flotante, y no se sigue lo que deja en él cada operación".into());
             }
+            f.quiza = sin_aclarar(e, dir);
             let pide = if f.conv.go.is_some() { f.retorno_go(e, e.retorno_exigido(dir)) } else { f.retorno(exigido(e, dir)); None };
             if f.conv.go.is_some() && (f.otra_pila || f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { sp, .. } if pila(&f.g, sp).is_none()))) {
                 return Err("cambia de pila: no se puede escribir en C".into());
             }
-            if f.ambigua || f.conv.go.is_none() && e.pedida(dir).is_none_or(|p| p.ret.is_none()) && e.retorno_exigido(dir) == Some(Ret::Desconocido) {
+            if f.ambigua || f.quiza && f.ret == Ret::Nada {
                 f.dudas.insert(DEVUELVE_PROPIO.into());
             }
             if f.b.iter().any(|b| matches!(b.fin, FinB::Indirecto { .. })) {
@@ -705,7 +715,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, pisa_real: false, ambigua: false, pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, pisa_real: false, ambigua: false, quiza: false, dudosos: FxHashSet::default(), pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: e.valores_de_entrada(dir), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -985,6 +995,14 @@ impl Constructor<'_> {
         let ret = firma.as_ref().map_or(Ret::Desconocido, |f| f.ret);
         if !matches!(ret, Ret::Entero(_) | Ret::Par | Ret::Desconocido) {
             self.f.restos.insert(t);
+        }
+        // Se declara, pero nadie cuenta con él: es un resto como si no devolviera nada.
+        if let (Some(d), Ret::Entero(_) | Ret::Flotante(_)) = (directo, ret) {
+            if sin_aclarar(e, d) {
+                let r = if matches!(ret, Ret::Entero(_)) { t } else { tf };
+                self.f.restos.insert(r);
+                self.f.dudosos.insert(r);
+            }
         }
         match ret {
             Ret::Flotante(_) | Ret::ParFlot => {}
@@ -2928,6 +2946,8 @@ impl Func {
     }
     fn retorno_en_registros(&mut self, exigido: Option<Ret>) {
         let m68k = self.conv.copia_ent().is_some();
+        // Si tampoco de esta se sabe, lo que dejan las otras es lo que devuelve.
+        if self.quiza { self.restos.retain(|t| !self.dudosos.contains(t)) }
         let rs: Vec<(Id, Id)> = self.b.iter().filter_map(|b| if let FinB::Retorna { ent, flot, .. } = b.fin { Some((ent, flot)) } else { None }).collect();
         let vale = |s: &Self, f: fn(&(Id, Id)) -> Id, r| !rs.is_empty() && rs.iter().all(|x| !s.basura(f(x), Some(r), &mut FxHashSet::default()));
         // Un registro de argumentos que al volver vale lo que al entrar. Si se perdió y se ha repuesto, es para devolverlo.
@@ -2995,6 +3015,32 @@ impl Func {
         } else {
             Ret::Nada
         };
+        // Al volver, el registro tiene con seguridad su parámetro: devolverlo es fiel, sea o no `void` el original. En SPARC no
+        // se hace: con la ventana acaba así una de cada cuatro funciones, casi siempre por casualidad.
+        if self.ret == Ret::Nada && self.quiza && !ventana {
+            let fines: Vec<FinB> = self.b.iter().map(|b| b.fin.clone()).collect();
+            let z = self.g.k(0, 64);
+            self.b.iter_mut().for_each(|b| if let FinB::Retorna { ent, flot, seg, .. } = &mut b.fin { (*ent, *flot, *seg) = (z, z, z) });
+            let ps = self.parametros();
+            self.b.iter_mut().zip(fines).for_each(|(b, f)| b.fin = f);
+            let suyo = |v: &[(bool, u8)], r: Option<Reg>| if !hay(v) { None } else {
+                ps.iter().find(|p| Some(self.conv.registro(p.0)) == r).map(|p| p.1).or(v.iter().any(|x| x.1 & REPUESTO != 0).then_some(64))
+            };
+            match (suyo(&pe, Some(self.conv.ent)), suyo(&pf, self.conv.flot)) {
+                (Some(w), None) => {
+                    // En otros caminos puede quedar algo que solo se sabe en parte, o nada.
+                    let sucios = self.sucios();
+                    let sabe = rs.iter().map(|x| self.definidos(x.0, false, &sucios, &mut FxHashMap::default())).min().unwrap_or(0);
+                    let w = match if mitad { 32 } else if self.conv.corto == Corto::Signo { 64 } else { w }.min(sabe) { 64.. => 64, 32.. => 32, 16.. => 16, 8.. => 8, _ => 0 };
+                    if w > 0 && (w == 64 || mitad || self.conv.corto != Corto::Signo) {
+                        self.ret = Ret::Entero(w);
+                        self.sucia = w < 64 && !mitad;
+                    }
+                }
+                (None, Some(w)) if rs.iter().all(|x| self.definidos(x.1, false, &FxHashMap::default(), &mut FxHashMap::default()) == 64) => self.ret = Ret::Flotante(w),
+                _ => {}
+            }
+        }
         if self.ret == Ret::Nada && exigido.is_none() {
             self.pasa = self.deja_pasar();
             self.pasa.extend(&pasa);

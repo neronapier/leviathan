@@ -709,6 +709,8 @@ struct Hecha {
     /// Datos que cita por su nombre.
     citados: BTreeSet<u64>,
     arbol: Option<FuncionC>,
+    /// No se sabe si el original devuelve algo: el C devuelve lo que deja en el registro.
+    quiza: bool,
 }
 fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let mut fun = Funcion { id: p.funcion(d), nombre: p.bin.funcion(d).and_then(|f| f.nombre.clone()).unwrap_or_else(|| p.funcion(d)), dir: d, ..Default::default() };
@@ -716,7 +718,7 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let mut proto = format!("uint64_t {}();", p.funcion(d));
     let mut mat = m::Funcion { dir: d, nombre: p.funcion(d), estado: m::EstadoTexto::Parcial, ..Default::default() };
     let mut citados = BTreeSet::new();
-    let mut arbol = None;
+    let (mut arbol, mut quiza) = (None, false);
     let r = construir_con_duda(p, d).and_then(|mut f| {
         // Va antes que todo lo demás: el C, las referencias y el verificador ven la misma función.
         if op.saturar {
@@ -725,6 +727,7 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
         (fun.instrucciones, fun.bloques_basicos) = instrucciones(p, &f);
         fun.tam = f.instrucciones.values().map(|i| i.len() as u64).sum();
         fun.refs = referencias(p, &f);
+        quiza = f.quiza && f.ret != lev_nucleo::func::Ret::Nada;
         usa = (0..f.g.tam() as u32).filter_map(|i| if let Nodo::Const(c) = f.g.n(lev_nucleo::ir::Id(i)) { Some(c) } else { None }).filter(|c| p.cadenas.contains_key(c)).collect();
         catch_unwind(AssertUnwindSafe(|| {
             let v = material::Vista::nueva(p, datos, &f);
@@ -742,7 +745,7 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     let inf = Informe::nuevo(fun.nombre.clone(), d, Err(fun.error.clone().unwrap_or_default()), op);
     mat.origen_nombre = if p.bin.funcion(d).is_some_and(|f| f.nombre.is_some()) { m::OrigenNombre::Real } else { m::OrigenNombre::Inventado };
     mat.fuente = p.bin.depuracion.as_ref().and_then(|x| x.archivos.get(x.funcion(d)?.archivo? as usize).cloned());
-    Hecha { fun, inf, usa, proto, mat, citados, arbol }
+    Hecha { fun, inf, usa, proto, mat, citados, arbol, quiza }
 }
 
 /// Las firmas del usuario que el código admite.
@@ -913,7 +916,8 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         c.base_hilo = base_hilo.clone();
         let (texto, origen) = c.escribir_con_origen(&firmas);
         // Lo que Go conserva de la función va delante, en un comentario.
-        let nota = p.go.as_ref().and_then(|g| g.comentario(h.fun.dir)).unwrap_or_default();
+        let mut nota = p.go.as_ref().and_then(|g| g.comentario(h.fun.dir)).unwrap_or_default();
+        if h.quiza { nota += "/* Puede que el original no devuelva nada: este es el valor que deja en el registro de retorno. */\n" }
         let texto = p.go.as_ref().map_or_else(|| texto.clone(), |g| g.anota(&p.bin, &del_runtime, &texto));
         let salto = nota.matches('\n').count();
         (h.fun.c, h.fun.lineas) = (Some(nota + &texto), lineas(origen.into_iter().map(|(n, d)| (n + salto, d)).collect()));

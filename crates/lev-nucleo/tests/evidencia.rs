@@ -1,4 +1,5 @@
 //! Mide la evidencia que reúne el verificador y la somete a mutantes del C generado.
+//! LEV_RETORNO=1: solo cambia el valor devuelto, y solo donde no se sabe si el original devolvía algo.
 //! LEV_PROGRAMAS: ELF separados por `:`; LEV_CASOS; LEV_MUTANTES: cuántos por función N2 (0: ninguno);
 //! LEV_SOLO: funciones elegidas; LEV_LISTA=1 enumera las que no llegan a N2 y por qué.
 mod comun;
@@ -37,6 +38,47 @@ fn recta(f: &Func) -> bool {
         while let Some(k) = (0..vivo.len()).find(|k| vivo[*k] && sucesores(&f.b[*k].fin).iter().all(|s| !vivo[*s])) { vivo[k] = false }
         !vivo.contains(&true)
     }
+}
+fn dudosa(f: &Func) -> bool {
+    f.quiza && f.ret != Ret::Nada
+}
+/// El mismo C con otro valor devuelto: en cada `return` por separado y en todos a la vez.
+fn otros_retornos(c: &FuncionC) -> Vec<(FuncionC, String)> {
+    fn pon(v: &mut [S], k: &mut usize, cual: Option<usize>, por: &dyn Fn(&E) -> E) {
+        for s in v {
+            match s {
+                S::Retorna(Some(e)) => { if cual.is_none_or(|c| c == *k) { *e = por(e) } *k += 1 }
+                S::Si(_, a, b) => { pon(a, k, cual, por); pon(b, k, cual, por) }
+                S::Mientras(_, b) | S::Hasta(b, _) | S::Bucle(b) => pon(b, k, cual, por),
+                S::Conmuta(_, cs, d) => { cs.iter_mut().for_each(|c| pon(&mut c.1, k, cual, por)); pon(d, k, cual, por) }
+                _ => {}
+            }
+        }
+    }
+    fn pelada(e: &E) -> &E {
+        if let E::Cast(Ty::I(64) | Ty::N(64), a) = e { pelada(a) } else { e }
+    }
+    let Some(t) = c.ret else { return vec![] };
+    let real = matches!(t, Ty::F(_));
+    let suma = |e: &E| E::Bin(if real { lev_nucleo::ir::B::FAdd } else { lev_nucleo::ir::B::Add }, t, Box::new(e.clone()), Box::new(E::Num(if t == Ty::F(64) { 1f64.to_bits() } else if real { 1f32.to_bits() as u64 } else { 1 }, t)));
+    let mut cambios: Vec<(String, Box<dyn Fn(&E) -> E>)> = vec![("0".into(), Box::new(move |_| E::Num(0, t))), ("+1".into(), Box::new(suma))];
+    for (n, u) in c.params.iter().filter(|p| matches!(p.1, Ty::F(_)) == real) {
+        let (n, u) = (n.clone(), *u);
+        cambios.push((n.clone(), Box::new(move |_| E::Cast(t, Box::new(E::Var(n.clone(), u))))));
+    }
+    let mut total = 0;
+    pon(&mut c.cuerpo.clone(), &mut total, Some(usize::MAX), &|e| e.clone());
+    let mut r = vec![];
+    for cual in std::iter::once(None).chain((0..total).filter(|_| total > 1).take(4).map(Some)) {
+        for (que, por) in &cambios {
+            let mut g = c.clone();
+            let cambia = std::cell::Cell::new(false);
+            // El propio parámetro que ya devuelve no es un cambio, aunque se convierta de otra forma.
+            pon(&mut g.cuerpo, &mut 0, cual, &|e| { let x = por(e); if pelada(e) != pelada(&x) { cambia.set(true) } x });
+            if cambia.get() { r.push((g, format!("return {cual:?} => {que}"))) }
+        }
+    }
+    r
 }
 #[test]
 #[ignore = "medida, no comprobación"]
@@ -97,7 +139,10 @@ fn evidencia() {
         if por_funcion == 0 {
             continue;
         }
+        let retorno = var("LEV_RETORNO", 0) > 0;
+        if retorno { println!("  dudan si devuelven algo: {} de {}, {} en N2", fs.iter().filter(|x| dudosa(&x.1)).count(), fs.len(), n2.iter().filter(|x| dudosa(x.1)).count()) }
         let ms: Vec<_> = n2.par_iter().flat_map_iter(|(d, f, c)| {
+            if retorno { return if dudosa(f) { otros_retornos(c).into_iter().map(|(g, q)| (*d, *f, g, q)).collect() } else { vec![] } }
             let n = (0..).take_while(|n| mutante(c, *n).is_some()).count();
             // Repartidos por toda la función.
             let q = n.min(por_funcion);

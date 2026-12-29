@@ -200,8 +200,9 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
         if std::env::var("LEV_RONDAS").is_ok() { eprintln!("ronda {ronda}: {} cambian, {} siguen, {} exigidas", cambian.len(), sig.len(), rehacer.len()); }
         pend = dirs.iter().copied().filter(|d| sig.contains(d)).collect();
         if pend.is_empty() {
-            aclara(e, &dudosas, exigidos);
-            return ronda;
+            // Las que nada aclara devuelven lo que dejan en el registro; las demás se rehacen con eso.
+            pend = aclara(e, &dudosas, exigidos);
+            if pend.is_empty() { return ronda }
         }
     }
     aclara(e, &dudosas, exigidos);
@@ -215,8 +216,8 @@ struct Dudosa {
     llama: Vec<u64>,
 }
 /// Decide, con las firmas ya fijas, qué funciones que parecen no devolver nada lo son de verdad: aquellas cuyo resultado no
-/// recoge ninguna de las que la llaman, que tienen que verse todas. No cambia ninguna firma, solo lo que se sabe de ellas.
-fn aclara(e: &dyn Entorno, fs: &FxHashMap<u64, Dudosa>, exigidos: &RwLock<FxHashMap<u64, Ret>>) {
+/// recoge ninguna de las que la llaman, que tienen que verse todas. Devuelve las que siguen sin aclararse.
+fn aclara(e: &dyn Entorno, fs: &FxHashMap<u64, Dudosa>, exigidos: &RwLock<FxHashMap<u64, Ret>>) -> Vec<u64> {
     let mut llaman: FxHashMap<u64, Vec<u64>> = FxHashMap::default();
     let mut pasan: FxHashMap<u64, Vec<u64>> = FxHashMap::default();
     for (d, f) in fs {
@@ -248,7 +249,13 @@ fn aclara(e: &dyn Entorno, fs: &FxHashMap<u64, Dudosa>, exigidos: &RwLock<FxHash
             }
         }
     }
+    let mut quedan = vec![];
     for d in todas {
-        if claras.contains(&d) { if fs[&d].ambigua { ex.insert(d, Ret::Nada); } } else if !fs[&d].ambigua { ex.insert(d, Ret::Desconocido); }
+        if claras.contains(&d) { if fs[&d].ambigua { ex.insert(d, Ret::Nada); } } else {
+            ex.insert(d, Ret::Desconocido);
+            quedan.push(d);
+        }
     }
+    quedan.sort_unstable();
+    quedan
 }
