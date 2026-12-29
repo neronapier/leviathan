@@ -109,7 +109,7 @@ fn malla_glb(p: &Paquete, e: &paquete::Exporta, ruta: &str, vecino: recursos::Ve
         gltf::Material { nombre, color: color.filter(|_| imagen.is_none()), imagen }
     }).collect();
     if m.partes.iter().any(|p| p.material >= materiales.len()) { *c.avisos.entry("mallas con alguna parte sin saber su material".into()).or_default() += 1 }
-    let nanite = malla::nanite(b, m.puntos.len());
+    let nanite = !viva && malla::nanite(b, m.puntos.len());
     if nanite { *c.avisos.entry("mallas con Nanite, de las que sale la malla de reserva, con menos detalle".into()).or_default() += 1 }
     gltf::glb(&e.nombre, &m, &huesos, &materiales, if nanite { "Malla de reserva: la original usa Nanite y tiene más detalle" } else { "" }).ok_or_else(|| "sus huesos no cuadran".into())
 }
