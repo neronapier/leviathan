@@ -1,7 +1,10 @@
 //! Lista (o extrae en una carpeta nueva) el contenido de un paquete: `abrir archivo [carpeta]`.
+//! `DESDE=n` salta los primeros n bytes, para lo pegado detrás de un ejecutable; `LEVIATHAN_NOMBRES` da nombres para los MPQ.
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let b = std::fs::read(&a[1]).expect("no se pudo leer");
+    let mut b = std::fs::read(&a[1]).expect("no se pudo leer");
+    if let Some(n) = std::env::var("DESDE").ok().and_then(|n| n.parse::<usize>().ok()) { b.drain(..n); }
+    if let Some(n) = std::env::var_os("LEVIATHAN_NOMBRES") { let _ = lev_paquetes::NOMBRES_MPQ.set(std::fs::read(n).expect("no se pudo leer la lista")); }
     let t = std::time::Instant::now();
     match lev_paquetes::abrir_con(&b, Default::default()) {
         Err(e) => {
