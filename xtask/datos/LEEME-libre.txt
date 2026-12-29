@@ -4,6 +4,7 @@ Esta es la edición libre: solo lleva datos de licencia permisiva y origen claro
 - La interfaz de Java se lee del JDK que haya en el equipo; LEVIATHAN_JDK elige su carpeta. Sin JDK, el Java sale con
   menos tipos y es más fácil que no recompile.
 - No abre lo que un juego lleva comprimido con Oodle, y lo dice.
+- No convierte los sonidos Bink Audio de Unreal: deja el original, y lo dice.
 - En los juegos de Unity que no describen sus objetos, que son casi todos, no siempre recupera sprites, mallas, materiales
   ni atlas: solo los de versiones parecidas a la 2019.4 y la 2021.3. Tampoco las fuentes, los vídeos ni las texturas de
   cubo, en lista o en volumen. Dice cuántos objetos deja sin abrir. Texturas, sonidos y textos salen igual.

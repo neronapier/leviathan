@@ -60,6 +60,16 @@ fn sonido() -> (Vec<u8>, Vec<u8>) {
     let fuera = B::default().c(b"SEEK").c(&[0; 7]).n(&[1]).h(&[n]).c(&[0x99; 2]).h(&[n]).c(&d).c(&[0x99; 2]).h(&[0xffff, n, 540]).c(&d).0;
     (uno("SoundWave", propio), fuera)
 }
+/// La edición libre deja el original y lo dice, una sola vez.
+#[cfg(feature = "libre")]
+#[test]
+fn bink_libre() {
+    let (p, u) = sonido();
+    let (s, i) = abre(vec![("a.uasset".into(), p.clone()), ("a.ubulk".into(), u.clone()), ("b.uasset".into(), p.clone()), ("b.ubulk".into(), u)]);
+    assert!(!s.iter().any(|e| e.ruta.ends_with(".wav")));
+    assert_eq!(i.notas.iter().filter(|n| n.contains("Bink Audio, que la edición libre de Leviathan no convierte") && n.contains("queda el original")).count(), 1, "{:?}", i.notas);
+}
+#[cfg(not(feature = "libre"))]
 #[test]
 fn bink() {
     let (p, u) = sonido();
