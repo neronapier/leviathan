@@ -309,12 +309,28 @@ fn resumen(t: &str) -> Option<String> {
     let t = sin.and_then(|r| r.chars().next().map(|c| c.to_uppercase().chain(r.chars().skip(1)).collect())).unwrap_or(t);
     (t.chars().filter(|c| c.is_alphabetic()).count() >= 8 && !t.to_lowercase().starts_with("unknown")).then_some(t)
 }
-/// ¿Es un nombre, y dice algo?
+/// Palabras que valen para cualquier cosa.
+const NADA: &str = "unknown unnamed undefined none null nothing pointer ptr pointers structure struct structures struc field fields value values val result results res ret return returned temp temporary tmp parameter param arg argument variable var data dat input output member element item number num int integer uint word byte bytes double float char long short bool boolean type function func fun fn object obj thing info information \
+    calculate calculated compute process processed handle perform execute operate operation access update check get set read local \
+    desconocido desconocida puntero punteros estructura estructuras campo campos valor valores resultado resultados temporal parametro argumento dato datos entrada salida miembro elemento elementos numero entero caracter funcion calcular calculado procesar procesa procesado obtener leer comprobar verificar actualizar objeto auxiliar aux modificado modificada";
+/// Las que las acompañan sin decir más. Solas sí pueden ser un nombre, como `next`.
+const ADORNO: &str = "the of to in at by and or is has with for from an another other current main new old initial final first second third fourth last next previous prev single multiple some unsigned signed address reference offset global memory block array \
+    primer primero primera segundo segunda tercero tercera cuarto ultimo ultima siguiente anterior actual nuevo nueva inicial principal otro otra de del la el en con para por un una los las direccion referencia desplazamiento memoria bloque";
+
+/// ¿Es un nombre, y dice algo? `pointer_to_structure_2` no dice más que `v7`, y lo tapa.
 fn sirve(n: &str) -> bool {
-    const NADA: [&str; 29] = ["unknown", "unnamed", "undefined", "none", "null", "nothing", "var", "variable", "param", "parameter", "arg", "argument", "func", "function", "fun", "field", "campo", "local", "value", "val", "tmp", "temp", "data", "desconocido", "desconocida", "funcion", "parametro", "dato", "valor"];
-    let base = n.trim_end_matches(|c: char| c.is_ascii_digit() || c == '_').to_lowercase();
-    n.len() <= 48 && nombre_valido(n).is_ok() && !automatico(n) && !NADA.contains(&&base[..])
-        && !base.starts_with("unknown") && !["fun_", "campo_", "dato_", "estructura_", "param_", "registro_"].iter().any(|p| n.starts_with(p))
+    if n.len() > 48 || nombre_valido(n).is_err() || automatico(n) { return false }
+    if ["unknown", "fun_", "campo_", "dato_", "estructura_", "param_", "registro_"].iter().any(|p| n.starts_with(p)) { return false }
+    let mut sueltas = String::new();
+    let mut antes = ' ';
+    for c in n.chars() {
+        if c.is_ascii_uppercase() && antes.is_ascii_lowercase() { sueltas.push(' ') }
+        sueltas.push(if c.is_ascii_alphabetic() { c.to_ascii_lowercase() } else { ' ' });
+        antes = c;
+    }
+    let es = |l: &str, w: &str| l.split_whitespace().any(|x| x == w);
+    let v: Vec<&str> = sueltas.split_whitespace().filter(|w| w.len() > 1).collect();
+    !(v.iter().any(|w| es(NADA, w)) && v.iter().all(|w| es(NADA, w) || es(ADORNO, w)))
 }
 
 // ---- Preguntar ----

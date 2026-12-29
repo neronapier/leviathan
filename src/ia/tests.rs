@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn solo_vale_lo_que_es_un_nombre_y_dice_algo() {
-    for n in ["buscar_cuenta", "find_account", "i", "crc", "bufLen2"] { assert!(sirve(n), "{n}") }
-    for n in ["", "unknown", "param_1", "v3", "var2", "value", "while", "main", "printf", "a b", "a;b", "x\u{202e}y", "año", "fun_1210", "campo_8", "1a", "tmp_1", "system(\"rm\")", "unknown_field"] { assert!(!sirve(n), "{n}") }
+    for n in ["buscar_cuenta", "find_account", "i", "crc", "bufLen2", "next", "read_line", "string_length"] { assert!(sirve(n), "{n}") }
+    for n in ["", "unknown", "param_1", "v3", "var2", "value", "while", "main", "printf", "a b", "a;b", "x\u{202e}y", "año", "fun_1210", "campo_8", "1a", "tmp_1", "system(\"rm\")", "unknown_field", "pointer_to_structure_2", "result3", "fieldValue", "first_param", "estructura_del_dato", "calculate_value"] { assert!(!sirve(n), "{n}") }
     assert!(!sirve(&"a".repeat(49)));
 }
 
