@@ -462,7 +462,14 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
             if let Some(&m) = kb.man.first() { v.extend(viva[m as usize].iter().copied()) }
         }
         for w in &propias { if v.contains(w) { if p.mismas.contains(w) { comunes.insert(*w); } else if !choca.contains(w) { choca.push(*w) } } }
-        let ex: Vec<_> = p.extra.into_iter().filter(|e| v.contains(&e.1)).collect();
+        // Y las que estas necesitan: `t = ++x; y = t` guarda en `t` algo que después nadie más lee.
+        let mut hace_falta = v.clone();
+        loop {
+            let n = hace_falta.len();
+            for (_, w, e) in &p.extra { if let Extra::Valor(e) = e && hace_falta.contains(w) { e.cada(&mut |e| if let Ex::Var(x) = e { hace_falta.insert(*x); }) } }
+            if hace_falta.len() == n { break }
+        }
+        let ex: Vec<_> = p.extra.into_iter().filter(|e| hace_falta.contains(&e.1)).collect();
         por_salida.push((ex.clone(), k));
         for (q, w, e) in ex { let n = extras.len(); if extras.entry((q, w)).or_insert_with(|| (n, e.clone())).1 != e { return false } }
         // Y ninguna otra salida puede perder un valor que conservaba.
