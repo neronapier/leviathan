@@ -1,4 +1,6 @@
-//! Genera la tabla de datos de una versión de V8: `tablas_v8 <carpeta deps/v8/src> <binario oficial de node> <versión de Node>`.
+//! Genera la tabla de datos de una versión de V8: `tablas_v8 <carpeta v8/src> <binario oficial> <«Node x» o «Electron x»>`.
+//!
+//! Electron de 64 bits comprime los punteros y aísla la memoria: sus tablas salen de las mismas fuentes con esas opciones.
 //!
 //! De las fuentes salen las instrucciones, las funciones internas, los mensajes, los campos de cada objeto y los bits de
 //! cada indicador; del binario, la tabla de raíces en su orden real, que depende de cómo se compiló.
@@ -10,11 +12,14 @@ use std::path::Path;
 #[derive(Default)]
 struct Macros { m: HashMap<String, (Option<Vec<String>>, String)>, cuerpo: String }
 
-const DEFINIDAS: &[&str] = &["V8_INTL_SUPPORT", "V8_ENABLE_WEBASSEMBLY", "V8_ENABLE_MAGLEV", "V8_TARGET_ARCH_X64", "V8_HOST_ARCH_64_BIT", "V8_TARGET_ARCH_64_BIT", "V8_SFI_NEEDS_PADDING", "TAGGED_SIZE_8_BYTES"];
+const DEFINIDAS: &[&str] = &["V8_INTL_SUPPORT", "V8_ENABLE_WEBASSEMBLY", "V8_ENABLE_MAGLEV", "V8_TARGET_ARCH_X64", "V8_HOST_ARCH_64_BIT", "V8_TARGET_ARCH_64_BIT", "V8_SFI_NEEDS_PADDING", "V8_ENABLE_SPARKPLUG_PLUS", "V8_ENABLE_TDZ_HOLE"];
+const COMPRIMIDA: &[&str] = &["V8_COMPRESS_POINTERS", "V8_COMPRESS_POINTERS_IN_SHARED_CAGE", "V8_31BIT_SMIS_ON_64BIT_ARCH", "V8_ENABLE_SANDBOX", "V8_EXTERNAL_CODE_SPACE", "V8_STATIC_ROOTS"];
 
 /// Las opciones que cambian de una compilación a otra se deducen del propio binario.
+static ELECTRON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn electron() -> bool { ELECTRON.load(std::sync::atomic::Ordering::Relaxed) }
 static REPARTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-fn definida(a: &str) -> bool { DEFINIDAS.contains(&a) || a == "V8_ENABLE_LEAPTIERING" && REPARTO.load(std::sync::atomic::Ordering::Relaxed) }
+fn definida(a: &str) -> bool { DEFINIDAS.contains(&a) || if electron() { COMPRIMIDA.contains(&a) } else { a == "TAGGED_SIZE_8_BYTES" } || a == "V8_ENABLE_LEAPTIERING" && REPARTO.load(std::sync::atomic::Ordering::Relaxed) }
 
 fn condicion(c: &str) -> bool {
     c.split("||").any(|o| o.split("&&").all(|a| {
@@ -144,12 +149,19 @@ fn raices(b: &[u8], primera: &str) -> Vec<String> {
     let sec: Vec<[u64; 4]> = (0..u(0x3c, 2) as usize).map(|i| { let p = u(0x28, 8) as usize + i * 64; [u(p + 4, 4), u(p + 16, 8), u(p + 24, 8), u(p + 32, 8)] }).filter(|s| s[1] != 0).collect();
     let sitio = |va: u64| sec.iter().find(|s| s[0] != 8 && (s[1]..s[1] + s[3]).contains(&va)).map(|s| (s[2] + va - s[1]) as usize);
     let texto = |va: u64| { let p = sitio(va)?; let e = b.get(p..p + 200)?.iter().position(|x| *x == 0)?; let s = std::str::from_utf8(&b[p..p + e]).ok()?; (!s.is_empty() && s.bytes().all(|c| id(c as char))).then_some(s) };
+    // El enlazador deja los punteros en su sitio o en la tabla de reubicaciones (`R_X86_64_RELATIVE`).
+    let mut reub: HashMap<u64, u64> = HashMap::new();
+    for s in sec.iter().filter(|s| s[0] == 4) { for p in (s[2] as usize..(s[2] + s[3]) as usize).step_by(24) { if u(p + 8, 8) == 8 { reub.insert(u(p, 8), u(p + 16, 8)); } } }
+    let palabra = |va: u64| reub.get(&va).copied().unwrap_or_else(|| sitio(va).map_or(0, |p| u(p, 8)));
     let mut mejor = vec![];
     for p in memchr::memmem::find_iter(b, b"\0undefined_value\0") {
         let Some(s) = sec.iter().find(|s| s[0] != 8 && (s[2]..s[2] + s[3]).contains(&(p as u64 + 1))) else { continue };
-        for q in memchr::memmem::find_iter(b, &(s[1] + p as u64 + 1 - s[2]).to_le_bytes()) {
-            let Some(q) = (0..16).map(|i| q - i * 8).find(|q| texto(u(*q, 8)) == Some(primera)) else { continue };
-            let v: Vec<String> = (0..).map_while(|i| texto(u(q + i * 8, 8)).map(String::from)).collect();
+        let va = s[1] + p as u64 + 1 - s[2];
+        let mut quien: Vec<u64> = reub.iter().filter(|r| *r.1 == va).map(|r| *r.0).collect();
+        quien.extend(memchr::memmem::find_iter(b, &va.to_le_bytes()).filter_map(|q| sec.iter().find(|s| s[0] != 8 && s[0] != 4 && (s[2]..s[2] + s[3]).contains(&(q as u64))).map(|s| s[1] + q as u64 - s[2])));
+        for q in quien {
+            let Some(q) = (0..16).map(|i| q - i * 8).find(|q| texto(palabra(*q)) == Some(primera)) else { continue };
+            let v: Vec<String> = (0..).map_while(|i| texto(palabra(q + i * 8)).map(String::from)).collect();
             if v.len() > mejor.len() { mejor = v }
         }
     }
@@ -176,12 +188,13 @@ impl Torque {
         let f = a + self.t[a..].find("\n}")?;
         Some(&self.t[a + 1..f])
     }
-    fn ancho(&self, t: &str) -> usize { match self.bits.get(t).map_or(t, |x| x) { "int8" | "uint8" => 1, "int16" | "uint16" => 2, "int32" | "uint32" | "uint31" | "float32" => 4, "void" => 0, _ => 8 } }
+    fn ancho(&self, t: &str) -> usize { match self.bits.get(t).map_or(t, |x| x) { "int8" | "uint8" => 1, "int16" | "uint16" => 2, "int32" | "uint32" | "uint31" | "float32" => 4, "void" => 0, "float64" => 8, _ => if electron() { 4 } else { 8 } } }
+    fn marcado(&self, t: &str) -> bool { !matches!(self.bits.get(t).map_or(t, |x| x), "int8" | "uint8" | "int16" | "uint16" | "int32" | "uint32" | "uint31" | "float32" | "float64" | "void") }
     fn clase(&self, n: &str, sal: &mut String) -> Option<usize> {
         let cab = format!("class {n} extends ");
         let i = self.t.find(&cab)?;
         let padre = self.t[i + cab.len()..].split(|c: char| !id(c)).next()?;
-        let mut p = if self.t.contains(&format!("class {padre} extends ")) && !matches!(padre, "HeapObject" | "Struct" | "TrustedObject" | "ExposedTrustedObject") { self.clase(padre, sal)? } else { 8 };
+        let mut p = if self.t.contains(&format!("class {padre} extends ")) && !matches!(padre, "HeapObject" | "Struct" | "TrustedObject" | "ExposedTrustedObject") { self.clase(padre, sal)? } else if !electron() { 8 } else if padre == "ExposedTrustedObject" { 8 } else { 4 };
         let c = &self.t[i..];
         let (a, z) = (c.find('{')?, c.find("\n}")?);
         for c in (if c[..a].contains(';') { "" } else { c.get(a + 1..z).unwrap_or("") }).split(';') {
@@ -204,7 +217,9 @@ impl Torque {
             let tipo: String = r.trim_start_matches(':').split_whitespace().collect::<Vec<_>>().join("");
             let w = self.ancho(&tipo);
             if w == 0 { continue }
-            if suelto { let _ = writeln!(sal, "{n}\t-\t{w}\t{nombre}"); } else { let _ = writeln!(sal, "{n}\t{p}\t{w}\t{nombre}"); p += w }
+            // Con punteros comprimidos un campo marcado mide lo que un entero: se distinguen con una `t`.
+            let m = if electron() && self.marcado(&tipo) { "t".to_string() } else { w.to_string() };
+            if suelto { let _ = writeln!(sal, "{n}\t-\t{m}\t{nombre}"); } else { let _ = writeln!(sal, "{n}\t{p}\t{m}\t{nombre}"); p += w }
         }
         Some(p)
     }
@@ -215,10 +230,11 @@ fn main() {
     let src = Path::new(&a[1]);
     let bin = std::fs::read(&a[2]).unwrap();
     REPARTO.store(memchr::memmem::find(&bin, b"MarkLazyDeoptimized\0").is_some(), std::sync::atomic::Ordering::Relaxed);
+    ELECTRON.store(a[3].starts_with("Electron"), std::sync::atomic::Ordering::Relaxed);
     let mut s = String::new();
     let ver = std::fs::read_to_string(src.join("../include/v8-version.h")).unwrap();
     let num = |n: &str| ver.lines().find_map(|l| l.strip_prefix(&format!("#define {n} "))).unwrap().trim().to_string();
-    let _ = writeln!(s, "# Generado por examples/tablas_v8.rs con las fuentes y el binario oficiales de Node {}. No se edita a mano.", a[3]);
+    let _ = writeln!(s, "# Generado por examples/tablas_v8.rs con las fuentes y el binario oficiales de {}. No se edita a mano.", a[3]);
     let _ = writeln!(s, "[version]\n{}.{}.{}.{}", num("V8_MAJOR_VERSION"), num("V8_MINOR_VERSION"), num("V8_BUILD_NUMBER"), num("V8_PATCH_LEVEL"));
 
     let de = |f: &[&str]| { let mut m = Macros::default(); for f in f { m.lee(&src.join(f)) } m };
@@ -243,6 +259,9 @@ fn main() {
     let man = std::fs::read_to_string(src.join("codegen/handler-table.h")).unwrap();
     let ancho = man.split("HandlerOffsetField =").nth(1).and_then(|x| x.split(';').next()).and_then(|x| x.trim_end_matches('>').rsplit(',').next()).and_then(|x| x.trim().parse::<u32>().ok()).expect("manejadores");
     let _ = writeln!(s, "[constantes]\nregistro0\t{}\nmanejador\t{}", r0 - 4, 32 - ancho);
+    // La longitud de las matrices era un entero marcado y pasó a ser uno corriente.
+    let fijas = std::fs::read_to_string(src.join("objects/fixed-array-base.h")).or_else(|_| std::fs::read_to_string(src.join("objects/fixed-array.h"))).unwrap();
+    if fijas.match_indices("class FixedArrayBase").any(|(i, _)| fijas[i..].split("\n}").next().is_some_and(|c| c.contains("uint32_t length_;"))) { let _ = writeln!(s, "largo\t4"); }
     let _ = writeln!(s, "[raices]");
     let lista = std::fs::read_to_string(src.join("roots/roots.h")).unwrap();
     let lista = sin_comentarios(&lista[lista.find("define STRONG_READ_ONLY_ROOT_LIST(V)").expect("lista de raíces")..]);
@@ -251,10 +270,12 @@ fn main() {
 
     let m = de(&["interpreter/bytecode-operands.h"]);
     let _ = writeln!(s, "[operandos]");
-    for l in ["REGISTER_INPUT_OPERAND_TYPE_LIST", "REGISTER_OUTPUT_OPERAND_TYPE_LIST", "REGISTER_IN_OUT_OPERAND_TYPE_LIST", "UNSIGNED_SCALABLE_SCALAR_OPERAND_TYPE_LIST", "SIGNED_SCALABLE_SCALAR_OPERAND_TYPE_LIST", "UNSIGNED_FIXED_SCALAR_OPERAND_TYPE_LIST"] {
+    for l in ["REGISTER_INPUT_OPERAND_TYPE_LIST", "REGISTER_OUTPUT_OPERAND_TYPE_LIST", "REGISTER_IN_OUT_OPERAND_TYPE_LIST", "UNSIGNED_SCALABLE_SCALAR_OPERAND_TYPE_LIST", "SIGNED_SCALABLE_SCALAR_OPERAND_TYPE_LIST", "UNSIGNED_FIXED_SCALAR_OPERAND_TYPE_LIST", "OPERAND_TYPE_LIST"] {
         if !m.m.contains_key(l) { continue }
         for (_, a) in m.lista(&format!("{l}(ENTRADA)")) {
             let k = a[1].trim_start_matches("OperandTypeInfo::k");
+            // La última lista las reúne todas, y alguna solo está en ella.
+            if k == "None" || s.contains(&format!("\n{}\t{}\n", a[0], match k { "ScalableSignedByte" => "s", "ScalableUnsignedByte" => "u", "FixedUnsignedByte" => "1", _ => "2" })) { continue }
             let _ = writeln!(s, "{}\t{}", a[0], match k { "ScalableSignedByte" => "s", "ScalableUnsignedByte" => "u", "FixedUnsignedByte" => "1", "FixedUnsignedShort" => "2", x => panic!("operando {x}") });
         }
     }
@@ -266,7 +287,7 @@ fn main() {
         let _ = writeln!(s, "{}\t{}\t{}", a[0], corto(&a[1]), a[2..].iter().map(corto).collect::<Vec<_>>().join(","));
     }
     let _ = writeln!(s, "[internas]");
-    for (_, a) in de(&["runtime/runtime.h"]).lista("FOR_EACH_INTRINSIC(ENTRADA)") { let _ = writeln!(s, "{}", a[0]); }
+    for (_, a) in de(&["base/macros.h", "common/globals.h", "runtime/runtime.h"]).lista("FOR_EACH_INTRINSIC(ENTRADA)") { let _ = writeln!(s, "{}", a[0]); }
     let _ = writeln!(s, "[intrinsecas]");
     for (_, a) in de(&["interpreter/interpreter-intrinsics.h"]).lista("INTRINSICS_LIST(ENTRADA)") { let _ = writeln!(s, "{}", a[0]); }
     let _ = writeln!(s, "[mensajes]");
@@ -279,6 +300,11 @@ fn main() {
     let _ = writeln!(s, "[clases]");
     for c in ["SharedFunctionInfo", "BytecodeArray", "ScopeInfo", "UncompiledData", "UncompiledDataWithPreparseData", "InterpreterData", "ObjectBoilerplateDescription", "ArrayBoilerplateDescription", "RegExpBoilerplateDescription", "ClassBoilerplate", "TemplateObjectDescription", "Script", "SourceTextModuleInfo", "ClassPositions"] { t.clase(c, &mut s); }
     let _ = writeln!(s, "[bits]");
+    // Los enteros grandes no se describen en Torque: signo, relleno si lo hay y longitud.
+    let g = std::fs::read_to_string(src.join("objects/bigint.h")).unwrap();
+    let n = g.split_once("kLengthFieldBits =").unwrap().1.split(';').next().unwrap().split_whitespace().collect::<Vec<_>>().join(" ");
+    let n = match &n[..] { "30" => 30, "kMaxBitsBits - kSystemPointerSizeLog2 - kBitsPerByteLog2" if g.contains("kMaxBitsBits = 30;") => 24, x => panic!("longitud de los enteros grandes: {x}") };
+    let _ = writeln!(s, "BigInt\tlength\t{}\t{n}", if g.contains("kPaddingBits =") { 32 - n } else { 1 });
     for b in ["ScopeFlags", "VariableProperties", "SharedFunctionInfoFlags", "SharedFunctionInfoFlags2", "JSRegExpFlags"] {
         let Some(c) = t.cuerpo(&format!("bitfield struct {b}")) else { continue };
         let mut p = 0;
@@ -294,7 +320,7 @@ fn main() {
         let Some(c) = t.cuerpo(&format!("enum {e}")) else { continue };
         for (i, x) in c.split(',').map(str::trim).filter(|x| !x.is_empty() && *x != "...").enumerate() { let _ = writeln!(s, "{e}\t{x}\t{i}"); }
     }
-    for (f, e) in [("objects/function-kind.h", "FunctionKind"), ("common/globals.h", "FunctionSyntaxKind"), ("common/globals.h", "VariableMode"), ("runtime/runtime.h", "ExtendedTypeofFlag"), ("../include/v8-callbacks.h", "ModuleImportPhase")] { if !s.contains(&format!("\n{e}\t")) { for (n, v) in enumera(&de(&[f]), e) { let _ = writeln!(s, "{e}\t{n}\t{v}"); } } }
+    for (f, e) in [("objects/function-kind.h", "FunctionKind"), ("objects/js-generator.h", "ResumeMode"), ("common/globals.h", "FunctionSyntaxKind"), ("common/globals.h", "VariableMode"), ("runtime/runtime.h", "ExtendedTypeofFlag"), ("../include/v8-callbacks.h", "ModuleImportPhase")] { if !s.contains(&format!("\n{e}\t")) { for (n, v) in enumera(&de(&[f]), e) { let _ = writeln!(s, "{e}\t{n}\t{v}"); } } }
     let m = de(&["interpreter/bytecode-flags-and-tokens.h", "interpreter/bytecode-flags.h"]);
     for (_, a) in m.lista("TYPEOF_LITERAL_LIST(ENTRADA)") { let _ = writeln!(s, "TypeOf\t{}", a[0]); }
     print!("{s}");
