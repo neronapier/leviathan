@@ -23,9 +23,14 @@ pub enum Ambito {
     Ninguno,
 }
 
+/// Número que se compara bit a bit: `0` y `-0` no son el mismo valor, y `NaN` sí es él mismo.
+#[derive(Clone, Copy, Debug)]
+pub struct Real(pub f64);
+impl PartialEq for Real { fn eq(&self, o: &Real) -> bool { self.0.to_bits() == o.0.to_bits() } }
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ex {
-    Num(f64),
+    Num(Real),
     Str(Arc<[u16]>),
     /// Texto propio del motor (nombres de ayudantes, propiedades conocidas).
     Lit(&'static str),
@@ -145,6 +150,7 @@ pub enum Clase_ {
 pub fn cad(s: &str) -> Arc<[u16]> { s.encode_utf16().collect() }
 
 impl Ex {
+    pub fn num(n: f64) -> Ex { Ex::Num(Real(n)) }
     pub fn b(self) -> Box<Ex> { Box::new(self) }
     pub fn prop(self, p: Ex) -> Ex { Ex::Prop(self.b(), p.b()) }
     /// Recorre los hijos directos en orden de evaluación.

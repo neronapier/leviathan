@@ -326,13 +326,13 @@ fn reducir(c: &mut Cuerpo) -> Result<(), String> {
                 let man = if en.iter().all(|e| b[*e as usize].man == comun) { comun } else { vec![] };
                 let n = b.len();
                 let sw = n as u32;
-                let casos = en.iter().enumerate().skip(1).map(|(i, e)| (Ex::Num(i as f64), *e)).collect();
+                let casos = en.iter().enumerate().skip(1).map(|(i, e)| (Ex::num(i as f64), *e)).collect();
                 b.push(Bloque { ops: vec![], fin: Fin::Elige(Ex::Var(v), casos, en[0]), man: man.clone(), pos: 0 });
                 for i in 0..n {
                     let (mut fin, m) = (std::mem::replace(&mut b[i].fin, Fin::Nada), b[i].man.clone());
                     fin.sig_mut(&mut |t| if let Some(k) = en.iter().position(|e| e == t) {
                         *t = b.len() as u32;
-                        b.push(Bloque { ops: vec![Op::Pon(v, Ex::Num(k as f64))], fin: Fin::Salta(sw), man: m.clone(), pos: 0 });
+                        b.push(Bloque { ops: vec![Op::Pon(v, Ex::num(k as f64))], fin: Fin::Salta(sw), man: m.clone(), pos: 0 });
                     });
                     b[i].fin = fin;
                 }

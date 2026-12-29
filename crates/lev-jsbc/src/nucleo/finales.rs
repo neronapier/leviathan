@@ -75,7 +75,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     let mut propias: FxHashSet<(Ambito, u32)> = FxHashSet::default();
     for o in &c.bloques[s].ops { if let Op::Haz(Ex::Asigna(a, e)) = o && let Ex::Casilla(a, k) = **a && matches!(**e, Ex::Var(_)) { d.cas.insert((a, k), Some((**e).clone())); propias.insert((a, k)); } }
     let b = &c.bloques;
-    let (Op::Pon(_, Ex::Ayuda(_, a)) | Op::Haz(Ex::Ayuda(_, a))) = &b[s].ops[i] else { { if std::env::var("LEVD").is_ok() { eprintln!("deleg fuera 1") } return Ok(()) } };
+    let (Op::Pon(_, Ex::Ayuda(_, a)) | Op::Haz(Ex::Ayuda(_, a))) = &b[s].ops[i] else { return Ok(())  };
     let it = d.origen(&a[0]);
     let mal = || "`yield*` con forma desconocida".to_string();
     // Llamada al iterador que decide cada bloque: `si resultado.done`.
@@ -122,14 +122,14 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
         if let Some(&h) = q.man.first() && q.ops.iter().any(|o| matches!(o, Op::Pon(_, Ex::Yield(y)) if matches!(**y, Ex::Expande(_)))) { pila.push(h) }
         if mira(q, &mut sale, &mut vuelve, &mut fines, &mut pila, &mut otras) { continue }
         q.fin.sig(&mut |y| pila.push(y));
-        if reg.len() > 400 { { if std::env::var("LEVD").is_ok() { eprintln!("deleg fuera 2") } return Ok(()) } }
+        if reg.len() > 400 { return Ok(())  }
     }
-    let (Some(sale), Some(vuelve)) = (sale, vuelve) else { { if std::env::var("LEVD").is_ok() { eprintln!("deleg fuera 3") } return Ok(()) } };
-    if !reg.iter().any(|x| b[*x as usize].ops.iter().any(|o| matches!(o, Op::Pon(_, Ex::Yield(y)) if matches!(**y, Ex::Expande(_))))) { { if std::env::var("LEVD").is_ok() { eprintln!("deleg fuera 4") } return Ok(()) } }
+    let (Some(sale), Some(vuelve)) = (sale, vuelve) else { return Ok(())  };
+    if !reg.iter().any(|x| b[*x as usize].ops.iter().any(|o| matches!(o, Op::Pon(_, Ex::Yield(y)) if matches!(**y, Ex::Expande(_))))) { return Ok(())  }
     // `x[Symbol.iterator]()`.
-    let (Ex::Var(iv), Ex::LlamaCon(f, x, arg)) = (&it, d.valor(&it)) else { { if std::env::var("LEVD").is_ok() { eprintln!("deleg mal 5") } return Err(mal()) } };
-    let k = match d.valor(&f) { Ex::Prop(o, k) if d.origen(&o) == d.origen(&x) => d.valor(&k), _ => { if std::env::var("LEVD").is_ok() { eprintln!("deleg mal 6") } return Err(mal()) } };
-    if !arg.is_empty() || prop(&k, "iterator").is_none() { { if std::env::var("LEVD").is_ok() { eprintln!("deleg mal 7") } return Err(mal()) } }
+    let (Ex::Var(iv), Ex::LlamaCon(f, x, arg)) = (&it, d.valor(&it)) else { return Err(mal())  };
+    let k = match d.valor(&f) { Ex::Prop(o, k) if d.origen(&o) == d.origen(&x) => d.valor(&k), _ => return Err(mal())  };
+    if !arg.is_empty() || prop(&k, "iterator").is_none() { return Err(mal())  }
     for x in &reg { for o in &b[*x as usize].ops { if let Op::Haz(Ex::Asigna(a, _)) = o && let Ex::Casilla(a, k) = **a && propias.contains(&(a, k)) && matches!(d.valor(&Ex::Casilla(a, k)), Ex::LlamaCon(..) | Ex::Prop(..)) { return Err(mal()) } } }
     for y in otras {
         let mut p = Par { b, exc: Var::MAX, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default() };
@@ -189,7 +189,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     // Todo lo que preparaba el bucle desaparece; el iterable se evalúa donde se pedía el iterador.
     let mut puesto = false;
     for x in b.iter_mut() { for o in &mut x.ops { if let Op::Pon(v, e) = o && v == iv { *e = (*x_de(&x_clon(&d, &it))?).clone(); puesto = true } } }
-    if !puesto { { if std::env::var("LEVD").is_ok() { eprintln!("deleg mal 8") } return Err(mal()) } }
+    if !puesto { return Err(mal())  }
     // La lectura de `x[Symbol.iterator]` también la hace `yield*`.
     if let Ex::Var(f) = d.origen(&f) { for x in b.iter_mut() { x.ops.retain(|o| !matches!(o, Op::Pon(v, Ex::Prop(..)) if *v == f)) } }
     if let Ex::Prop(_, k) = d.valor(&f) && let Ex::Var(k) = d.origen(&k) {
@@ -198,7 +198,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
         if usos == 0 { for x in b.iter_mut() { x.ops.retain(|o| !matches!(o, Op::Pon(v, _) if *v == k)) } }
     }
     let q = &mut b[s];
-    let Some(i) = q.ops.iter().position(|o| matches!(o, Op::Pon(_, Ex::Ayuda(Ay::ObjetoEs, a)) | Op::Haz(Ex::Ayuda(Ay::ObjetoEs, a)) if a.len() == 2 && lit(&a[1], "iterator is not an object") && d.origen(&a[0]) == it)) else { { if std::env::var("LEVD").is_ok() { eprintln!("deleg mal 9") } return Err(mal()) } };
+    let Some(i) = q.ops.iter().position(|o| matches!(o, Op::Pon(_, Ex::Ayuda(Ay::ObjetoEs, a)) | Op::Haz(Ex::Ayuda(Ay::ObjetoEs, a)) if a.len() == 2 && lit(&a[1], "iterator is not an object") && d.origen(&a[0]) == it)) else { return Err(mal())  };
     // Detrás solo pueden quedar lecturas de constantes que usaba el bucle y la primera petición.
     let resto = q.ops.split_off(i);
     let de_it = |e: &Ex| { let mut si = e.constante() || matches!(e, Ex::Ayuda(Ay::ObjetoEs, _) | Ex::Casilla(..)) || prop(e, "next").is_some() || prop(e, "done").is_some() || matches!(e, Ex::LlamaCon(_, t, _) if d.origen(t) == it); si |= puro(e); si };
@@ -206,7 +206,7 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
         Op::Pon(v, e) if e.constante() || puro(&e) => q.ops.push(Op::Pon(v, e)),
         Op::Pon(_, e) | Op::Haz(e) if de_it(&e) => {}
         Op::Haz(Ex::Asigna(a, e)) if matches!(*a, Ex::Casilla(..)) => if !interna(&e) { q.ops.push(Op::Haz(Ex::Asigna(a, e))) },
-        _ => { if std::env::var("LEVD").is_ok() { eprintln!("deleg mal 10") } return Err(mal()) },
+        _ => return Err(mal()) ,
     } }
     let nuevo = b.len() as u32;
     b.push(Bloque { ops: vec![Op::Pon(t, Ex::YieldDe(it.clone().b()))], fin: Fin::Cede(sale, vuelve), man, pos: b[s].pos });
@@ -214,18 +214,34 @@ fn una(c: &mut Cuerpo, s: usize, i: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Imprime los bloques, para depurar.
+#[cfg(feature = "traza")]
+pub fn vuelca(b: &[Bloque]) { for (i, b) in b.iter().enumerate() { eprintln!("B{i} man={:?}", b.man); for o in &b.ops { eprintln!("   {o:?}") } eprintln!("   => {:?}", b.fin) } }
+
 fn x_clon(d: &Defs, it: &Ex) -> Ex { d.valor(it) }
 fn x_de(e: &Ex) -> Result<&Ex, String> { match e { Ex::LlamaCon(_, x, _) => Ok(x), _ => Err("`yield*` con forma desconocida".into()) } }
 
+/// Adónde se va tras cada `finally` ya formado, según por dónde se entró.
+fn tras_final(b: &[Bloque]) -> FxHashMap<u32, Vec<u32>> {
+    let mut m: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    for x in b { if let Fin::Sale(h, k) = x.fin { m.entry(h).or_default().push(k) } }
+    m
+}
+/// Sucesores contando el paso por los `finally`.
+fn siguen(x: &Bloque, tras: &FxHashMap<u32, Vec<u32>>, f: &mut dyn FnMut(u32)) {
+    x.fin.sig(f);
+    match &x.fin { Fin::Sale(h, _) => f(*h), Fin::FinFinal(h) => for k in tras.get(h).into_iter().flatten() { f(*k) }, _ => {} }
+}
+
 /// Variables vivas a la entrada de cada bloque.
-fn vivas(b: &[Bloque]) -> Vec<FxHashSet<Var>> {
+fn vivas(b: &[Bloque], tras: &FxHashMap<u32, Vec<u32>>) -> Vec<FxHashSet<Var>> {
     let mut v: Vec<FxHashSet<Var>> = vec![FxHashSet::default(); b.len()];
     loop {
         let mut cambio = false;
         for i in (0..b.len()).rev() {
             let mut s = FxHashSet::default();
             let x = &b[i];
-            x.fin.sig(&mut |t| s.extend(v[t as usize].iter().copied()));
+            siguen(x, tras, &mut |t| s.extend(v[t as usize].iter().copied()));
             let lee = |e: &Ex, s: &mut FxHashSet<Var>| e.cada(&mut |e| if let Ex::Var(v) = e { s.insert(*v); });
             if let Some(e) = x.fin.ex() { lee(e, &mut s) }
             for o in x.ops.iter().rev() { match o { Op::Pon(v, e) => { s.remove(v); lee(e, &mut s) } Op::Haz(e) | Op::Ambito(_, e) => lee(e, &mut s), Op::Depura => {} } }
@@ -248,6 +264,11 @@ fn avanza(b: &[Bloque], mut p: Pos) -> Pos {
     p
 }
 
+/// Asignación que la copia hace y el manejador no: otra copia del destino de esa operación, el valor
+/// de una operación que el manejador descarta, o un valor aparte, puesto antes de ella.
+#[derive(Clone, Debug, PartialEq)]
+enum Extra { Destino, Resultado, Valor(Ex) }
+
 struct Par<'a> {
     b: &'a [Bloque],
     exc: Var,
@@ -255,7 +276,7 @@ struct Par<'a> {
     amb: FxHashMap<u32, u32>,
     man: FxHashMap<u32, u32>,
     /// Asignaciones que la copia hace y el manejador no necesitaba: (posición, tras la operación, variable, valor).
-    extra: Vec<(Pos, Var, Option<Ex>)>,
+    extra: Vec<(Pos, Var, Extra)>,
     copia: FxHashSet<u32>,
     fin: Option<Pos>,
     vistos: FxHashSet<(Pos, Pos)>,
@@ -301,14 +322,14 @@ impl Par<'_> {
                     (Some(Op::Pon(v, e)), Some(Op::Pon(w, g))) if self.pasa(g) == *e => {
                         if v != w {
                             self.var.insert(*w, *v);
-                            self.extra.push((f, *w, None));
+                            self.extra.push((f, *w, Extra::Destino));
                         }
                     }
-                    (Some(Op::Haz(e)), Some(Op::Pon(w, g))) if self.pasa(g) == *e => self.extra.push((f, *w, Some(Ex::Vacio))),
+                    (Some(Op::Haz(e)), Some(Op::Pon(w, g))) if self.pasa(g) == *e => self.extra.push((f, *w, Extra::Resultado)),
                     (Some(Op::Haz(e)), Some(Op::Haz(g))) if self.pasa(g) == *e => {}
                     (Some(Op::Ambito(n, e)), Some(Op::Ambito(m, g))) if self.pasa(g) == *e => { self.amb.insert(*m, *n); }
                     (Some(Op::Depura), Some(Op::Depura)) => {}
-                    (_, Some(Op::Pon(w, g))) if puro(g) => { let g = self.pasa(g); self.extra.push((f, *w, Some(g))); c.1 += 1; continue }
+                    (_, Some(Op::Pon(w, g))) if puro(g) => { let g = self.pasa(g); self.extra.push((f, *w, Extra::Valor(g))); c.1 += 1; continue }
                     (None, None) => {
                         let mut ig = |a: &[u32], z: &[u32]| { if a.len() != z.len() { return false } for (a, z) in a.iter().zip(z) { pend.push(((*a, 0), (*z, 0))) } true };
                         let (mut l, mut m) = (vec![], vec![]);
@@ -350,7 +371,11 @@ pub fn finales(c: &mut Cuerpo) -> bool {
     hs.sort_unstable();
     if hs.len().saturating_mul(c.bloques.len()) > 4_000_000 { return false }
     let mut algo = false;
-    for (_, h) in hs { algo |= uno(c, h) }
+    for (_, h) in hs {
+        algo |= uno(c, h);
+        #[cfg(feature = "traza")]
+        { eprintln!("#### tras {h}"); vuelca(&c.bloques); }
+    }
     poda(&mut c.bloques);
     algo
 }
@@ -406,10 +431,11 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
         b[x as usize].fin.sig(&mut |t| if !zona.contains(&t) && !sal.contains(&t) { sal.push(t) });
     }
     if sal.is_empty() { return false }
-    let viva = vivas(b);
+    let tras = tras_final(b);
+    let viva = vivas(b, &tras);
     let mut cont: Vec<(u32, Pos)> = vec![];
-    let mut extras: FxHashMap<(Pos, Var), Option<Ex>> = FxHashMap::default();
-    let mut por_salida: Vec<(Vec<(Pos, Var, Option<Ex>)>, Pos)> = vec![];
+    let mut extras: FxHashMap<(Pos, Var), (usize, Extra)> = FxHashMap::default();
+    let mut por_salida: Vec<(Vec<(Pos, Var, Extra)>, Pos)> = vec![];
     for &y in &sal {
         let mut p = Par { b, exc, var: FxHashMap::default(), amb: FxHashMap::default(), man: FxHashMap::default(), extra: vec![], copia: FxHashSet::default(), fin: None, vistos: FxHashSet::default() };
         if !p.casa((h, 1), (y, 0)) { return false }
@@ -419,14 +445,14 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
         let mut v: FxHashSet<Var> = FxHashSet::default();
         {
             let lee = |e: &Ex, s: &mut FxHashSet<Var>| e.cada(&mut |e| if let Ex::Var(v) = e { s.insert(*v); });
-            kb.fin.sig(&mut |t| v.extend(viva[t as usize].iter().copied()));
+            siguen(kb, &tras, &mut |t| v.extend(viva[t as usize].iter().copied()));
             if let Some(e) = kb.fin.ex() { lee(e, &mut v) }
             for o in kb.ops[k.1..].iter().rev() { match o { Op::Pon(w, e) => { v.remove(w); lee(e, &mut v) } Op::Haz(e) | Op::Ambito(_, e) => lee(e, &mut v), Op::Depura => {} } }
             if let Some(&m) = kb.man.first() { v.extend(viva[m as usize].iter().copied()) }
         }
         let ex: Vec<_> = p.extra.into_iter().filter(|e| v.contains(&e.1)).collect();
         por_salida.push((ex.clone(), k));
-        for (q, w, e) in ex { if extras.insert((q, w), e.clone()).is_some_and(|a| a != e) { return false } }
+        for (q, w, e) in ex { let n = extras.len(); if extras.entry((q, w)).or_insert_with(|| (n, e.clone())).1 != e { return false } }
         // Y ninguna otra salida puede perder un valor que conservaba.
         cont.push((y, k));
         if por_salida.len() > 1 || !extras.is_empty() {
@@ -441,22 +467,26 @@ fn uno(c: &mut Cuerpo, h: u32) -> bool {
             let mut lee = false;
             let mut tapa = false;
             for o in &kb.ops[k.1..] { if let Op::Pon(_, e) | Op::Haz(e) | Op::Ambito(_, e) = o { lee |= !tapa && e.usa(*w) } if let Op::Pon(v, _) = o { tapa |= v == w } }
-            if !tapa { lee |= kb.fin.ex().is_some_and(|e| e.usa(*w)); kb.fin.sig(&mut |t| lee |= viva[t as usize].contains(w)) }
+            if !tapa { lee |= kb.fin.ex().is_some_and(|e| e.usa(*w)); siguen(kb, &tras, &mut |t| lee |= viva[t as usize].contains(w)) }
             if lee { return false }
         }
     }
     let def: FxHashSet<Var> = cuerpo.iter().flat_map(|x| &b[*x as usize].ops).filter_map(|o| match o { Op::Pon(v, _) => Some(*v), _ => None }).chain(extras.keys().map(|k| k.1)).collect();
     // Todo casa: se escribe.
     let b = &mut c.bloques;
-    let mut ins: Vec<((Pos, Var), Option<Ex>)> = extras.into_iter().collect();
-    // Desde el final para no mover las posiciones; el mismo sitio, por orden de variable.
-    ins.sort_by(|a, z| (z.0.0, z.0.1).cmp(&(a.0.0, a.0.1)));
-    for ((p, w), e) in ins {
+    let mut ins: Vec<((Pos, Var), (usize, Extra))> = extras.into_iter().collect();
+    // Desde el final para no mover las posiciones. En el mismo sitio, primero lo que va tras la operación, y los
+    // valores sueltos del último al primero, para que queden en su orden.
+    ins.sort_by_key(|((p, _), (n, e))| (std::cmp::Reverse(*p), matches!(e, Extra::Valor(_)), std::cmp::Reverse(*n)));
+    for ((p, w), (_, e)) in ins {
         let q = &mut b[p.0 as usize];
         match e {
-            None => { let Some(Op::Pon(v, _)) = q.ops.get(p.1) else { return false }; let v = *v; q.ops.insert(p.1 + 1, Op::Pon(w, Ex::Var(v))) }
-            Some(Ex::Vacio) if matches!(q.ops.get(p.1), Some(Op::Haz(_))) => if let Some(o) = q.ops.get_mut(p.1) && let Op::Haz(e) = o { *o = Op::Pon(w, e.toma()) },
-            Some(e) => q.ops.insert(p.1.min(q.ops.len()), Op::Pon(w, e)),
+            Extra::Destino | Extra::Resultado => match q.ops.get_mut(p.1) {
+                Some(Op::Pon(v, _)) => { let v = *v; q.ops.insert(p.1 + 1, Op::Pon(w, Ex::Var(v))) }
+                Some(o) => if let Op::Haz(e) = o { *o = Op::Pon(w, e.toma()) },
+                None => {}
+            },
+            Extra::Valor(e) => q.ops.insert(p.1.min(q.ops.len()), Op::Pon(w, e)),
         }
     }
     for &x in &cuerpo { if matches!(&b[x as usize].fin, Fin::Lanza(Ex::Var(v)) if *v == exc) { b[x as usize].fin = Fin::FinFinal(h) } }

@@ -521,15 +521,15 @@ fn expresiones(l: &mut [St], c: &Cuenta, cambio: &mut bool) {
                 if igual || **t == Ex::Indef {
                     let f2 = f.toma();
                     // `(0, o.f)()`: la función sale de una propiedad pero se llama sin objeto.
-                    let f2 = if !igual && matches!(f2, Ex::Prop(..)) { Ex::Coma(vec![Ex::Num(0.0), f2]) } else { f2 };
+                    let f2 = if !igual && matches!(f2, Ex::Prop(..)) { Ex::Coma(vec![Ex::num(0.0), f2]) } else { f2 };
                     *e = Ex::Llama(f2.b(), std::mem::take(a));
                     *cambio = true;
                 }
             }
-            Ex::Ayuda(Ay::Resto, v) if matches!(v[..], [Ex::Num(_)]) => { if let [Ex::Num(n)] = v[..] { *e = Ex::Resto(n as u32); *cambio = true } }
+            Ex::Ayuda(Ay::Resto, v) if matches!(v[..], [Ex::Num(_)]) => { if let [Ex::Num(Real(n))] = v[..] { *e = Ex::Resto(n as u32); *cambio = true } }
             Ex::Ayuda(Ay::AClave, v) if v.len() == 1 && matches!(v[0], Ex::Str(_) | Ex::Num(_)) => { *e = v.remove(0); *cambio = true }
             Ex::Ayuda(Ay::ANumero, a) if numerico(&a[0], &c.num) => { *e = a.remove(0); *cambio = true }
-            Ex::Ayuda(k @ (Ay::Mas1 | Ay::Menos1), a) if numerico(&a[0], &c.num) => { let o = if *k == Ay::Mas1 { Bin::Suma } else { Bin::Resta }; *e = Ex::Bin(o, a.remove(0).b(), Ex::Num(1.0).b()); *cambio = true }
+            Ex::Ayuda(k @ (Ay::Mas1 | Ay::Menos1), a) if numerico(&a[0], &c.num) => { let o = if *k == Ay::Mas1 { Bin::Suma } else { Bin::Resta }; *e = Ex::Bin(o, a.remove(0).b(), Ex::num(1.0).b()); *cambio = true }
             Ex::Un(Uni::Mas, a) if numerico(a, &c.num) => { *e = a.toma(); *cambio = true }
             Ex::Un(Uni::No, a) if matches!(&**a, Ex::Un(Uni::No, b) if booleana(b)) => { if let Ex::Un(_, b) = &mut **a { *e = b.toma(); *cambio = true } }
             Ex::Un(Uni::No, a) if matches!(**a, Ex::Bin(Bin::Ig | Bin::NoIg | Bin::IgE | Bin::NoIgE, ..)) => { *e = niega(a.toma()); *cambio = true }
@@ -561,13 +561,13 @@ fn pasos(l: &mut [St], c: &Cuenta, cambio: &mut bool) {
         let mismo = |x: &Ex| *x == **a || matches!(x, Ex::Ayuda(Ay::ANumero, v) if v[0] == **a) || matches!(x, Ex::Un(Uni::Mas, v) if **v == **a);
         let paso = match &**b {
             Ex::Ayuda(k @ (Ay::Mas1 | Ay::Menos1), v) if mismo(&v[0]) => Some(*k == Ay::Mas1),
-            Ex::Bin(Bin::Suma, x, u) if **u == Ex::Num(1.0) && **x != **a && mismo(x) => Some(true),
+            Ex::Bin(Bin::Suma, x, u) if **u == Ex::num(1.0) && **x != **a && mismo(x) => Some(true),
             _ => None,
         };
         if let Some(m) = paso { *e = Ex::Paso(m, false, a.toma().b()); *cambio = true; continue }
         let Ex::Bin(o, x, y) = &mut **b else { continue };
         if **x != **a || matches!(o, Bin::Ig | Bin::NoIg | Bin::IgE | Bin::NoIgE | Bin::Men | Bin::MenIg | Bin::May | Bin::MayIg | Bin::En | Bin::InstanceOf) { continue }
-        let uno = **y == Ex::Num(1.0);
+        let uno = **y == Ex::num(1.0);
         *e = match o {
             // `x + 1` con una cadena no es `x++`.
             Bin::Suma if uno && numerico(a, &c.num) => Ex::Paso(true, false, a.toma().b()),
@@ -579,7 +579,7 @@ fn pasos(l: &mut [St], c: &Cuenta, cambio: &mut bool) {
 }
 
 fn clave_igual(a: &Ex, b: &Ex) -> bool {
-    match (a, b) { (Ex::Str(a), Ex::Str(b)) => a == b, (Ex::Num(a), Ex::Num(b)) => a == b, (Ex::Str(a), Ex::Lit(b)) | (Ex::Lit(b), Ex::Str(a)) => **a == *cad(b), _ => false }
+    match (a, b) { (Ex::Str(a), Ex::Str(b)) => a == b, (Ex::Num(a), Ex::Num(b)) => a.0 == b.0, (Ex::Str(a), Ex::Lit(b)) | (Ex::Lit(b), Ex::Str(a)) => **a == *cad(b), _ => false }
 }
 
 /// Junta un literal con las sentencias que lo completan a continuación.
@@ -639,7 +639,7 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
             }
         }
         (Ex::Objeto(m), Ex::Ayuda(Ay::PonRanura, a)) if yo(&a[0]) && ajeno(&a[2]) => {
-            let Ex::Num(k) = a[1] else { return false };
+            let Ex::Num(Real(k)) = a[1] else { return false };
             let k = k as usize;
             if k < m.len() && m.iter().take(k + 1).all(|x| matches!(x, Miembro::Valor(..))) && m[k + 1..].iter().all(|x| matches!(x, Miembro::Valor(k, v) if k.constante() && puro(v))) {
                 let Miembro::Valor(_, x) = &mut m[k] else { return false };
@@ -670,7 +670,7 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
             _ => false,
         },
         (Ex::Matriz(m), Ex::Ayuda(Ay::Define, a)) if yo(&a[0]) && a[1..].iter().all(ajeno) => {
-            let Ex::Num(k) = a[1] else { return false };
+            let Ex::Num(Real(k)) = a[1] else { return false };
             if m.iter().any(|x| matches!(x, Ex::Expande(_))) || k < 0.0 || k.fract() != 0.0 { return false }
             let k = k as usize;
             if k < m.len() && m[k] == Ex::Vacio && quieto(&m[k + 1..]) { m[k] = a[2].clone(); true }
@@ -681,8 +681,8 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
             let (dst, x) = match x { Ex::Asigna(d, x) => match **d { Ex::Var(d) => (Some(d), &**x), _ => return false }, x => (None, x) };
             let Ex::Ayuda(Ay::ExpandeEn, a) = x else { return false };
             if !yo(&a[0]) || !ajeno(&a[1]) { return false }
-            while m.last() == Some(&Ex::Vacio) && !matches!(a[2], Ex::Num(k) if k as usize == m.len()) { m.pop(); }
-            if !matches!(a[2], Ex::Num(k) if k as usize == m.len()) || m.iter().any(|x| matches!(x, Ex::Expande(_) | Ex::Vacio)) { return false }
+            while m.last() == Some(&Ex::Vacio) && !matches!(a[2], Ex::Num(Real(k)) if k as usize == m.len()) { m.pop(); }
+            if !matches!(a[2], Ex::Num(Real(k)) if k as usize == m.len()) || m.iter().any(|x| matches!(x, Ex::Expande(_) | Ex::Vacio)) { return false }
             m.push(Ex::Expande(a[1].clone().b()));
             expansion = dst;
             let Some(n) = expansion else { return poner(l, i, j, nuevo, None) };
@@ -690,7 +690,7 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
             let mut pos = Ex::Var(n);
             let mut gastados: Vec<(Var, u32)> = vec![(n, 0)];
             let mut k = j + 1;
-            let mas = |p: &Ex| Ex::Bin(Bin::Suma, p.clone().b(), Ex::Num(1.0).b());
+            let mas = |p: &Ex| Ex::Bin(Bin::Suma, p.clone().b(), Ex::num(1.0).b());
             loop {
                 if gastados.iter().all(|(v, g)| c.usos[*v as usize] == *g) { break }
                 let Some(St::Ex(x)) = l.get(k) else { return false };
@@ -716,13 +716,13 @@ fn completa(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
                 k += 1;
                 if k > j + 4096 { return false }
             }
-            queda = Some(Ex::Num(k as f64));
+            queda = Some(Ex::num(k as f64));
             true
         }
         _ => false,
     };
     if !bien { return false }
-    let hasta = match queda { Some(Ex::Num(k)) => k as usize, _ => j + 1 };
+    let hasta = match queda { Some(Ex::Num(Real(k))) => k as usize, _ => j + 1 };
     poner(l, i, j, nuevo, Some(hasta))
 }
 fn gasta(p: &Ex, g: &mut [(Var, u32)]) { p.cada(&mut |e| if let Ex::Var(v) = e { for x in g.iter_mut() { if x.0 == *v { x.1 += 1 } } }) }
@@ -810,7 +810,7 @@ fn de_cada(l: &mut Vec<St>, i: usize, c: &Cuenta) -> bool {
     fn quita_cierres(l: &mut Vec<St>, t: Var, et: Option<Eti>) {
         let mut i = 0;
         while i < l.len() {
-            let cierra = |s: &St, m: f64| matches!(s, St::Ex(Ex::Ayuda(Ay::Cierra, a)) if a[0] == Ex::Var(t) && a[1] == Ex::Num(m));
+            let cierra = |s: &St, m: f64| matches!(s, St::Ex(Ex::Ayuda(Ay::Cierra, a)) if a[0] == Ex::Var(t) && a[1] == Ex::num(m));
             if let St::Intenta(a, Some((p, m)), None) = &mut l[i] && let [s, St::Lanza(Ex::Var(q))] = &m[..] && cierra(s, 1.0) && *p == Some(*q) {
                 let a = std::mem::take(a);
                 l.splice(i..=i, a);

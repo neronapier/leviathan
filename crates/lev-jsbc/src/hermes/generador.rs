@@ -24,13 +24,13 @@ const CIERTO: i64 = FALSO + 1;
 const INDEF: i64 = FALSO + 2;
 fn num(e: &Ex) -> Option<i64> {
     match e {
-        Ex::Num(n) if n.fract() == 0.0 && n.abs() < 1e9 => Some(*n as i64),
+        Ex::Num(Real(n)) if n.fract() == 0.0 && n.abs() < 1e9 => Some(*n as i64),
         Ex::Bool(b) => Some(FALSO + *b as i64),
         Ex::Indef => Some(INDEF),
         _ => None,
     }
 }
-fn dice(v: i64) -> Ex { match v { FALSO => Ex::Bool(false), CIERTO => Ex::Bool(true), INDEF => Ex::Indef, v => Ex::Num(v as f64) } }
+fn dice(v: i64) -> Ex { match v { FALSO => Ex::Bool(false), CIERTO => Ex::Bool(true), INDEF => Ex::Indef, v => Ex::num(v as f64) } }
 fn padre0(e: &Ex) -> Option<u32> { match e { Ex::Casilla(Ambito::Padre(0), s) => Some(*s), _ => None } }
 
 /// Valores con los que la función exterior inicia las casillas de su ámbito, y las que inicia con otra cosa.
@@ -276,7 +276,7 @@ fn resultado(ops: &mut Vec<Op>, e: Ex, hecho: bool) -> Option<Ex> {
     let mut quita = vec![i];
     for (j, x) in ops.iter().enumerate().skip(i + 1) {
         match x {
-            Op::Haz(Ex::Ayuda(Ay::PonRanura, a)) if a[0] == Ex::Var(o) && a[1] == Ex::Num(0.0) => { v = a[2].clone(); quita.push(j) }
+            Op::Haz(Ex::Ayuda(Ay::PonRanura, a)) if a[0] == Ex::Var(o) && a[1] == Ex::num(0.0) => { v = a[2].clone(); quita.push(j) }
             Op::Haz(Ex::Asigna(d, x)) if matches!(&**d, Ex::Prop(q, k) if **q == Ex::Var(o) && es(k, "value")) => { v = (**x).clone(); quita.push(j) }
             Op::Pon(_, e) | Op::Haz(e) if e.usa(o) => return None,
             _ => {}
@@ -355,7 +355,7 @@ pub fn reconstruir(c: &mut Cuerpo, (ini, malas): &(FxHashMap<u32, i64>, FxHashSe
         _ => {}
     });
     // Puntos en que la máquina se da por terminada: desde ahí el resto del estado no importa.
-    let tres = |e: &Ex| *e == Ex::Num(TERMINADA as f64) || matches!(e, Ex::Var(v) if val.get(v).is_some_and(|l| l.iter().all(|e| **e == Ex::Num(TERMINADA as f64))));
+    let tres = |e: &Ex| *e == Ex::num(TERMINADA as f64) || matches!(e, Ex::Var(v) if val.get(v).is_some_and(|l| l.iter().all(|e| **e == Ex::num(TERMINADA as f64))));
     let acaba = |mut x: usize, mut i: usize| {
         for _ in 0..32 {
             for o in &b[x].ops[i..] { if let Op::Pon(_, e) | Op::Haz(e) | Op::Ambito(_, e) = o {

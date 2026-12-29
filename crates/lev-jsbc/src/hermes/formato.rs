@@ -210,12 +210,12 @@ impl Archivo<'_> {
                     0 => Ex::Nulo,
                     1 => Ex::Bool(true),
                     2 => Ex::Bool(false),
-                    3 => Ex::Num(f64::from_bits(u64e(saca(&mut b, 8).ok_or_else(mal)?, 0).unwrap_or(0))),
+                    3 => Ex::num(f64::from_bits(u64e(saca(&mut b, 8).ok_or_else(mal)?, 0).unwrap_or(0))),
                     4 => Ex::Str(self.cadena(u32e(saca(&mut b, 4).ok_or_else(mal)?, 0).unwrap_or(0))?),
                     5 => Ex::Str(self.cadena(u16e(saca(&mut b, 2).ok_or_else(mal)?, 0).unwrap_or(0) as u32)?),
                     6 if self.version >= 97 => Ex::Indef,
                     6 => Ex::Str(self.cadena(saca(&mut b, 1).ok_or_else(mal)?[0] as u32)?),
-                    _ => Ex::Num(u32e(saca(&mut b, 4).ok_or_else(mal)?, 0).unwrap_or(0) as i32 as f64),
+                    _ => Ex::num(u32e(saca(&mut b, 4).ok_or_else(mal)?, 0).unwrap_or(0) as i32 as f64),
                 });
             }
             if k == 0 && b.is_empty() { return Err(mal()) }

@@ -183,11 +183,15 @@ fn recuperar(ar: &formato::Archivo, t: &Tabla, f: &formato::Funcion, ins: &[Inst
     for b in &mut cuerpo.bloques { if let ir::Fin::Si(Ex::Bool(c), x, y) = b.fin { b.fin = ir::Fin::Salta(if c { x } else { y }) } }
     ir::poda(&mut cuerpo.bloques);
     ir::propagar(&mut cuerpo);
+    #[cfg(feature = "traza")]
+    fin::vuelca(&cuerpo.bloques);
     let mut deja = (false, false);
     if cede { fin::delegar(&mut cuerpo)?; }
     if propios { ir::manejadores_propios(&mut cuerpo.bloques) }
     if finales && fin::finales(&mut cuerpo) { ir::propagar(&mut cuerpo) }
     if cede { deja = fin::abandonos(&mut cuerpo); ir::poda(&mut cuerpo.bloques); ir::propagar(&mut cuerpo) }
+    #[cfg(feature = "traza")]
+    fin::vuelca(&cuerpo.bloques);
     // Funciones internas llamadas a través de un registro.
     for b in &mut cuerpo.bloques { b.cambia(&mut |e| if let Ex::LlamaCon(f, _, a) = e && let Ex::Interna(n) = **f && n.starts_with('$') && n != "$spawnAsync" && let Ok(x) = bajar::interna(n, a.clone()) { *e = x }) }
     ir::fundir(&mut cuerpo);

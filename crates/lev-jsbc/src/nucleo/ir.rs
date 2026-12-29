@@ -121,6 +121,8 @@ pub fn poda(b: &mut Vec<Bloque>) {
         m[x as usize] = 0;
         orden.push(x);
         b[x as usize].fin.sig(&mut |s| pila.push(s));
+        // Un `finally` se ejecuta aunque nada de su zona pueda lanzar.
+        if let Fin::Sale(h, _) | Fin::FinFinal(h) = b[x as usize].fin { pila.push(h) }
         if let Some(&h) = b[x as usize].man.first() { pila.push(h) }
     }
     if orden.len() == b.len() { return }

@@ -744,7 +744,7 @@ impl<'a> Escritor<'a> {
 
     fn ex1(&mut self, e: &Ex, ma: &Marco) {
         match e {
-            Ex::Num(n) => self.sal.push_str(&numero(*n)),
+            Ex::Num(Real(n)) => self.sal.push_str(&numero(*n)),
             Ex::Str(s) => self.sal.push_str(&comillas(s)),
             Ex::Lit(s) => self.sal.push_str(&comillas(&cad(s))),
             Ex::Bool(b) => self.sal.push_str(if *b { "true" } else { "false" }),
@@ -945,7 +945,7 @@ impl<'a> Escritor<'a> {
             Ex::Str(s) if **s == *cad("__proto__") => "[\"__proto__\"]".into(),
             Ex::Str(s) => clave(s),
             Ex::Lit(s) => clave(&cad(s)),
-            Ex::Num(n) if *n >= 0.0 => numero(*n),
+            Ex::Num(Real(n)) if *n >= 0.0 => numero(*n),
             k => { let n = self.sal.len(); self.sal.push('['); self.ex(k, 2, ma); self.sal.push(']'); self.sal.split_off(n) }
         }
     }
@@ -994,7 +994,7 @@ fn binario(o: Bin) -> (&'static str, u8) {
 
 fn prec(e: &Ex) -> u8 {
     match e {
-        Ex::Num(n) if *n < 0.0 || n.is_sign_negative() => 17,
+        Ex::Num(Real(n)) if *n < 0.0 || n.is_sign_negative() => 17,
         Ex::BigInt(b) if b.starts_with('-') => 17,
         Ex::Un(..) | Ex::Await(_) => 17,
         Ex::Bin(o, ..) => binario(*o).1,
