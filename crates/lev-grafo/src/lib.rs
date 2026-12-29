@@ -32,6 +32,7 @@ pub mod dinamico;
 pub mod guiones;
 mod exportar;
 pub mod lugares;
+pub mod renombrar;
 
 pub use consulta::{Paso, Uso, Vecindad};
 pub use exportar::{exportar, Formato};

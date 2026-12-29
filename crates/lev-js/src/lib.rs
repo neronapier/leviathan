@@ -8,6 +8,9 @@ mod mapa;
 mod modulos;
 mod nombres;
 mod relaciones;
+mod renombrar;
+
+pub use renombrar::renombrar;
 
 use lev_comun::{grafo::Obra, Archivo, Salida};
 use oxc::allocator::Allocator;

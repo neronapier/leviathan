@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Módulo pedido → archivo que lo contiene, cuando el paquete los numera.
 pub type Pide = FxHashMap<String, String>;
-const EXT: [&str; 8] = [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"];
+pub const EXT: [&str; 8] = [".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"];
 
 pub fn es(ruta: &str) -> bool {
     EXT.iter().any(|e| ruta.ends_with(e))
