@@ -24,6 +24,7 @@ mod metadatos;
 mod mundo;
 mod pasos;
 mod relaciones;
+mod renombrar;
 mod ssa;
 mod tipador;
 mod tipos;
@@ -66,10 +67,17 @@ pub fn decompilar(bytes: &[u8]) -> Result<Salida, String> {
     decompilar_con_cifras(bytes).map(|r| r.0)
 }
 
+/// Como [`decompilar`], con los nombres que ha puesto el usuario: identidad en el grafo → nombre. Devuelve también los que no
+/// se pueden aplicar, y por qué.
+pub fn decompilar_con(bytes: &[u8], nombres: &Pedidos) -> Result<(Salida, Rechazos), String> {
+    lev_comun::con_variables(nombres, |n| HILOS.ejecutar(|| principal(bytes, n))?.map(|r| (r.0, r.2)))
+}
+pub use renombrar::{Pedidos, Rechazos};
+static HILOS: lev_comun::Hilos = lev_comun::Hilos::con_pila(PILA);
+
 #[doc(hidden)]
 pub fn decompilar_con_cifras(bytes: &[u8]) -> Result<(Salida, Cifras), String> {
-    static HILOS: lev_comun::Hilos = lev_comun::Hilos::con_pila(PILA);
-    HILOS.ejecutar(|| principal(bytes))?
+    HILOS.ejecutar(|| principal(bytes, &Default::default()))?.map(|r| (r.0, r.1))
 }
 
 /// Motor con sus propios hilos, reutilizables: para las pruebas.
@@ -81,7 +89,7 @@ impl Motor {
         rayon::ThreadPoolBuilder::new().num_threads(hilos).stack_size(PILA).build().map(Motor).map_err(|e| e.to_string())
     }
     pub fn decompilar(&self, bytes: &[u8]) -> Result<Salida, String> {
-        self.0.install(|| principal(bytes)).map(|r| r.0)
+        self.0.install(|| principal(bytes, &Default::default())).map(|r| r.0)
     }
 }
 
@@ -107,7 +115,7 @@ fn ruta_java(n: &str) -> String {
     format!("{}.java", ruta_segura(&p.join("/")))
 }
 
-fn principal(bytes: &[u8]) -> Result<(Salida, Cifras), String> {
+fn principal(bytes: &[u8], nombres: &Pedidos) -> Result<(Salida, Cifras, Rechazos), String> {
     let mut e = Entrada::default();
     if bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
         e.clases.push(clase::leer(bytes)?);
@@ -122,7 +130,7 @@ fn principal(bytes: &[u8]) -> Result<(Salida, Cifras), String> {
         return Err(e.notas.into_iter().next().unwrap_or_else(|| "sin clases que decompilar".into()));
     }
     dex::enlazar(&mut e.clases);
-    Ok(escribir(e))
+    Ok(escribir(e, nombres))
 }
 
 fn leer_dex(b: &[u8], nombre: &str, e: &mut Entrada) -> Result<(), String> {
@@ -133,7 +141,7 @@ fn leer_dex(b: &[u8], nombre: &str, e: &mut Entrada) -> Result<(), String> {
 }
 
 fn leer_zip(b: &[u8], e: &mut Entrada) -> Result<(), String> {
-    let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).map_err(|x| format!("ZIP no válido: {x}"))?;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(b)).map_err(|x| if b.windows(4).any(|w| w == b"PK\x05\x06") { format!("ZIP dañado: {x}") } else { "ZIP cortado: falta el directorio central, que va al final".to_string() })?;
     let mut total = 0u64;
     let mut datos: Vec<(String, Vec<u8>)> = vec![];
     let (mut otros, mut anidados) = (0usize, vec![]);
@@ -229,9 +237,19 @@ fn leer_zip(b: &[u8], e: &mut Entrada) -> Result<(), String> {
     Ok(())
 }
 
-fn escribir(mut e: Entrada) -> (Salida, Cifras) {
+fn escribir(mut e: Entrada, nombres: &Pedidos) -> (Salida, Cifras, Rechazos) {
     // Antes de que `canon` cambie nada.
-    let (mut obra, buscados) = relaciones::grafo(&e.clases);
+    let (mapa, rechazos) = renombrar::planear(&e.clases, nombres);
+    let (mut obra, buscados) = relaciones::grafo(&e.clases, &mapa);
+    let mapa = std::sync::Arc::new(mapa);
+    if !mapa.vacio() {
+        e.clases.iter_mut().for_each(|c| mapa.aplicar(c));
+        for a in &mut e.archivos {
+            let paquete = a.texto.split_once("package=\"").and_then(|x| x.1.split_once('"')).map(|x| x.0.to_string()).filter(|_| a.ruta == "AndroidManifest.xml");
+            a.texto = mapa.escrito(&a.texto, paquete.as_deref());
+            a.ruta = mapa.escrito(&a.ruta, None);
+        }
+    }
     {
         // ¿Alguna clase de la entrada hereda de una biblioteca un método con ese nombre y descriptor?
         let previo = mundo::Mundo::nuevo(e.clases.iter());
@@ -336,8 +354,8 @@ fn escribir(mut e: Entrada) -> (Salida, Cifras) {
     archivos.append(&mut e.archivos);
     archivos.sort_by(|a, b| a.ruta.cmp(&b.ruta));
     let cifras = Cifras { clases: e.clases.len(), metodos: metodos.into_inner(), fallidos: fallidos.into_inner() };
-    relaciones::situar(&mut obra, &archivos, buscados, ruta_java);
-    (Salida { lenguaje: "Java", archivos, notas, grafo: obra }, cifras)
+    relaciones::situar(&mut obra, &archivos, buscados, |n| ruta_java(&mapa.clase(&n.into())));
+    (Salida { lenguaje: "Java", archivos, notas, grafo: obra }, cifras, rechazos)
 }
 
 fn archivo(u: &Unidad, c: &Clase, miembros: &[Nom]) -> String {

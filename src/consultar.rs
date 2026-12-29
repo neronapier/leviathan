@@ -67,8 +67,15 @@ fn uno(g: &Grafo, t: &str) -> Result<u32, String> {
     elegir(g, t, |_| false)
 }
 /// Quien llama o es llamado: una cadena que diga lo mismo no estorba.
-fn funcion(g: &Grafo, t: &str) -> Result<u32, String> {
+pub fn funcion(g: &Grafo, t: &str) -> Result<u32, String> {
     elegir(g, t, |c| matches!(c, Clase::Funcion | Clase::Importacion))
+}
+/// Lo que puede cambiar de nombre: una cadena o una importación que se llame igual no estorba.
+pub fn nombrable(g: &Grafo, t: &str) -> Result<u32, String> {
+    let r = elegir(g, t, |c| matches!(c, Clase::Clase | Clase::Tipo | Clase::Funcion | Clase::Campo | Clase::Dato));
+    // Una propiedad de C# son sus accesores.
+    if g.buscar(t).is_empty() { let (a, b) = t.rsplit_once('.').map_or((String::new(), t), |(a, b)| (format!("{a}."), b)); for p in ["get_", "set_"] { if let Ok(n) = elegir(g, &format!("{a}{p}{b}"), |_| false) { return Ok(n) } } }
+    r
 }
 fn elegir(g: &Grafo, t: &str, mejor: impl Fn(Clase) -> bool) -> Result<u32, String> {
     let mut v = g.buscar(t);
@@ -153,7 +160,7 @@ pub fn responder(g: &Grafo, p: &Pregunta) -> Result<Respuesta, String> {
 }
 
 /// Responde y, si se pide, guarda la parte del grafo que interviene.
-pub fn consultar(g: &Grafo, p: &Pregunta) -> Result<String, String> {
+pub fn consultar(g: &Grafo, p: &Pregunta) -> Result<Respuesta, String> {
     let formato = p.exportar.as_ref().map(|a| {
         let e = a.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         Formato::de_extension(&e).ok_or_else(|| "La extensión del archivo dice el formato: .json, .dot o .graphml.".to_string())
@@ -162,12 +169,12 @@ pub fn consultar(g: &Grafo, p: &Pregunta) -> Result<String, String> {
     if let (Some(f), Some(a)) = (formato, &p.exportar) {
         let entero = r.nodos.len() == g.nodos.len();
         let (parte, sin);
-        let mut g = if entero { g } else { parte = g.parte(r.nodos); &parte };
+        let mut g = if entero { g } else { parte = g.parte(r.nodos.clone()); &parte };
         if p.solo_seguras { sin = g.seguras(); g = &sin }
         std::fs::write(a, exportar(g, f)).map_err(|e| format!("No se pudo escribir {}: {e}", a.display()))?;
         let _ = writeln!(r.texto, "Guardado en {}: {} nodos y {} relaciones", a.display(), g.nodos.len(), g.aristas.len());
     }
-    Ok(r.texto)
+    Ok(r)
 }
 
 #[cfg(test)]
@@ -181,7 +188,7 @@ mod tests {
         o.nodo(Clase::Cadena, "s@30", "abrir");
         o.une(a, Relacion::Llama, b, Certeza::Segura, Fuente::Codigo);
         let g = o.acabar();
-        let r = consultar(&g, &Pregunta { camino: Some(vec!["main.main".into(), "abrir".into()]), ..Default::default() }).unwrap();
+        let r = consultar(&g, &Pregunta { camino: Some(vec!["main.main".into(), "abrir".into()]), ..Default::default() }).unwrap().texto;
         assert!(r.contains("f@20"), "{r}");
         // Quién usa «abrir» sí puede ser una u otra.
         assert!(consultar(&g, &Pregunta { quien_usa: Some("abrir".into()), ..Default::default() }).is_err());

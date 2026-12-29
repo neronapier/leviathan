@@ -208,6 +208,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
     ctl.fijar(format!("Identificando {nombre}"), 0)?;
     let (mut us, mut rs, mut avisos, mut juego, mut ms) = (vec![], vec![], vec![], None, vec![]);
+    let mut porque_no = None;
     if ruta.is_dir() {
         std::fs::create_dir_all(salida)?;
         let a = Carpeta::abrir(ruta).map_err(|e| anyhow!("{nombre}: {e}"))?;
@@ -241,6 +242,10 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
         }
     } else {
         let b = std::fs::read(ruta).with_context(|| format!("no se pudo leer {}", ruta.display()))?;
+        let raro = if op.bruto.is_none() && identificar_bytes(&b).clase == Clase::Desconocido { crate::identificar::parece(&b) } else { None };
+        // De un programa roto no se sacan recursos sueltos como si fuera uno entero.
+        if let Some((_, porque, true)) = raro && !juegos::contenedor(&b) { bail!("{nombre}: {porque}") }
+        porque_no = raro.map(|x| x.1);
         std::fs::create_dir_all(salida)?;
         if let Some(x) = op.bruto {
             us.push(Unidad { ruta: nombre.clone(), datos: crate::bruto::envolver(&b, x)?, formato: ficha::BRUTO.into(), motor: None });
@@ -324,7 +329,12 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
     }
     let incrustados: Vec<_> = us.par_iter().filter_map(|u| recursos::de_ejecutable(&u.ruta, &u.datos)).collect();
     if us.is_empty() && rs.is_empty() && juego.is_none() {
-        let porque = if avisos.is_empty() { "el contenido no corresponde a ningún formato de programa reconocido. Si es código máquina suelto, ábrelo como código sin formato (--bruto)".into() } else { avisos.join("; ") };
+        let porque = match porque_no {
+            Some(p) if avisos.is_empty() => p.to_string(),
+            _ if ruta.is_dir() && avisos.is_empty() => "en la carpeta no hay ningún programa reconocido".into(),
+            _ if avisos.is_empty() => "el contenido no corresponde a ningún formato de programa reconocido. Si es código máquina suelto, ábrelo como código sin formato: en la ventana, desde el menú Archivo; en la consola, con «--bruto»".into(),
+            _ => avisos.iter().map(|a| a.strip_prefix(&format!("{nombre}: ")).unwrap_or(a)).collect::<Vec<_>>().join("; "),
+        };
         bail!("{nombre}: {porque}");
     }
     // Las clases y los .pyc sueltos de un mismo paquete forman un solo programa.
@@ -399,7 +409,7 @@ fn documento(g: Vec<Unidad>, ruta: &Path, paquete: &str, dir: &Path, op: &Opcion
     let r = if let Some(m) = u.motor {
         ctl.fijar(format!("Decompilando {nombre} ({})", u.formato), 0)?;
         let us: Vec<_> = g.into_iter().map(|u| (u.ruta, u.datos)).collect();
-        motores::decompilar(&us, m, &dir.join("fuentes")).map(Contenido::Fuentes)
+        motores::decompilar(&us, m, &dir.join("fuentes"), &ctl.sesion().correcciones.gestionados).map(Contenido::Fuentes)
     } else {
         nativo(&u.datos, &nombre, dir, op, ctl)
     };

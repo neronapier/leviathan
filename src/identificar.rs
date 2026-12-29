@@ -62,6 +62,22 @@ pub fn identificar_bytes(b: &[u8]) -> Tipo {
         None => t(Clase::Desconocido, "Desconocido"),
     })
 }
+/// Lo que sí se puede decir de un archivo que no se reconoce: qué parece y por qué no se abre. `true` si es un programa
+/// cortado o dañado, no otra cosa.
+pub fn parece(b: &[u8]) -> Option<(&'static str, &'static str, bool)> {
+    let en = |i: usize| b.get(i..i + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]));
+    if b.is_empty() { return Some(("Vacío", "el archivo está vacío", false)) }
+    if b.starts_with(b"\x7fELF") { return Some(("ELF dañado", "empieza como un programa ELF, pero está cortado o dañado: sus tablas no están enteras", true)) }
+    if b.starts_with(b"MZ") {
+        let pe = en(0x3c).map(|x| x as usize);
+        if pe.is_none_or(|p| p >= b.len()) || pe.and_then(en) == Some(0x4550) { return Some(("PE dañado", "empieza como un programa de Windows, pero está cortado o dañado: sus tablas no están enteras", true)) }
+        return Some(("Programa de MS-DOS", "es un programa de MS-DOS de 16 bits, y todavía no se decompilan", false));
+    }
+    if matches!(en(0), Some(0xfeed_face | 0xfeed_facf | 0xcefa_edfe | 0xcffa_edfe | 0xbeba_feca)) { return Some(("Mach-O dañado", "empieza como un programa de macOS, pero está cortado o dañado: sus tablas no están enteras", true)) }
+    let texto = std::str::from_utf8(&b[..b.len().min(1 << 16)]).map_or_else(|e| e.error_len().is_none() && e.valid_up_to() > 0, |_| true);
+    if texto && !b[..b.len().min(1 << 16)].iter().any(|c| *c < 32 && !matches!(c, b'\n' | b'\r' | b'\t' | 12 | 27)) { return Some(("Texto", "es un archivo de texto, no un programa compilado", false)) }
+    None
+}
 fn nativo(b: &[u8]) -> Option<Tipo> {
     Some(match Object::parse(b) {
         Ok(Object::PE(pe)) => {

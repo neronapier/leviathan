@@ -126,6 +126,10 @@ pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -
     }
     let mut obra = crate::motores::del_texto(textos.iter().zip(&puestos).map(|(a, r)| (&r[..], &a.texto[..])));
     for r in &otros { obra.nodo(Clase::Recurso, &format!("r@{r}"), r); }
+    // El juego se conoce por sus guiones: lo demás no lleva nombres.
+    let huella = crate::analisis::sha256(textos.iter().map(|a| format!("{} {}\n", a.ruta, crate::analisis::sha256(a.texto.as_bytes()))).collect::<String>().as_bytes());
+    let sesion = ctl.sesion();
+    let rechazos = match sesion.correcciones.gestionados.get(&huella) { Some(p) => crate::motores::renombrar(&mut textos, &puestos, &mut obra, p, destino, &mut notas)?, None => vec![] };
     let unidad = (!textos.is_empty()).then(|| Box::new(Unidad { lenguaje: lenguaje.to_lowercase(), archivos: textos, ..Default::default() }));
-    Ok(Salida { lenguaje, archivos: n, notas, unidad, grafo: Some(Box::new(obra)) })
+    Ok(Salida { lenguaje, archivos: n, notas, unidad, grafo: Some(Box::new(obra)), huella, rechazos })
 }

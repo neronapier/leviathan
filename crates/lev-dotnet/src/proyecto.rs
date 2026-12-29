@@ -1,5 +1,6 @@
 //! Reparto en archivos, directivas `using` y archivo de proyecto.
 
+use crate::renombrar::{Pedidos, Rechazos};
 use crate::api::api;
 use crate::clases::{Estadistica, ensamblado, escribir, tipo_oculto};
 use crate::meta::t;
@@ -322,10 +323,22 @@ fn csproj(m: &Modulo, inseguro: bool, notas: &mut Vec<String>) -> String {
 }
 
 pub fn generar(datos: &[u8]) -> Result<(Salida, Estadistica), String> {
+    generar_con(datos, &Default::default()).map(|r| (r.0, r.1))
+}
+
+/// Con los nombres que ha puesto el usuario. Devuelve también los que no se pueden aplicar.
+pub fn generar_con(datos: &[u8], nombres: &Pedidos) -> Result<(Salida, Estadistica, Rechazos), String> {
     let mut m = Modulo::abrir(datos)?;
     let mut cambiados = 0;
     if let Some(p) = crate::renombrar::plan(&m, origen(&m)) {
         cambiados = p.cuantos;
+        m = Modulo::abrir_con(datos, Some(p))?;
+    }
+    let ids = crate::relaciones::identidades(&m);
+    let mut rechazos = vec![];
+    if !nombres.is_empty() {
+        let (p, no) = crate::renombrar::pedido(&m, &ids, nombres, Some(&m.meta.nuevos));
+        rechazos = no;
         m = Modulo::abrir_con(datos, Some(p))?;
     }
     let n = Nombres::nuevo(&m);
@@ -437,9 +450,9 @@ pub fn generar(datos: &[u8]) -> Result<(Salida, Estadistica), String> {
     let p = csproj(&m, inseguro, &mut notas);
     let asm = sanear_archivo(m.meta.texto(t::ASSEMBLY, 1, 7));
     archivos.push(Archivo { ruta: format!("{asm}.csproj"), texto: p });
-    let (mut grafo, buscados) = crate::relaciones::grafo(&m, &n);
+    let (mut grafo, buscados) = crate::relaciones::grafo(&m, &n, &ids);
     crate::relaciones::situar(&mut grafo, &archivos, &buscados, &de_archivo);
-    Ok((Salida { lenguaje: "C#", archivos, notas, grafo }, est))
+    Ok((Salida { lenguaje: "C#", archivos, notas, grafo }, est, rechazos))
 }
 
 /// Las propiedades que se redefinen o implementan entre sí llevan el mismo accesor.
