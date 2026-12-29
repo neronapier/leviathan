@@ -31,7 +31,7 @@ fn conocida(n: &str, conv: &Convenio) -> Option<Firma> {
         "abort" | "stack_chk_fail" => (0, false, true, Ret::Nada),
         _ => return None,
     };
-    Some(Firma { nombre: n.into(), params: (0..e).map(|k| (if conv.arq == Arq::X86 { Lugar::Pila(4 + 4 * k as i64) } else { Lugar::Entero(k) }, conv.ptr)).collect(), ret: if r == Ret::Entero(64) { Ret::Entero(conv.ptr) } else { r }, variadica: v, no_vuelve: nv, modifica: None, limpia: 0 })
+    Some(Firma { nombre: n.into(), params: (0..e).map(|k| (if conv.arq == Arq::X86 { Lugar::Pila(4 + 4 * k as i64) } else { Lugar::Entero(k) }, conv.ptr)).collect(), ret: if r == Ret::Entero(64) { Ret::Entero(conv.ptr) } else { r }, variadica: v, no_vuelve: nv, modifica: None, limpia: 0, sucia: false })
 }
 impl Prog {
     pub fn abrir(ruta: &str) -> Prog {
@@ -127,7 +127,7 @@ impl Entorno for Prog {
     }
     fn importada(&self, r: u64) -> Option<Firma> {
         let n = self.got.get(&r)?;
-        Some(conocida(n, self.conv).unwrap_or(Firma { nombre: n.clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0 }))
+        Some(conocida(n, self.conv).unwrap_or(Firma { nombre: n.clone(), params: vec![], ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: 0, sucia: false }))
     }
     fn constante(&self, d: u64, w: u8) -> Option<u64> {
         if self.got.contains_key(&(d & !(self.conv.ptr as u64 / 8 - 1))) {

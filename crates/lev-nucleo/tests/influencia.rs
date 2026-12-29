@@ -12,7 +12,7 @@ impl Entorno for Prog {
     fn es_funcion(&self, d: u64) -> bool { d == BASE }
     fn firma(&self, _: u64) -> Option<Firma> { None }
     fn importada(&self, d: u64) -> Option<Firma> {
-        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0 })
+        (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false })
     }
     fn constante(&self, _: u64, _: u8) -> Option<u64> { None }
     fn convenio(&self) -> &'static Convenio { &SYSV }
