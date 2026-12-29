@@ -28,6 +28,8 @@ struct Gen<'a> {
     nom: &'a dyn Nombres,
     /// Valores con variable propia.
     var: FxHashMap<Id, (String, Ty)>,
+    /// Lo que ya ha dicho `natural` con esas variables: sin esto, bajaría una vez por cada camino hasta un nodo compartido.
+    nat: std::rc::Rc<std::cell::RefCell<FxHashMap<Id, Ty>>>,
     /// Temporales que se escriben donde se usan.
     linea: FxHashMap<u32, Ef>,
     /// Valores que se calculan antes de un efecto: (bloque, posición) -> nodos.
@@ -62,7 +64,7 @@ pub fn generar(f: &Func, nom: &dyn Nombres) -> Result<FuncionC, String> {
         }
     }
     let mut g = Gen {
-        f, nom, var: FxHashMap::default(), linea: FxHashMap::default(), mat: FxHashMap::default(), vars: vec![], vida: vec![], conteo: 0,
+        f, nom, var: FxHashMap::default(), nat: Default::default(), linea: FxHashMap::default(), mat: FxHashMap::default(), vars: vec![], vida: vec![], conteo: 0,
         rpo_n: vec![0; n], idom: vec![0; n], hijos_dom: vec![vec![]; n], bucles: FxHashMap::default(), fundidos: vec![], ids: std::rc::Rc::new(ids),
     };
     let orden = f.rpo();
@@ -174,7 +176,7 @@ impl Gen<'_> {
             let v = (format!("param_{}", k + 1), t);
             for i in 0..self.f.g.tam() as u32 {
                 if self.f.g.n(Id(i)) == nodo {
-                    self.var.insert(Id(i), v.clone());
+                    self.nombra(Id(i), v.clone());
                 }
             }
             v
@@ -301,13 +303,13 @@ impl Gen<'_> {
                     let t = self.tipo_hoja(us.get(&g.n(id)), false, g.w(id));
                     let t = if t.bits() < g.w(id) { con_ancho(t, g.w(id)) } else { t };
                     let v = self.nueva("v", t);
-                    self.var.insert(id, v);
+                    self.nombra(id, v);
                     let Nodo::Phi(p) = g.n(id) else { unreachable!() };
                     self.vida.push((id, (f.phis[&p].b, INICIO, 0), s));
                 }
                 Nodo::Indef(_) => {
                     let v = self.nueva("indefinido", if g.w(id) == 1 { Ty::Bool } else { Ty::N(g.w(id)) });
-                    self.var.insert(id, v);
+                    self.nombra(id, v);
                 }
                 Nodo::Tmp(t) => {
                     let u = us.get(&g.n(id));
@@ -332,7 +334,7 @@ impl Gen<'_> {
                                 let ty = self.tipo_hoja(u, false, g.w(id));
                                 let ty = if ty.bits() < g.w(id) { con_ancho(ty, g.w(id)) } else { ty };
                                 let v = self.nueva("v", ty);
-                                self.var.insert(id, v);
+                                self.nombra(id, v);
                                 self.vida.push((id, (b, k, DEF), s));
                                 if puro {
                                     // Pudo quitarlo la otra mitad, si se escribe donde se usa.
@@ -382,7 +384,7 @@ impl Gen<'_> {
                                 }
                                 _ => self.nueva("r", ty),
                             };
-                            self.var.insert(id, v);
+                            self.nombra(id, v);
                         }
                     }
                 }
@@ -398,7 +400,7 @@ impl Gen<'_> {
                         self.mat.entry((b, k)).or_default().push(id);
                         let t = self.natural(id);
                         let v = self.nueva("v", t);
-                        self.var.insert(id, v);
+                        self.nombra(id, v);
                         self.vida.push((id, (b, k, id.0), std::mem::take(&mut s)));
                         s = vec![(b, k, id.0)];
                     }
@@ -478,6 +480,15 @@ impl Gen<'_> {
             nuevos.push((self.vida[i].0, self.var[&self.vida[clase[i]].0].clone()));
         }
         self.var.extend(nuevos);
+        self.olvida();
+    }
+    fn olvida(&self) {
+        let mut n = self.nat.borrow_mut();
+        if !n.is_empty() { n.clear() }
+    }
+    fn nombra(&mut self, id: Id, v: (String, Ty)) {
+        self.var.insert(id, v);
+        self.olvida();
     }
     fn natural(&self, id: Id) -> Ty {
         let g = &self.f.g;
@@ -491,6 +502,22 @@ impl Gen<'_> {
             Nodo::Un(U::FSqrt | U::FConv | U::DeInt | U::DeNat | U::FSuelo | U::FTecho | U::FTrunca | U::FLejos | U::FPar, _) | Nodo::Bin(B::FAdd | B::FSub | B::FMul | B::FDiv | B::FMin | B::FMax, ..) => Ty::F(w),
             Nodo::Un(U::Sext | U::AInt | U::AIntRedondeo, _) | Nodo::Bin(B::Sar | B::MulHS, ..) => Ty::I(w),
             Nodo::Un(U::Zext, _) | Nodo::Bin(B::Shr | B::MulHU, ..) => Ty::N(w),
+            Nodo::Bin(B::Add | B::Sub | B::Mul | B::And | B::Or | B::Xor, ..) | Nodo::Si(..) | Nodo::Un(U::Trunc, _) => {
+                if let Some(t) = self.nat.borrow().get(&id) {
+                    return *t;
+                }
+                let t = self.natural_de(id);
+                self.nat.borrow_mut().insert(id, t);
+                t
+            }
+            _ => self.natural_de(id),
+        }
+    }
+    /// El de una operación, que sale del de sus operandos, o el de la variable.
+    fn natural_de(&self, id: Id) -> Ty {
+        let g = &self.f.g;
+        let w = g.w(id);
+        match g.n(id) {
             Nodo::Bin(B::Add | B::Sub | B::Mul | B::And | B::Or | B::Xor, a, b) => {
                 let (x, y) = (self.natural(a), self.natural(b));
                 if g.constante(b).is_some() { if matches!(x, Ty::I(_)) { Ty::I(w) } else { Ty::N(w) } } else if w <= 32 && matches!((x, y), (Ty::I(_), _) | (_, Ty::I(_))) || matches!((x, y), (Ty::I(_), Ty::I(_))) { Ty::I(w) } else { Ty::N(w) }
@@ -734,7 +761,7 @@ impl Gen<'_> {
     }
     fn vista(&self) -> Gen<'_> {
         Gen {
-            f: self.f, nom: self.nom, var: self.var.clone(), linea: FxHashMap::default(), mat: FxHashMap::default(), vars: vec![], vida: vec![], conteo: 0,
+            f: self.f, nom: self.nom, var: self.var.clone(), nat: self.nat.clone(), linea: FxHashMap::default(), mat: FxHashMap::default(), vars: vec![], vida: vec![], conteo: 0,
             rpo_n: vec![], idom: vec![], hijos_dom: vec![], bucles: FxHashMap::default(), fundidos: vec![], ids: self.ids.clone(),
         }
     }
