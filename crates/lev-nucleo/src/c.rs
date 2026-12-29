@@ -147,9 +147,13 @@ pub struct FuncionC {
 /// la vuelta al desbordar: se compila con `-fwrapv -fno-strict-aliasing`.
 /// Nombre del dato que hace de registro de estado de coma flotante. No puede ser el de nada del programa.
 pub const ESTADO_FP: &str = "estado_fp()";
-// Un dato del programa no conserva su nombre si aparece en este texto, aunque sea en un comentario: que tengan pocas palabras.
 // `leer_estado_fp`: en un procesador sin ese registro es una variable que las cuentas no cambian.
 pub const PRELUDIO: &str = include_str!("preludio.h");
+/// ¿Es `n` un identificador del preludio? Sus comentarios no cuentan.
+pub fn en_preludio(n: &str) -> bool {
+    let palabra = |t: &str| t.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == n);
+    PRELUDIO.split("/*").enumerate().any(|(k, t)| palabra(if k == 0 { t } else { t.split_once("*/").map_or("", |x| x.1) }))
+}
 
 fn numero(v: u64, t: Ty) -> String {
     match t {
@@ -542,7 +546,7 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 let otro = crate::maquina::sin_prototipo(a, r.as_ref(), r2.as_ref(), *ret);
                 let f = match a {
                     Dest::Func(_, n) | Dest::Ranura(_, n) if otro => {
-                        let ret = if r2.is_some() { doble } else if matches!(r, Some((_, Ty::F(_)))) { "double" } else { "uint64_t" };
+                        let ret = if r2.is_some() { doble } else if let Some((_, t @ Ty::F(_))) = r { t.nombre() } else { "uint64_t" };
                         // Sin prototipo, un `float` viajaría como `double`.
                         let ps = if args.iter().any(|x| tipo(x) == Ty::F(32)) { args.iter().map(|x| tipo(x).nombre()).collect::<Vec<_>>().join(", ") } else { String::new() };
                         if ret == "uint64_t" && ps.is_empty() { format!("((funcion *){n})") } else { format!("(({ret} (*)({ps})){n})") }

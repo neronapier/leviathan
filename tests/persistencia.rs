@@ -232,3 +232,14 @@ fn una_estructura_nueva_llega_a_todas_partes() {
         assert!(persistencia::corregir(&c.dir, |x| x.definir(nativo(&h).0, t).map(|_| ())).is_err(), "{t}");
     }
 }
+
+#[test]
+fn un_dato_solo_pierde_su_nombre_si_es_del_preludio() {
+    let Caso { _d, c } = caso("persistencia/datos.c", "-O1", 1);
+    c.abrir(false);
+    // Los nombres de los datos se ponen en lo que se entrega, no en cada función suelta.
+    let t: String = carpeta(&c.dir).into_iter().filter(|(r, _)| r.extension().is_some_and(|e| e == "c")).map(|(_, b)| String::from_utf8(b).unwrap()).collect();
+    let dato = |n: &str| t.lines().any(|l| l.starts_with("#define ") && l.contains(&format!("datos_variables.m_{n}")));
+    // Uno muy corto lleva detrás su dirección.
+    assert!(dato("registros") && dato("rot_") && !dato("par64"), "{}", t.lines().filter(|l| l.contains("datos_variables.")).collect::<Vec<_>>().join("\n"));
+}
