@@ -577,6 +577,17 @@ pub(crate) fn paso(cx: &Contexto, b: &[u8], dir: u64, thumb: bool, r: &mut Regis
             Some(w) if dir.is_multiple_of(4) => p.a32(w),
             _ => p.x.flujo = Flujo::Invalida,
         }
+        // Con `mov lr, pc` justo delante, el salto es una llamada. Si es directa, LLVM solo la escribe así, en lugar de
+        // con `bl`, cuando no vuelve.
+        if matches!(p.x.flujo, Flujo::Salto(_) | Flujo::SaltoRanura(_) | Flujo::SaltoIndirecto) && cx.bin.u32(dir.wrapping_sub(4)) == Some(0xe1a0_e00f) {
+            p.x.flujo = match p.x.flujo {
+                Flujo::Salto(d) => Flujo::Llamada(d),
+                Flujo::SaltoRanura(d) => Flujo::LlamadaRanura(d),
+                _ => Flujo::Sigue,
+            };
+            p.x.muere = matches!(p.x.flujo, Flujo::Llamada(_));
+            p.r.llamada(VOLATILES);
+        }
         return p.x;
     }
     let Some(h) = u16(b, 0).map(u32::from) else { return Paso { largo: 2, flujo: Flujo::Invalida, ..Default::default() } };

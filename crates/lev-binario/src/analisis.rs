@@ -102,6 +102,8 @@ pub(crate) struct Paso {
     pub rara: bool,
     /// Puede no hacerse: lleva una condición que no es la de un salto.
     pub quiza: bool,
+    /// Llamada que no vuelve.
+    pub muere: bool,
     /// Dato entre el código que lee: (dirección, bytes).
     pub dato: Option<(u64, u64)>,
 }
@@ -282,7 +284,7 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                 match x.flujo {
                     Flujo::Sigue => acaba = false,
                     Flujo::Llamada(d) => {
-                        if d == sig {
+                        if d == sig && cx.bin.arquitectura != Arquitectura::Arm32 {
                             // `call $+5`: solo deja en la pila la dirección actual.
                             altura = altura.map(|a| a + cx.bin.arquitectura.bytes_puntero() as i64);
                             acaba = false;
@@ -292,7 +294,7 @@ pub fn analizar(cx: &Contexto, ini: u64, tope: u64, cerrado: bool, raices: &[u64
                             if llamada_limpia {
                                 altura = None;
                             }
-                            acaba = cx.no_retornan.contains(&d);
+                            acaba = x.muere || cx.no_retornan.contains(&d);
                             if !acaba {
                                 let n = cruces[cruce as usize].2 + 1;
                                 cruces.push((d, cruce, n));

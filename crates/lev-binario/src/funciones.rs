@@ -127,7 +127,12 @@ impl Motor<'_> {
             if self.f.get(&(dir ^ 1)).is_some_and(|f| f.origen <= origen) {
                 return false;
             }
-            self.f.remove(&(dir ^ 1));
+            if self.f.remove(&(dir ^ 1)).is_some() {
+                // `orden` se rehace solo si cambia el número: aquí una sustituye a otra, en el mismo lugar.
+                if let Ok(i) = self.orden.binary_search(&(dir ^ 1)) {
+                    self.orden[i] = dir;
+                }
+            }
         }
         self.f.insert(dir, Fun { origen, fin: fin.map(|z| self.bytes(z)), fragmento: false, sospechoso: false, padre: None, analisis: None, tope: 0 });
         true
@@ -585,6 +590,9 @@ impl Motor<'_> {
                 huecos.push((p, fin));
             }
         }
+        // El otro modo de ARM solo se prueba si el programa lo usa de verdad: casi cualquier código A32 parece también Thumb.
+        let avaladas = |t: u64| self.f.iter().filter(|(d, f)| f.origen <= Origen::Llamada && *d & 1 == t).count();
+        let mezcla = self.arm() && { let (a, t) = (avaladas(0), avaladas(1)); a.min(t) * 100 > a + t };
         let cx = self.contexto();
         let fija = self.c.bin.arquitectura.alineacion();
         let nuevas: Vec<u64> = huecos
@@ -612,7 +620,7 @@ impl Motor<'_> {
                         let i = self.orden.partition_point(|d| *d <= q);
                         let modo = v.last().or(i.checked_sub(1).map(|i| &self.orden[i])).map_or(0, |d| d & 1);
                         let mut a = Analisis::default();
-                        for d in [q | modo, q | (modo ^ 1)] {
+                        for d in [q | modo, q | (modo ^ 1)].into_iter().take(1 + usize::from(mezcla)) {
                             if parece_inicio(&self.c.bin, d) {
                                 a = analizar(&cx, d, fin, false, &[], tope);
                                 if !a.invalido && !a.descuadre && a.instrucciones > 0 {
