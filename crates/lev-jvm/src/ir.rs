@@ -188,6 +188,10 @@ pub struct BloqueIr {
 }
 
 impl BloqueIr {
+    /// Lo único que puede lanzar es tomar un monitor, y eso solo da `NullPointerException`.
+    pub fn solo_toma(&self) -> bool {
+        self.insts.iter().any(|i| i.op == Op::MonEnt) && !matches!(self.term, Term::Lanzar(_)) && self.insts.iter().all(|i| i.op == Op::MonEnt || !i.lanza())
+    }
     pub fn lanza(&self) -> bool {
         matches!(self.term, Term::Lanzar(_)) || self.insts.iter().any(|i| i.lanza())
     }
@@ -226,6 +230,13 @@ pub struct Ir {
     pub dex: bool,
 }
 
+impl ZonaIr {
+    /// ¿Recoge una `NullPointerException`?
+    pub fn atrapa_nulo(&self) -> bool {
+        self.tipos.is_empty() || self.tipos.iter().any(|t| matches!(&**t, "java/lang/NullPointerException" | "java/lang/RuntimeException" | "java/lang/Exception" | "java/lang/Throwable"))
+    }
+}
+
 impl Ir {
     /// Sucesores normales y de excepción.
     pub fn suc(&self, b: usize) -> Vec<usize> {
@@ -235,14 +246,16 @@ impl Ir {
     }
     /// Zonas a cuyo manejador puede llegar una excepción de `b`: la primera que lo captura todo detiene a las de fuera.
     pub fn llegan(&self, b: usize) -> impl Iterator<Item = usize> + '_ {
+        let bl = &self.bloques[b];
+        let solo_nulo = bl.solo_toma();
         let mut fin = false;
-        self.bloques[b].cubre.iter().copied().take_while(move |z| {
+        bl.cubre.iter().copied().take_while(move |z| {
             let z = &self.zonas[*z];
             let todo = matches!(z.clase, ClaseZona::Captura | ClaseZona::Finally) && (z.tipos.is_empty() || z.tipos.iter().any(|t| &**t == "java/lang/Throwable"));
             let antes = fin;
             fin |= todo;
             !antes
-        })
+        }).filter(move |z| !solo_nulo || self.zonas[*z].atrapa_nulo())
     }
     pub fn alcanzables(&self) -> Vec<bool> {
         let mut v = vec![false; self.bloques.len()];

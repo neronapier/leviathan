@@ -87,6 +87,7 @@ fn ef_nodo(e: &Expr, vars: &[Var], ef: &mut Ef) {
 pub fn efectos(e: &Expr, vars: &[Var]) -> Ef {
     let mut ef = Ef::default();
     fn ir(e: &Expr, vars: &[Var], ef: &mut Ef) {
+        crate::pasos::paso();
         match &e.k {
             K::Campo(Some(o), _) if matches!(o.k, K::DirVar(_)) => {
                 if let K::DirVar(v) = o.k {
@@ -116,6 +117,9 @@ pub fn efectos(e: &Expr, vars: &[Var]) -> Ef {
     ir(e, vars, &mut ef);
     ef
 }
+
+/// Niveles a partir de los cuales una expresión se queda en su temporal: ni el compilador de C# traga anidamientos sin fin.
+const HONDURA_MAX: usize = 250;
 
 enum Busca {
     No,
@@ -537,7 +541,7 @@ impl<'m, 'a> Reductor<'m, 'a> {
         if !ok && local1 && c.usos == 1 && c.dirs == 0 {
             ok = matches!(&sig.k, K::Llamar { m, .. } if &*m.nombre == "AppendFormatted" && m.de("System.Runtime.CompilerServices", "DefaultInterpolatedStringHandler"));
         }
-        if !ok {
+        if !ok || r.pasa_de(HONDURA_MAX) {
             return false;
         }
         let ef = efectos(r, &f.vars);
@@ -1045,8 +1049,8 @@ impl<'m, 'a> Reductor<'m, 'a> {
             if !solo(f, preds, c) || !f.bloques[c as usize].sents.is_empty() {
                 continue;
             }
-            let Term::Si(_, p, q) = f.bloques[c as usize].term else { continue };
-            if p == c || q == c || (p != otro && q != otro) {
+            let Term::Si(ref c2, p, q) = f.bloques[c as usize].term else { continue };
+            if p == c || q == c || (p != otro && q != otro) || c2.pasa_de(HONDURA_MAX) || f.bloques[b as usize].term.expr().is_some_and(|e| e.pasa_de(HONDURA_MAX)) {
                 continue;
             }
             let Term::Si(c2, ..) = std::mem::replace(&mut f.bloques[c as usize].term, Term::Nada) else { return false };

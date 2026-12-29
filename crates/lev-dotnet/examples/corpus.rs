@@ -56,6 +56,7 @@ fn main() {
         }
     }
     println!("{n} ensamblados ({no} rechazados), {m} métodos, {mal} sin traducir ({:.3} %), {gotos} goto, {:?}", 100.0 * mal as f64 / m.max(1) as f64, t.elapsed());
+    println!("método más costoso: {} pasos de {}", lev_dotnet::pasos::MAS_CARO.load(std::sync::atomic::Ordering::Relaxed), lev_dotnet::pasos::MAXIMO);
     let mut w: Vec<_> = motivos.into_iter().collect();
     w.sort_by_key(|x| std::cmp::Reverse(x.1));
     w.iter().take(45).for_each(|x| println!("{:7} {}", x.1, x.0));

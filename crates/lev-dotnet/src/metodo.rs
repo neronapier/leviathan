@@ -205,13 +205,10 @@ pub fn nombres_params(m: &Modulo, fila: u32, n: usize) -> Vec<String> {
 
 /// Un fallo interno en un método no impide recuperar los demás.
 pub fn decompilar(g: &Global, arch: &Arch, fila: u32) -> Result<Hecho, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match traducir(g, arch, fila, false) {
+    crate::pasos::limitar(|| match traducir(g, arch, fila, false) {
         // Un salto al interior de un bloque: se repite sin estructurar, con todas las etiquetas a la vista.
         Err(e) if e == crate::estructura::SALTO_OCULTO => traducir(g, arch, fila, true),
         x => x,
-    })).unwrap_or_else(|e| {
-        let s = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-        Err(format!("error interno: {}", s.lines().next().unwrap_or("")))
     })
 }
 

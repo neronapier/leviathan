@@ -101,8 +101,10 @@ fn entradas(d: &[u8], cab: usize) -> Result<Vec<Entrada>, String> {
     if orden.windows(2).any(|w| w[0].1 > w[1].0) {
         return Err("el paquete tiene archivos solapados".into());
     }
-    if v.iter().map(|e| e.tam as u64).sum::<u64>() > MAX_TOTAL {
-        return Err("el contenido del paquete pasa del límite de 2 GiB".into());
+    // Un paquete real se comprime a la mitad o la tercera parte; lo que crece mucho más es una bomba.
+    let tope = MAX_TOTAL.min((256 << 20) + 8 * d.len() as u64);
+    if v.iter().map(|e| e.tam as u64).sum::<u64>() > tope {
+        return Err(format!("el contenido del paquete pasa del límite de {} MiB", tope >> 20));
     }
     Ok(v)
 }
@@ -241,6 +243,15 @@ mod pruebas {
         let n: Vec<&str> = v.iter().map(|x| x.0.as_str()).collect();
         assert_eq!(n, ["etc/a.dll", "C_/b/c.dll", "etc/A_2.dll", "sin_nombre"]);
         assert_eq!(v[1].1, vec![7; 5000]);
+    }
+
+    #[test]
+    fn bomba_de_descompresion() {
+        // Muchos archivos que, sumados, crecen sin proporción.
+        let bomba = vec![0u8; 40 << 20];
+        let d = paquete_de(&["a", "b", "c", "d", "e", "f", "g"].map(|n| (n, &bomba[..], true)));
+        assert!(d.len() < 1 << 20);
+        assert!(paquete(&d).unwrap().unwrap_err().contains("límite"));
     }
 
     #[test]

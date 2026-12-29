@@ -196,7 +196,7 @@ fn compilar(p: &Prog, dirs: &[u64], ruta: &str) {
     }
     let c = std::env::temp_dir().join(format!("lev_{}.c", ruta.rsplit('/').next().unwrap()));
     std::fs::write(&c, t).unwrap();
-    let o = std::process::Command::new("gcc").args(["-std=gnu17", "-fsyntax-only", "-fmax-errors=0", "-fwrapv", "-Wno-int-conversion", "-Wno-builtin-declaration-mismatch", "-fdiagnostics-plain-output"]).arg(&c).output().unwrap();
+    let o = std::process::Command::new("gcc").args(["-std=gnu17", "-fsyntax-only", "-fmax-errors=0", "-fwrapv", "-Wno-builtin-declaration-mismatch", "-fdiagnostics-plain-output"]).arg(&c).output().unwrap();
     let e = String::from_utf8_lossy(&o.stderr);
     let (mut clases, mut malas) = (BTreeMap::<String, (u32, String)>::new(), std::collections::BTreeSet::new());
     for l in e.lines().filter(|l| l.contains("error: ")) {

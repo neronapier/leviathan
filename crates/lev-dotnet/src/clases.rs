@@ -56,6 +56,10 @@ pub fn entrada(m: &Modulo) -> u32 {
         return 0;
     }
     let f = p & 0xffffff;
+    // Un punto de entrada fuera de la tabla (metadatos dañados) es como no tenerlo.
+    if f > m.meta.filas(t::METHOD) {
+        return 0;
+    }
     if m.meta.texto(t::METHOD, f, 3) != "<Main>" {
         return f;
     }
@@ -64,7 +68,7 @@ pub fn entrada(m: &Modulo) -> u32 {
         crate::il::Oper::Token(x) if i.op == 0x28 && x >> 24 == t::METHOD as u32 => Some(x & 0xffffff),
         _ => None,
     });
-    dentro.filter(|x| matches!(m.meta.texto(t::METHOD, *x, 3), "Main" | "<Main>$") && m.duenio_metodo[*x as usize] == m.duenio_metodo[f as usize]).unwrap_or(f)
+    dentro.filter(|x| matches!(m.meta.texto(t::METHOD, *x, 3), "Main" | "<Main>$") && m.duenio_metodo.get(*x as usize).copied().unwrap_or(0) == m.duenio_metodo[f as usize]).unwrap_or(f)
 }
 
 fn metodo_oculto(m: &Modulo, f: u32) -> bool {

@@ -110,11 +110,18 @@ pub fn construir(ir: &mut Ir) -> Result<Ssa, String> {
         cambio = false;
         gastar(g.rpo.len() * pal)?;
         for &b in g.rpo.iter().rev() {
-            let exc = &ir.bloques[b].cubre;
+            // Una excepción sale con lo que había antes de las escrituras del bloque, salvo si es su final quien la lanza.
+            let bl = &ir.bloques[b];
+            let en_medio = bl.insts.iter().any(|i| i.lanza());
+            let al_final = matches!(bl.term, Term::Lanzar(_) | Term::FinFinally(_));
+            let normales = bl.term.suc();
             for &s in &g.suc[b] {
-                let es_exc = exc.iter().any(|z| ir.zonas[*z].manejador == s);
+                let es_exc = bl.cubre.iter().any(|z| ir.zonas[*z].manejador == s);
+                if es_exc && !en_medio && !al_final && !normales.contains(&s) {
+                    continue;
+                }
                 for w in 0..pal {
-                    let x = vivo[s * pal + w] & if es_exc { !0 } else { !mata[b * pal + w] };
+                    let x = vivo[s * pal + w] & if es_exc && en_medio { !0 } else { !mata[b * pal + w] };
                     if x & !vivo[b * pal + w] != 0 {
                         vivo[b * pal + w] |= x;
                         cambio = true;
@@ -249,7 +256,8 @@ pub fn construir(ir: &mut Ir) -> Result<Ssa, String> {
         insts.retain(|i| i.op != Op::Indef);
         ir.bloques[b].insts = insts;
         let t = &mut ir.bloques[b].term;
-        if sucio && matches!(t, Term::Lanzar(_)) {
+        // El final de un `finally` relanza con lo que este haya escrito.
+        if sucio && matches!(t, Term::Lanzar(_) | Term::FinFinally(_)) {
             visible(&cur, &mut phis);
         }
         let f = |r: &mut Reg| -> Result<(), String> {
@@ -456,6 +464,60 @@ fn tipos_ref(ir: &Ir, s: &Ssa, mundo: &Mundo, este: &Nom, params: &[Tipo]) -> Ha
         }
     }
     t
+}
+
+/// D8 reutiliza el registro de un parámetro para un valor de otro tipo (`x ?: "nada"`, con `x: Int?`). El parámetro no
+/// puede cambiar de tipo: lo que se mezcla con ese valor es una copia suya.
+pub fn apartar_parametros(ir: &mut Ir, s: &mut Ssa, mundo: &Mundo, este: &Nom, params: &[Tipo]) {
+    let mut uf: Vec<u32> = (0..s.valores.len() as u32).collect();
+    for p in s.phis.iter().flatten() {
+        for a in &p.args {
+            let (x, y) = (raiz(&mut uf, p.val), raiz(&mut uf, *a));
+            uf[x.max(y) as usize] = x.min(y);
+        }
+    }
+    let mut de_param: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
+    for i in ir.bloques.iter().flat_map(|b| &b.insts) {
+        if let (Some(d), Op::Param(k)) = (i.dst, &i.op) {
+            if params.get(*k as usize).is_some_and(|t| t.es_ref()) {
+                de_param.entry(raiz(&mut uf, d)).or_default().push((d, *k));
+            }
+        }
+    }
+    if s.phis.iter().flatten().all(|p| !de_param.contains_key(&raiz(&mut uf, p.val))) {
+        return;
+    }
+    let tipos = tipos_ref(ir, s, mundo, este, params);
+    let mut copias: std::collections::BTreeMap<u32, u32> = Default::default();
+    for d in ir.bloques.iter().flat_map(|b| &b.insts).filter_map(|i| i.dst) {
+        let (Some(t), Some(ps)) = (tipos.get(&d), de_param.get(&raiz(&mut uf, d))) else { continue };
+        for (p, k) in ps {
+            if d != *p && mundo.asignable(t, &params[*k as usize]) == Some(false) {
+                copias.entry(*p).or_insert(0);
+            }
+        }
+    }
+    for (p, c) in &mut copias {
+        *c = s.valores.len() as u32;
+        s.valores.push((ir.ncanon, s.valores[*p as usize].1));
+    }
+    if copias.is_empty() {
+        return;
+    }
+    s.phis.iter_mut().flatten().flat_map(|p| &mut p.args).for_each(|a| *a = copias.get(a).copied().unwrap_or(*a));
+    for b in &mut ir.bloques {
+        let mut k = 0;
+        while k < b.insts.len() {
+            let i = &b.insts[k];
+            if let (Some(c), Op::Param(_)) = (i.dst.and_then(|d| copias.get(&d)), &i.op) {
+                let n = Inst { dst: Some(*c), op: Op::Mover, args: vec![i.dst.unwrap_or(0)], pos: i.pos };
+                // Los parámetros van seguidos al principio.
+                let fin = (k + 1..b.insts.len()).find(|j| !matches!(b.insts[*j].op, Op::Param(_))).unwrap_or(b.insts.len());
+                b.insts.insert(fin, n);
+            }
+            k += 1;
+        }
+    }
 }
 
 /// Deshace la SSA: une las versiones enlazadas por φ (y las de una misma variable de depuración).

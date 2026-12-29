@@ -42,7 +42,9 @@ pub fn estructurar(ir: &mut Ir) -> Result<(), String> {
     let mut limpia: HashMap<usize, usize> = HashMap::new();
     for z in (0..ir.zonas.len()).filter(|z| ir.zonas[*z].tipos.is_empty()) {
         let h = ir.zonas[z].manejador;
-        if let Some(e) = entrada[h].as_ref().filter(|e| !e.is_empty()) {
+        // Si no le llega nada (otro `catch` de todo se adelanta), saber qué hay detrás solo sirve para anidar bien.
+        let sin_uso = || ir.bloques.iter().zip(&entrada).find_map(|(b, e)| e.as_ref().filter(|e| !e.is_empty() && b.cubre.contains(&z)));
+        if let Some(e) = entrada[h].as_ref().or_else(sin_uso).filter(|e| !e.is_empty()) {
             limpia.extend(manejador(ir, h, e.clone()).map(|b| (z, b)));
         }
     }
@@ -110,16 +112,37 @@ pub fn estructurar(ir: &mut Ir) -> Result<(), String> {
         }
         trozos.push(v);
     }
-    // Tomar un monitor solo puede lanzar `NullPointerException`: un `catch` de otra cosa no protege la toma.
-    let de_nulo = |z: &usize| {
-        let t = &ir.zonas[*z].tipos;
-        t.is_empty() || t.iter().any(|t| matches!(&**t, "java/lang/NullPointerException" | "java/lang/RuntimeException" | "java/lang/Exception" | "java/lang/Throwable"))
-    };
-    for t in trozos.iter_mut().flatten() {
-        if t.b.insts.iter().any(|i| i.op == Op::MonEnt) && !matches!(t.b.term, Term::Lanzar(_)) && t.b.insts.iter().all(|i| i.op == Op::MonEnt || !i.lanza()) {
-            t.b.cubre.retain(de_nulo);
+    // Un `catch` que no recoge `NullPointerException` da igual para la toma: se le pone si está fuera del bloque y
+    // protege todo lo que lanza en él, que es como lo escribe javac, y si no se le quita. D8 a veces la deja fuera o le da un
+    // manejador aparte que nunca se usa.
+    let mut cambios: Vec<(usize, usize, usize, bool)> = vec![];
+    for (b, v) in trozos.iter().enumerate() {
+        for (k, t) in v.iter().enumerate().filter(|x| x.1.b.solo_toma()) {
+            let Some(s) = t.sitios.last() else { continue };
+            let dentro: Vec<&Trozo> = trozos.iter().flatten().filter(|d| d.sitios.contains(s) && d.b.lanza() && !d.b.solo_toma()).collect();
+            let Some(uno) = dentro.first() else { continue };
+            for z in t.b.cubre.iter().chain(&uno.b.cubre).copied().filter(|z| !ir.zonas[*z].atrapa_nulo()) {
+                // Si el manejador sigue con el monitor tomado, el `try` está dentro del bloque.
+                let interior = trozos[ir.zonas[z].manejador].first().is_some_and(|t| t.sitios.contains(s));
+                let todos = !interior && dentro.iter().all(|d| d.b.cubre.contains(&z));
+                if todos != t.b.cubre.contains(&z) {
+                    cambios.push((b, k, z, todos));
+                }
+            }
         }
     }
+    for (b, k, z, poner) in cambios {
+        let c = &mut trozos[b][k].b.cubre;
+        c.retain(|x| *x != z);
+        if poner {
+            c.push(z);
+            c.sort_unstable();
+        }
+    }
+    // Una zona a la que ya no puede llegar ninguna excepción no protege nada.
+    let mut lanzan: HashSet<usize> = HashSet::new();
+    trozos.iter().flatten().filter(|t| t.b.lanza()).for_each(|t| lanzan.extend(alcanzan(ir, &t.b.cubre)));
+    trozos.iter_mut().flatten().for_each(|t| t.b.cubre.retain(|z| lanzan.contains(z)));
     // Lo que cubre la toma cubre todo el bloque; lo que no lanza se puede incluir sin cambiar nada.
     let tomas: Vec<(usize, Vec<usize>)> = trozos.iter().flatten().filter(|t| t.b.insts.first().is_some_and(|i| i.op == Op::MonEnt)).filter_map(|t| t.sitios.last().map(|s| (*s, t.b.cubre.clone()))).collect();
     for (s, c) in &tomas {

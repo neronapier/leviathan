@@ -94,6 +94,17 @@ fn forma(op: u16) -> F {
     }
 }
 
+/// Bytes de IL que declara un cuerpo, sin leerlo.
+pub fn ocupa(pe: &Pe, rva: u32) -> usize {
+    let Some(p) = pe.posicion(rva).filter(|_| rva != 0) else { return 0 };
+    let n = match u8_en(pe.datos, p).unwrap_or(0) {
+        b if b & 3 == 2 => (b >> 2) as usize,
+        b if b & 3 == 3 => u32_en(pe.datos, p + 4).unwrap_or(0) as usize,
+        _ => 0,
+    };
+    if n > pe.datos.len() - p { 0 } else { n }
+}
+
 pub fn leer(pe: &Pe, rva: u32) -> Result<Cuerpo, String> {
     let d = pe.datos;
     let p = pe.posicion(rva).ok_or("el cuerpo IL está fuera del archivo")?;
