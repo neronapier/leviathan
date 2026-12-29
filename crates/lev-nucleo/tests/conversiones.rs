@@ -5,12 +5,15 @@ use lev_nucleo::{c::*, convenio::*, func::*, generar::*, ir::{B, U}, verificar::
 
 const BASE: u64 = 0x40_0000;
 const RANURA: u64 = 0x40_4000;
+const INTERNA: u64 = 0x40_1000;
 /// El código, los parámetros de la función importada y si es variádica.
 struct Prog(Vec<u8>, Vec<(Lugar, u8)>, bool);
 impl Entorno for Prog {
     fn codigo(&self, d: u64) -> Option<&[u8]> { self.0.get(d.checked_sub(BASE)? as usize..).filter(|c| !c.is_empty()) }
-    fn es_funcion(&self, d: u64) -> bool { d == BASE }
-    fn firma(&self, _: u64) -> Option<Firma> { None }
+    fn es_funcion(&self, d: u64) -> bool { d == BASE || d == INTERNA }
+    fn firma(&self, d: u64) -> Option<Firma> {
+        (d == INTERNA).then(|| Firma { nombre: "interna".into(), params: vec![], ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0 })
+    }
     fn importada(&self, d: u64) -> Option<Firma> {
         (d == RANURA).then(|| Firma { nombre: "guarda".into(), params: self.1.clone(), ret: Ret::Entero(32), variadica: self.2, no_vuelve: false, modifica: None, limpia: 0 })
     }
@@ -195,7 +198,7 @@ fn un_int_devuelto_y_guardado_en_64_bits() {
     let (p, f, c) = monta(vec![], |a| {
         a.push(rbx).unwrap();
         a.mov(rbx, rdi).unwrap();
-        a.call(qword_ptr(RANURA)).unwrap();
+        a.call(INTERNA).unwrap();
         a.mov(qword_ptr(rbx), rax).unwrap();
         a.pop(rbx).unwrap();
         a.ret().unwrap();

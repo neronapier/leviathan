@@ -71,10 +71,10 @@ pub fn sin_prototipo(a: &Dest, r: Option<&(String, Ty)>, r2: Option<&String>, re
         None => false,
     }
 }
-/// ¿Se guarda en 64 bits un resultado de 32? El original deja a cero la mitad alta, y C extendería el signo de un `int`:
-/// se escribe pasándolo antes a natural.
+/// ¿Se guarda en 64 bits el resultado de 32 de una función del programa? El original deja a cero la mitad alta, y C
+/// extendería el signo de un `int`: se escribe pasándolo antes a natural. De una importada no se sabe qué deja ahí.
 pub fn sin_signo(a: &Dest, r: Option<&(String, Ty)>, ret: Ret) -> bool {
-    !matches!(a, Dest::Puntero(_)) && ret == Ret::Entero(32) && matches!(r, Some((_, Ty::I(64) | Ty::N(64))))
+    matches!(a, Dest::Func(..)) && ret == Ret::Entero(32) && matches!(r, Some((_, Ty::I(64) | Ty::N(64))))
 }
 /// El tipo de una variable: el de su declaración. Las mitades de `par64`, `par_doble` y `partes80` lo tienen fijo.
 fn declarada(n: &str, t: Ty) -> Ty {
