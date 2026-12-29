@@ -503,6 +503,7 @@ impl<'a> Lector<'a, '_> {
                         let v = Variable { nombre: String::new(), tipo: None, ubicacion: self.ubicacion(d) };
                         let f = &mut self.p.funciones[i];
                         if t == k::DW_TAG_formal_parameter {
+                            f.salidas += matches!(d.attr_value(k::DW_AT_variable_parameter), Some(V::Flag(true))) as u32;
                             f.parametros.push(v);
                             self.origen[i].1.push(lugar);
                         } else {

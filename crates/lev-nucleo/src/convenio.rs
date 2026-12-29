@@ -82,6 +82,42 @@ pub struct Convenio {
     pub var_entera: bool,
     /// Registro con la dirección del bloque del hilo, si no es uno de sistema.
     pub hilo: Option<Reg>,
+    /// Lo propio de los convenios de Go; `None` en los demás.
+    pub go: Option<Go>,
+}
+/// Reglas de Go que no tiene ningún convenio de C.
+#[derive(Clone, Copy)]
+pub struct Go {
+    pub clase: ClaseGo,
+    /// Registros de los resultados, en orden: enteros y de coma flotante.
+    pub ent: &'static [Reg],
+    pub flot: &'static [Reg],
+    /// Registros que valen cero al entrar y al volver.
+    pub ceros: &'static [Reg],
+    /// Dónde empiezan los argumentos y resultados de la pila, desde la pila al entrar.
+    pub desp: i64,
+    /// La gorrutina en curso y el contexto de la función anónima.
+    pub gorrutina: Option<Reg>,
+    pub contexto: Reg,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClaseGo {
+    /// ABIInternal: argumentos y resultados en registros.
+    Interna,
+    /// ABI0: argumentos y resultados en la pila de quien llama.
+    Pila,
+    /// `gcWriteBarrier`: conserva todo menos el registro en que devuelve el hueco.
+    Barrera,
+}
+impl PartialEq for Convenio {
+    fn eq(&self, o: &Self) -> bool {
+        std::ptr::eq(self, o)
+    }
+}
+impl std::fmt::Debug for Convenio {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:?}{}", self.arq, self.go.as_ref().map_or(String::new(), |g| format!(" de Go ({:?})", g.clase)))
+    }
 }
 
 const fn seguidos<const N: usize>(ini: u8, paso: u8) -> [Reg; N] {
@@ -121,7 +157,7 @@ pub static SYSV: Convenio = Convenio {
     enteros: &[Reg::RDI, Reg::RSI, Reg::RDX, Reg::RCX, Reg(8), Reg(9)], fijos: 6, flotantes: &seguidos::<8>(32, 2),
     ent: Reg::RAX, seg: Reg::RDX, flot: Some(Reg(32)), sp: Reg::RSP, enlace: None,
     volatiles: &VOL_SYSV, guardados: &[Reg(3), Reg(5), Reg(12), Reg(13), Reg(14), Reg(15)],
-    ret_pila: 8, pila0: 8, hueco: 8, comunes: false, al: true, var_pila: false, canario: Some((Reg::FS, 0x28)),
+    ret_pila: 8, pila0: 8, hueco: 8, comunes: false, al: true, var_pila: false, canario: Some((Reg::FS, 0x28)), go: None,
     corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 pub static WIN64: Convenio = Convenio {
@@ -129,7 +165,7 @@ pub static WIN64: Convenio = Convenio {
     enteros: &[Reg::RCX, Reg::RDX, Reg(8), Reg(9)], fijos: 4, flotantes: &seguidos::<4>(32, 2),
     ent: Reg::RAX, seg: Reg::RDX, flot: Some(Reg(32)), sp: Reg::RSP, enlace: None,
     volatiles: &VOL_WIN, guardados: &une::<8, 20, 28>([Reg(3), Reg(5), Reg(6), Reg(7), Reg(12), Reg(13), Reg(14), Reg(15)], seguidos(44, 1)),
-    ret_pila: 8, pila0: 0x28, hueco: 8, comunes: true, al: false, var_pila: false, canario: None,
+    ret_pila: 8, pila0: 0x28, hueco: 8, comunes: true, al: false, var_pila: false, canario: None, go: None,
     corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 /// Sirve para cdecl, stdcall, thiscall, fastcall y las funciones locales de GCC con registros: cuáles
@@ -139,7 +175,7 @@ pub static X86: Convenio = Convenio {
     enteros: &[Reg::RCX, Reg::RDX, Reg::RAX], fijos: 0, flotantes: &[],
     ent: Reg::RAX, seg: Reg::RDX, flot: None, sp: Reg::RSP, enlace: None,
     volatiles: &VOL_X86, guardados: &[Reg::RBX, Reg::RBP, Reg::RSI, Reg::RDI],
-    ret_pila: 4, pila0: 4, hueco: 4, comunes: false, al: false, var_pila: true, canario: Some((Reg::GS, 0x14)),
+    ret_pila: 4, pila0: 4, hueco: 4, comunes: false, al: false, var_pila: true, canario: Some((Reg::GS, 0x14)), go: None,
     corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 pub static AAPCS64: Convenio = Convenio {
@@ -148,7 +184,7 @@ pub static AAPCS64: Convenio = Convenio {
     enteros: &seguidos::<9>(64, 1), fijos: 8, flotantes: &seguidos::<8>(96, 2),
     ent: Reg(64), seg: Reg(65), flot: Some(Reg(96)), sp: Reg::SP, enlace: Some(Reg(94)),
     volatiles: &VOL_ARM, guardados: &GUARDA_ARM,
-    ret_pila: 0, pila0: 0, hueco: 8, comunes: false, al: false, var_pila: false, canario: Some((Reg::TPIDR, 0x28)),
+    ret_pila: 0, pila0: 0, hueco: 8, comunes: false, al: false, var_pila: false, canario: Some((Reg::TPIDR, 0x28)), go: None,
     corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
 };
 /// X18 no se toca (es de la plataforma) y los argumentos variables van en la pila.
@@ -167,7 +203,7 @@ pub static LP64D: Convenio = Convenio {
     ent: Reg(74), seg: Reg(75), flot: Some(Reg(116)), sp: Reg(66), enlace: Some(Reg(65)),
     volatiles: &VOL_RISCV, guardados: &GUARDA_RISCV,
     ret_pila: 0, pila0: 0, hueco: 8, comunes: false, al: false, var_pila: false, canario: None,
-    corto: Corto::Signo, encajado: true, var_entera: true, hilo: Some(Reg(68)),
+    corto: Corto::Signo, encajado: true, var_entera: true, hilo: Some(Reg(68)), go: None,
 };
 pub static LP64: Convenio = Convenio { flotantes: &[], flot: None, volatiles: &VOL_RISCV_SUAVE, guardados: &ENT_RISCV, ..LP64D };
 pub static ILP32D: Convenio = Convenio { arq: Arq::Riscv32, ptr: 32, hueco: 4, corto: Corto::Ceros, ..LP64D };
@@ -185,7 +221,7 @@ pub static AAPCS32: Convenio = Convenio {
     ent: Reg(64), seg: Reg(65), flot: Some(Reg(96)), sp: Reg(77), enlace: Some(Reg(78)),
     volatiles: &VOL_ARM32, guardados: &GUARDA_ARM32,
     ret_pila: 0, pila0: 0, hueco: 4, comunes: false, al: false, var_pila: false, canario: None,
-    corto: Corto::Ceros, encajado: false, var_entera: true, hilo: None,
+    corto: Corto::Ceros, encajado: false, var_entera: true, hilo: None, go: None,
 };
 /// Con los reales en registros enteros.
 pub static AAPCS32_SUAVE: Convenio = Convenio { flotantes: &[], flot: None, ..AAPCS32 };
@@ -205,7 +241,7 @@ const O32: Convenio = Convenio {
     ent: Reg(66), seg: Reg(67), flot: Some(Reg(96)), sp: Reg(93), enlace: Some(Reg(95)),
     volatiles: &VOL_O32, guardados: &GUARDA_O32,
     ret_pila: 0, pila0: 16, hueco: 4, comunes: false, al: false, var_pila: false, canario: None,
-    corto: Corto::Ceros, encajado: false, var_entera: true, hilo: None,
+    corto: Corto::Ceros, encajado: false, var_entera: true, hilo: None, go: None,
 };
 const N64: Convenio = Convenio {
     ptr: 64, enteros: &seguidos::<8>(68, 1), fijos: 8, flotantes: &seguidos::<8>(120, 2),
@@ -263,7 +299,7 @@ const PPC32_BASE: Convenio = Convenio {
     ent: Reg(67), seg: Reg(68), flot: Some(Reg(98)), sp: Reg(65), enlace: Some(crate::ppc::LR),
     volatiles: &VOL_PPC, guardados: &GUARDA_PPC,
     ret_pila: 0, pila0: 8, hueco: 4, comunes: false, al: false, var_pila: false, canario: Some((Reg(66), 0xffff_8ff8)),
-    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: Some(Reg(66)),
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: Some(Reg(66)), go: None,
 };
 /// System V de 32 bits: los `float` viajan como `double`.
 pub static PPC32: Convenio = PPC32_BASE;
@@ -275,6 +311,57 @@ const ELFV2: Convenio = Convenio {
 pub static PPC64LE: Convenio = ELFV2;
 pub static PPC64: Convenio = Convenio { arq: Arq::Ppc(crate::ppc::Modo { x64: true, mayor: true }), ..ELFV2 };
 
+// ABIInternal de Go (cmd/compile/abi-internal.md). Los registros fijos (gorrutina, contexto y marco) van detrás de los
+// de argumentos: solo cuentan si la función los lee.
+const GO64_ENT: [Reg; 12] = [Reg::RAX, Reg::RBX, Reg::RCX, Reg::RDI, Reg::RSI, Reg(8), Reg(9), Reg(10), Reg(11), Reg::RDX, Reg(14), Reg::MARCO];
+const GO64_FLOT: [Reg; 15] = seguidos(32, 2);
+/// Todos menos RSP, RBP y R14 (la gorrutina); de X15, que vale cero, solo cambia lo que hay por encima de 128 bits.
+const VOL_GO64: [Reg; 100] = une::<48, 52, 100>(une::<43, 5, 48>(une::<13, 30, 43>([Reg(0), Reg(1), Reg(2), Reg(3), Reg(6), Reg(7), Reg(8), Reg(9), Reg(10), Reg(11), Reg(12), Reg(13), Reg(15)], seguidos(32, 1)), BANDERAS), AMPLIADOS);
+/// En ABI0 nadie conserva la gorrutina ni el cero: quien llama los repone.
+const VOL_GO64_PILA: [Reg; 103] = une::<100, 3, 103>(VOL_GO64, [Reg(14), Reg(62), Reg(63)]);
+const GO_ARM_ENT: [Reg; 19] = une::<16, 3, 19>(seguidos(64, 1), [Reg::x(26), Reg::x(28), Reg::MARCO]);
+const GO_ARM_FLOT: [Reg; 16] = seguidos(96, 2);
+/// Todos menos X18 (de la plataforma), X28 (la gorrutina), X29 y SP.
+const VOL_GO_ARM: [Reg; 96] = une::<92, 4, 96>(une::<28, 64, 92>(une::<18, 10, 28>(seguidos(64, 1), une::<9, 1, 10>(seguidos(83, 1), [Reg(94)])), seguidos(96, 1)), BANDERAS_ARM);
+const GO64: Go = Go { clase: ClaseGo::Interna, ent: GO64_ENT.split_at(9).0, flot: &GO64_FLOT, ceros: &[Reg(62), Reg(63), Reg::DF], desp: 8, gorrutina: Some(Reg(14)), contexto: Reg::RDX };
+const GO_ARM: Go = Go { clase: ClaseGo::Interna, ent: GO_ARM_ENT.split_at(16).0, flot: &GO_ARM_FLOT, ceros: &[], desp: 8, gorrutina: Some(Reg::x(28)), contexto: Reg::x(26) };
+pub static GO_X64: Convenio = Convenio {
+    arq: Arq::X64, ptr: 64,
+    enteros: &GO64_ENT, fijos: 9, flotantes: &GO64_FLOT,
+    ent: Reg::RAX, seg: Reg::RBX, flot: Some(Reg(32)), sp: Reg::RSP, enlace: None,
+    volatiles: &VOL_GO64, guardados: &[Reg::RBP, Reg(14), Reg(62), Reg(63)],
+    ret_pila: 8, pila0: 8, hueco: 8, comunes: false, al: false, var_pila: false, canario: None, go: Some(GO64),
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
+};
+pub static GO_X64_PILA: Convenio = Convenio {
+    enteros: &[Reg::MARCO, Reg::RDX, Reg(14)], fijos: 0, flotantes: &[], volatiles: &VOL_GO64_PILA, guardados: &[Reg::RBP],
+    go: Some(Go { clase: ClaseGo::Pila, ent: &[], flot: &[], ceros: &[Reg::DF], ..GO64 }), ..GO_X64
+};
+/// Devuelve en R11 el hueco del búfer de la barrera de escritura; de lo demás solo toca los registros vectoriales.
+pub static GO_X64_BARRERA: Convenio = Convenio {
+    enteros: &[Reg(11), Reg(14)], fijos: 0, flotantes: &[], ent: Reg(11), volatiles: &une::<31, 57, 88>(une::<1, 30, 31>([Reg(11)], seguidos(32, 1)), une::<5, 52, 57>(BANDERAS, AMPLIADOS)),
+    guardados: &[Reg(0), Reg(1), Reg(2), Reg(3), Reg(5), Reg(6), Reg(7), Reg(8), Reg(9), Reg(10), Reg(12), Reg(13), Reg(14), Reg(15)],
+    go: Some(Go { clase: ClaseGo::Barrera, ent: &[Reg(11)], flot: &[], ceros: &[], ..GO64 }), ..GO_X64
+};
+pub static GO_ARM64: Convenio = Convenio {
+    arq: Arq::Arm64, ptr: 64,
+    enteros: &GO_ARM_ENT, fijos: 16, flotantes: &GO_ARM_FLOT,
+    ent: Reg(64), seg: Reg(65), flot: Some(Reg(96)), sp: Reg::SP, enlace: Some(Reg(94)),
+    volatiles: &VOL_GO_ARM, guardados: &[Reg::x(28), Reg::x(29), Reg(94)],
+    ret_pila: 0, pila0: 8, hueco: 8, comunes: false, al: false, var_pila: false, canario: None, go: Some(GO_ARM),
+    corto: Corto::Ceros, encajado: false, var_entera: false, hilo: None,
+};
+pub static GO_ARM64_PILA: Convenio = Convenio {
+    enteros: &[Reg::MARCO, Reg::x(26), Reg::x(28)], fijos: 0, flotantes: &[],
+    go: Some(Go { clase: ClaseGo::Pila, ent: &[], flot: &[], ceros: &[], ..GO_ARM }), ..GO_ARM64
+};
+/// Devuelve en X25 el hueco; X16, X17 y X27 son de uso temporal.
+pub static GO_ARM64_BARRERA: Convenio = Convenio {
+    enteros: &[Reg::x(25), Reg::x(28)], fijos: 0, flotantes: &[], ent: Reg::x(25), volatiles: &une::<69, 4, 73>(une::<5, 64, 69>([Reg::x(16), Reg::x(17), Reg::x(25), Reg::x(27), Reg(94)], seguidos(96, 1)), BANDERAS_ARM),
+    guardados: &une::<16, 10, 26>(seguidos(64, 1), une::<6, 4, 10>(seguidos(83, 1), [Reg::x(26), Reg::x(28), Reg::x(29), Reg(94)])),
+    go: Some(Go { clase: ClaseGo::Barrera, ent: &[Reg::x(25)], flot: &[], ceros: &[], ..GO_ARM }), ..GO_ARM64
+};
+
 impl Convenio {
     /// ¿Va primero en memoria el byte de más peso?
     pub fn mayor(&self) -> bool {
@@ -283,6 +370,15 @@ impl Convenio {
     /// Desplazamiento, dentro de un dato de `n` bytes, de los `k` que empiezan en el byte `o`: en bits, desde el de menos peso.
     pub fn bits_en(&self, n: i64, o: i64, k: i64) -> i64 {
         8 * if self.mayor() { n - o - k } else { o }
+    }
+    /// ¿Es uno de los de Go, y de esta clase?
+    pub fn es_go(&self, c: ClaseGo) -> bool {
+        self.go.as_ref().is_some_and(|g| g.clase == c)
+    }
+    /// Registros de los `e` primeros resultados enteros y los `f` primeros de coma flotante.
+    pub fn resultados(&self, (e, f): (u8, u8)) -> impl Iterator<Item = Reg> + '_ {
+        let (a, b) = self.go.as_ref().map_or((&[][..], &[][..]), |g| (g.ent, g.flot));
+        a.iter().take(e as usize).chain(b.iter().take(f as usize)).copied()
     }
     /// Registro (o variable de pila) en que llega un parámetro.
     pub fn registro(&self, l: Lugar) -> Reg {
@@ -307,7 +403,7 @@ impl Convenio {
     }
     /// ¿Puede esta función dejar un valor en ST(0)? Si no se sabe, sí: quien lo use lo dirá.
     pub fn deja_st0(&self, f: Option<&Firma>) -> bool {
-        self.x87() && f.is_none_or(|f| match f.ret {
+        self.go.is_none() && self.x87() && f.is_none_or(|f| match f.ret {
             Ret::Real80 | Ret::Desconocido => true,
             Ret::Flotante(_) if self.flot.is_none() => true,
             _ => f.modifica.is_some_and(|m| m.tiene(Reg::vacio(0))),
@@ -532,7 +628,7 @@ mod pruebas {
     }
     #[test]
     fn volatiles_y_guardados_no_se_cruzan() {
-        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE, &PPC32, &PPC64, &PPC64LE].into_iter().chain(&MIPS32).chain(&MIPS64).enumerate() {
+        for (k, c) in [&SYSV, &WIN64, &X86, &AAPCS64, &APPLE64, &ARM64_WIN, &GO_X64, &GO_X64_PILA, &GO_X64_BARRERA, &GO_ARM64, &GO_ARM64_PILA, &GO_ARM64_BARRERA, &LP64D, &LP64, &ILP32D, &ILP32, &AAPCS32, &AAPCS32_SUAVE, &PPC32, &PPC64, &PPC64LE].into_iter().chain(&MIPS32).chain(&MIPS64).enumerate() {
             let v = Regs::de(c.volatiles);
             let mut vistos = Regs::default();
             for r in c.volatiles {
@@ -541,6 +637,12 @@ mod pruebas {
             }
             // El de enlace está en las dos: una llamada lo cambia, y la función vuelve con el valor que traía.
             assert_eq!(v.comun(Regs::de(c.guardados)), Regs::de(c.enlace.as_slice()), "convenio {k}");
+            if let Some(g) = &c.go {
+                // La gorrutina y el marco se conservan; los argumentos y resultados, no.
+                assert!(!v.tiene(c.sp) && c.enteros[..c.fijos].iter().chain(c.flotantes).chain(g.ent).chain(g.flot).all(|r| v.tiene(*r)), "convenio {k}");
+                assert!(g.clase == ClaseGo::Pila || g.ceros.iter().chain(&g.gorrutina).all(|r| !v.tiene(*r)), "convenio {k}");
+                continue;
+            }
             assert!(!v.tiene(c.sp) && c.enteros.iter().chain(c.flotantes).chain([&c.ent, &c.seg]).all(|r| v.tiene(*r)), "convenio {k}");
         }
         let v = Regs::de(WIN64.volatiles);

@@ -96,7 +96,8 @@ pub enum S {
     Asigna(String, Ty, E, u64),
     Guarda(Ty, E, E, u64),
     /// `r2` recibe la segunda mitad cuando la función devuelve dos registros.
-    Llama { r: Option<(String, Ty)>, r2: Option<String>, a: Dest, args: Vec<E>, dir: u64,
+    /// `mas`: los que se recogen cuando devuelve varios: posición entre todos los registros de resultados del convenio, variable y tipo.
+    Llama { r: Option<(String, Ty)>, r2: Option<String>, mas: Vec<(usize, String, Ty)>, a: Dest, args: Vec<E>, dir: u64,
         /// Lo que la función llamada declara devolver.
         ret: crate::func::Ret },
     Si(E, Vec<S>, Vec<S>),
@@ -112,6 +113,8 @@ pub enum S {
     Etiqueta(usize),
     Retorna(Option<E>),
     RetornaPar(E, E),
+    /// Varios resultados, primero los enteros.
+    RetornaVarios(Vec<E>),
     Trampa,
 }
 #[derive(Clone, Debug)]
@@ -121,6 +124,8 @@ pub struct FuncionC {
     pub par: bool,
     /// Devuelve dos `double`.
     pub par_doble: bool,
+    /// Devuelve varios resultados: cuántos enteros y cuántos de coma flotante.
+    pub varios: Option<(u8, u8)>,
     /// Devuelve un `long double`.
     pub largo: bool,
     pub variadica: bool,
@@ -416,8 +421,9 @@ impl FuncionC {
         let ps = if self.variadica { String::new() } else if ps.is_empty() { "void".into() } else { ps.join(", ") };
         format!("{} {}({ps})", self.tipo_ret(), self.nombre)
     }
-    fn tipo_ret(&self) -> &'static str {
-        if self.par { "par64" } else if self.par_doble { "par_doble" } else if self.largo { "long double" } else { self.ret.map_or("void", |t| t.nombre()) }
+    fn tipo_ret(&self) -> String {
+        if let Some(v) = self.varios { return tipo_varios(v) }
+        if self.par { "par64" } else if self.par_doble { "par_doble" } else if self.largo { "long double" } else { self.ret.map_or("void", |t| t.nombre()) }.into()
     }
     pub fn escribir(&self) -> String {
         self.escribir_con_origen(&|_, _| Param::Entero).0
@@ -449,7 +455,7 @@ impl FuncionC {
             // `r1.a` y `r1.b` son las mitades de una misma variable.
             if let Some((b, m)) = n.split_once('.') {
                 if pares.insert(b) {
-                    let _ = writeln!(s, "    {} {b};", if m.starts_with("p.") { "partes80" } else if b.ends_with('d') { "par_doble" } else { "par64" });
+                    let _ = writeln!(s, "    {} {b};", if let Some(v) = de_varios(b) { v } else if m.starts_with("p.") { "partes80".into() } else if b.ends_with('d') { "par_doble".into() } else { "par64".into() });
                 }
                 continue;
             }
@@ -508,6 +514,21 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
                 let _ = writeln!(s, "{sg}{};", asigna(v, e, cx));
             }
             S::Guarda(t, d, e, _) => { let _ = writeln!(s, "{sg}{} = {};", lugar(*t, d, 0), if matches!(d, E::Campo { t: None, .. }) && t.bits() == 64 && !matches!(t, Ty::F(_)) { a_puntero(e, "void *") } else { esc(e, 0) }); }
+            S::Llama { mas, a, args, ret, .. } if !mas.is_empty() => {
+                let base = mas[0].1.split('.').next().unwrap_or_default();
+                let t = de_varios(base).unwrap_or_default();
+                let quien = match a { Dest::Func(_, n) | Dest::Ranura(_, n) => n.clone(), Dest::Puntero(e) => esc(e, 0) };
+                let ps = || args.iter().map(|x| tipo(x).nombre()).collect::<Vec<_>>().join(", ");
+                // Si no es lo que declara la función, se recogen los registros tal como quedan.
+                let (f, con_tipo) = match a { Dest::Func(..) | Dest::Ranura(..) if !crate::maquina::otros_varios(a, mas, *ret) => (quien, false), _ => (format!("(({t} (*)({}))({quien}))", ps()), true) };
+                let a: Vec<_> = args.iter().enumerate().map(|(k, x)| match (cx.firmas)(a, k) {
+                    _ if con_tipo => esc(x, 0),
+                    Param::Libre => suelto_o_dato(x),
+                    Param::Entero => esc(x, 0),
+                    Param::Puntero(t) => a_puntero(x, &t),
+                }).collect();
+                let _ = writeln!(s, "{sg}{base} = {f}({});", a.join(", "));
+            }
             S::Llama { r, r2, a, args, ret, .. } => {
                 let largo = r2.as_ref().is_some_and(|n| n.ends_with(".p.se"));
                 let doble = if largo { "long double" } else if r2.as_ref().is_some_and(|n| n.ends_with("d.b")) { "par_doble" } else { "par64" };
@@ -601,6 +622,13 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
             S::Etiqueta(l) => { let _ = writeln!(s, "{}L{l}:;", "    ".repeat(n - 1)); }
             S::Retorna(None) => { let _ = writeln!(s, "{sg}return;"); }
             S::Retorna(Some(e)) => { let _ = writeln!(s, "{sg}return {};", esc(e, 0)); }
+            S::RetornaVarios(v) => {
+                let (e, f) = cx.f.varios.unwrap_or_default();
+                let l = |v: &[E]| v.iter().map(|x| esc(x, 0)).collect::<Vec<_>>().join(", ");
+                let (a, b) = v.split_at(e as usize);
+                let c = match (e, f) { (_, 0) => format!("{{{}}}", l(a)), (0, _) => format!(".f = {{{}}}", l(b)), _ => format!("{{{}}}, {{{}}}", l(a), l(b)) };
+                let _ = writeln!(s, "{sg}return ({}){{{c}}};", tipo_varios((e, f)));
+            }
             S::RetornaPar(a, b) if tipo(b) == Ty::N(16) => { let _ = writeln!(s, "{sg}return {};", largo(a, b, 0)); }
             S::RetornaPar(a, b) if tipo(a) == Ty::F(64) => { let _ = writeln!(s, "{sg}return (par_doble){{{}, {}}};", esc(a, 0), esc(b, 0)); }
             S::RetornaPar(a, b) => { let _ = writeln!(s, "{sg}return (par64){{{}, {}}};", esc(a, 0), esc(b, 0)); }
@@ -609,6 +637,15 @@ fn bloque(s: &mut String, v: &[S], n: usize, sitios: &mut Vec<(usize, u64)>, cx:
     }
 }
 
+/// Estructura con la que se devuelven varios resultados.
+pub fn tipo_varios((e, f): (u8, u8)) -> String {
+    format!("varios_{e}_{f}")
+}
+/// La de una variable `r5v2_1`, que recoge dos enteros y uno de coma flotante.
+pub fn de_varios(b: &str) -> Option<String> {
+    let (n, t) = b.strip_prefix('r')?.split_once('v')?;
+    (n.bytes().all(|c| c.is_ascii_digit()) && t.contains('_')).then(|| format!("varios_{t}"))
+}
 /// Tipo con el que se escriben las etiquetas de un `switch`: un natural estrecho se promueve a `int` sin signo
 /// que extender, así que `case -98` nunca sería 158.
 pub fn tipo_caso(e: &E) -> Ty {

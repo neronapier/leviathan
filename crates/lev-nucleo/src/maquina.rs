@@ -52,7 +52,7 @@ pub fn tipo_ret(r: Ret) -> Ty {
         Ret::Entero(w) => Ty::I(w),
         Ret::Flotante(w) => Ty::F(w),
         Ret::Real80 | Ret::ParFlot => Ty::F(64),
-        Ret::Nada | Ret::Par | Ret::Desconocido => Ty::N(64),
+        Ret::Nada | Ret::Par | Ret::Varios(..) | Ret::Desconocido => Ty::N(64),
     }
 }
 /// ¿Se recoge de la llamada algo distinto de lo que la función declara? Entonces se escribe con una conversión de la
@@ -67,18 +67,24 @@ pub fn sin_prototipo(a: &Dest, r: Option<&(String, Ty)>, r2: Option<&String>, re
     }
     match r {
         Some((_, Ty::F(_))) => !matches!(ret, Ret::Flotante(_) | Ret::ParFlot),
-        Some(_) => matches!(ret, Ret::Nada | Ret::Flotante(_) | Ret::ParFlot | Ret::Real80),
+        Some(_) => matches!(ret, Ret::Nada | Ret::Flotante(_) | Ret::ParFlot | Ret::Real80 | Ret::Varios(..)),
         None => false,
     }
+}
+/// Lo mismo cuando se recogen varios resultados: ¿son otros que los que la función declara?
+pub fn otros_varios(a: &Dest, mas: &[(usize, String, Ty)], ret: Ret) -> bool {
+    let Some((_, n, _)) = mas.first() else { return false };
+    let suyo = matches!(ret, Ret::Varios(..)).then(|| tipo_varios(ret.cuenta()));
+    !matches!(a, Dest::Puntero(_)) && de_varios(n.split('.').next().unwrap_or_default()) != suyo
 }
 /// ¿Se guarda en 64 bits el resultado de 32 de una función del programa? El original deja a cero la mitad alta, y C
 /// extendería el signo de un `int`: se escribe pasándolo antes a natural. De una importada no se sabe qué deja ahí.
 pub fn sin_signo(a: &Dest, r: Option<&(String, Ty)>, ret: Ret) -> bool {
     matches!(a, Dest::Func(..)) && ret == Ret::Entero(32) && matches!(r, Some((_, Ty::I(64) | Ty::N(64))))
 }
-/// El tipo de una variable: el de su declaración. Las mitades de `par64`, `par_doble` y `partes80` lo tienen fijo.
+/// El tipo de una variable: el de su declaración. Las mitades de `par64`, `par_doble` y `partes80` y los campos de `varios_E_F` lo tienen fijo.
 fn declarada(n: &str, t: Ty) -> Ty {
-    if n.ends_with(".p.se") { Ty::N(16) } else if n.ends_with("d.a") || n.ends_with("d.b") { Ty::F(64) } else if n.contains('.') { Ty::N(64) } else { t }
+    if n.ends_with(".p.se") { Ty::N(16) } else if n.ends_with("d.a") || n.ends_with("d.b") || n.contains(".f[") { Ty::F(64) } else if n.contains('.') { Ty::N(64) } else { t }
 }
 /// Tipo del parámetro y del resultado de las ayudas del preludio con un argumento.
 fn ayuda(op: U, t: Ty) -> Option<(Ty, Ty)> {
@@ -177,11 +183,16 @@ pub trait Mundo: Memoria {
     }
     /// Los argumentos llegan con el tipo que tienen en C, antes de la conversión que pida el prototipo.
     fn llamar(&mut self, a: &Dest, libre: bool, dir: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>>;
+    /// Lo que quedó en el registro de resultados `k` del convenio tras la última llamada.
+    fn resultado(&self, _k: usize) -> u64 {
+        0
+    }
 }
 #[derive(PartialEq, Debug)]
 pub enum FinC {
     Retorna(Option<u64>),
     RetornaPar(u64, u64),
+    RetornaVarios(Vec<u64>),
     /// El original también debe detenerse aquí.
     Trampa,
     /// El C hace algo que el lenguaje no define: vale cualquier cosa, así que nunca equivale a nada.
@@ -202,11 +213,13 @@ pub struct Maquina<'a, M: Mundo> {
     pasos: u64,
     marco: i64,
     ret: Option<Ty>,
+    /// Resultados enteros, si devuelve varios.
+    enteros: usize,
     indefinido: bool,
 }
 
 pub fn ejecutar<'a, M: Mundo>(f: &'a FuncionC, args: &[u64], registros: &dyn Fn(crate::ir::Reg) -> u64, m: &'a mut M, limite: u64) -> FinC {
-    let mut q = Maquina { m, vars: FxHashMap::default(), pasos: limite, marco: f.marco.map_or(0, |x| x.0), ret: f.ret, indefinido: false };
+    let mut q = Maquina { m, vars: FxHashMap::default(), pasos: limite, marco: f.marco.map_or(0, |x| x.0), ret: f.ret, enteros: f.varios.map_or(0, |v| v.0 as usize), indefinido: false };
     for (n, t) in &f.vars {
         // Sin asignar, contiene basura.
         let t = declarada(n, *t);
@@ -415,14 +428,14 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 self.m.escribir(d, t.bits() / 8, v)?;
                 Sale::Sigue
             }
-            S::Llama { r, r2, a, args, ret, .. } => {
+            S::Llama { r, r2, mas, a, args, ret, .. } => {
                 let d = match a {
                     Dest::Func(d, _) => *d,
                     Dest::Ranura(d, _) => { let n = self.m.puntero(); self.m.leer(*d, n)? },
                     Dest::Puntero(e) => self.exp_a(e, Ty::N(64))?,
                 };
                 let v: Option<Vec<_>> = args.iter().map(|x| self.exp(x)).collect();
-                let libre = sin_prototipo(a, r.as_ref(), r2.as_ref(), *ret);
+                let libre = sin_prototipo(a, r.as_ref(), r2.as_ref(), *ret) || otros_varios(a, mas, *ret);
                 match self.m.llamar(a, libre, d, &v?)? {
                     None => return Some(Sale::Fin(FinC::Trampa)),
                     Some((en, fl, sg)) => {
@@ -433,6 +446,10 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                         let mitad = r2.as_ref().map(|n| if n.ends_with("d.b") { Ty::F(64) } else { Ty::N(64) });
                         if let (Some(n), Some(t)) = (r2, mitad) {
                             self.guarda(n, sg, t, t)?;
+                        }
+                        for (k, n, t) in mas {
+                            let (v, de) = (self.m.resultado(*k), declarada(n, *t));
+                            self.guarda(n, v & masc(de.bits()), de, *t)?;
                         }
                         if let Some((n, t)) = r {
                             // El resultado tiene el tipo que declara la función; con un puntero, el que se escribe en su conversión.
@@ -527,6 +544,10 @@ impl<'a, M: Mundo> Maquina<'a, M> {
                 Some(e) => { let (v, t) = self.exp(e)?; Some(self.pasa(v, t, self.ret.unwrap_or(t))?) }
                 None => None,
             })),
+            S::RetornaVarios(v) => {
+                let v: Option<Vec<u64>> = v.iter().enumerate().map(|(k, x)| self.exp_a(x, if k < self.enteros { Ty::N(64) } else { Ty::F(64) })).collect();
+                Sale::Fin(FinC::RetornaVarios(v?))
+            }
             S::RetornaPar(a, b) => {
                 let (t, u) = match (crate::c::tipo(a), crate::c::tipo(b)) { (Ty::F(64), _) => (Ty::F(64), Ty::F(64)), (_, Ty::N(16)) => (Ty::N(64), Ty::N(16)), _ => (Ty::N(64), Ty::N(64)) };
                 Sale::Fin(FinC::RetornaPar(self.exp_a(a, t)?, self.exp_a(b, u)?))
@@ -544,7 +565,7 @@ fn busca(v: &[S], l: usize) -> Option<usize> {
 /// Sitios del árbol en los que C mezclaría un flotante y un entero sin que nadie lo haya pedido, o en los que
 /// una variable no es lo que dice su declaración. Cada uno es un error de quien escribió el árbol.
 pub fn incoherencias(f: &FuncionC) -> Vec<String> {
-    let mut r = Revisor { tipos: FxHashMap::default(), punteros: f.punteros.iter().map(|p| p.0.as_str()).collect(), ret: f.ret, par_doble: f.par_doble, mal: vec![] };
+    let mut r = Revisor { tipos: FxHashMap::default(), punteros: f.punteros.iter().map(|p| p.0.as_str()).collect(), ret: f.ret, par_doble: f.par_doble, enteros: f.varios.map_or(0, |v| v.0 as usize), mal: vec![] };
     for (n, t) in f.params.iter().chain(&f.vars) {
         r.tipos.insert(n, declarada(n, *t));
     }
@@ -557,6 +578,7 @@ struct Revisor<'a> {
     punteros: Vec<&'a str>,
     ret: Option<Ty>,
     par_doble: bool,
+    enteros: usize,
     mal: Vec<String>,
 }
 impl<'a> Revisor<'a> {
@@ -637,9 +659,10 @@ impl<'a> Revisor<'a> {
             match s {
                 S::Asigna(n, t, e, _) => { self.var(n, *t); self.pide(e, flota(*t)) }
                 S::Guarda(t, d, e, _) => { self.pide(d, false); self.pide(e, flota(*t)) }
-                S::Llama { r, a, args, .. } => {
+                S::Llama { r, mas, a, args, .. } => {
                     args.iter().for_each(|x| self.exp(x));
                     if let Dest::Puntero(e) = a { self.pide(e, false) }
+                    mas.iter().for_each(|(_, n, t)| self.var(n, *t));
                     if let Some((n, t)) = r {
                         self.var(n, *t);
                     }
@@ -656,6 +679,7 @@ impl<'a> Revisor<'a> {
                 S::Conmuta(e, cs, d) => { self.pide(e, false); cs.iter().for_each(|c| self.lista(&c.1)); self.lista(d) }
                 S::Retorna(Some(e)) => match self.ret { Some(t) => self.pide(e, flota(t)), None => self.exp(e) },
                 S::RetornaPar(a, b) => { let fl = self.par_doble; self.pide(a, fl); self.pide(b, fl) }
+                S::RetornaVarios(v) => v.iter().enumerate().for_each(|(k, x)| self.pide(x, k >= self.enteros)),
                 S::Rompe | S::Continua | S::Ve(_) | S::Etiqueta(_) | S::Retorna(None) | S::Trampa => {}
             }
         }

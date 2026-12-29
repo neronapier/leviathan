@@ -1,0 +1,109 @@
+runtime.newobject	newobject(typ *_type) unsafe.Pointer	reserva un valor en el montón
+runtime.makeslice	makeslice(et *_type, len, cap int) unsafe.Pointer	reserva el vector de un slice
+runtime.makeslice64	makeslice64(et *_type, len64, cap64 int64) unsafe.Pointer	reserva el vector de un slice
+runtime.makeslicecopy	makeslicecopy(et *_type, tolen int, fromlen int, from unsafe.Pointer) unsafe.Pointer	reserva el vector de un slice y copia en él
+runtime.growslice	growslice(oldPtr unsafe.Pointer, newLen, oldCap, num int, et *_type) slice	amplía un slice (append)
+runtime.mallocgc	mallocgc(size uintptr, typ *_type, needzero bool) unsafe.Pointer	asignador de memoria
+runtime.gopanic	gopanic(e any)	panic(e)
+runtime.gorecover	gorecover() any	recover()
+runtime.panicBounds	panicBounds()	índice o corte fuera de límites; no vuelve
+runtime.panicdivide	panicdivide()	división entre cero; no vuelve
+runtime.panicshift	panicshift()	desplazamiento negativo; no vuelve
+runtime.panicwrap	panicwrap()	método de valor llamado con un puntero nulo; no vuelve
+runtime.panicmem	panicmem()	acceso a memoria no válida; no vuelve
+runtime.panicunsafeslicelen	panicunsafeslicelen()	longitud no válida en unsafe.Slice; no vuelve
+runtime.throw	throw(s string)	error fatal del runtime; no vuelve
+runtime.fatal	fatal(s string)	error fatal; no vuelve
+runtime.deferproc	deferproc(fn func())	defer fn()
+runtime.deferprocStack	deferprocStack(d *_defer)	defer, con el registro en la pila
+runtime.deferprocat	deferprocat(fn func(), frame any)	defer dentro de un bucle sobre una función
+runtime.deferrangefunc	deferrangefunc() any	prepara los defer de un bucle sobre una función
+runtime.deferreturn	deferreturn()	ejecuta los defer pendientes
+runtime.makechan	makechan(t *chantype, size int) *hchan	make(chan T, size)
+runtime.makechan64	makechan64(t *chantype, size int64) *hchan	make(chan T, size)
+runtime.chansend1	chansend1(c *hchan, elem unsafe.Pointer)	c <- v
+runtime.chanrecv1	chanrecv1(c *hchan, elem unsafe.Pointer)	v = <-c
+runtime.chanrecv2	chanrecv2(c *hchan, elem unsafe.Pointer) (received bool)	v, ok = <-c
+runtime.closechan	closechan(c *hchan)	close(c)
+runtime.selectgo	selectgo(cas0 *scase, order0 *uint16, pc0 *uintptr, nsends, nrecvs int, block bool) (int, bool)	select
+runtime.selectnbsend	selectnbsend(c *hchan, elem unsafe.Pointer) (selected bool)	select con un envío y default
+runtime.selectnbrecv	selectnbrecv(elem unsafe.Pointer, c *hchan) (selected, received bool)	select con una recepción y default
+runtime.block	block()	select {}: espera para siempre
+runtime.newproc	newproc(fn *funcval)	go fn()
+runtime.Gosched	Gosched()	cede el procesador a otra gorrutina
+runtime.Goexit	Goexit()	termina la gorrutina
+runtime.convT	convT(t *_type, v unsafe.Pointer) unsafe.Pointer	guarda un valor en una interfaz
+runtime.convTnoptr	convTnoptr(t *_type, v unsafe.Pointer) unsafe.Pointer	guarda un valor sin punteros en una interfaz
+runtime.convT16	convT16(val uint16) (x unsafe.Pointer)	guarda un entero de 16 bits en una interfaz
+runtime.convT32	convT32(val uint32) (x unsafe.Pointer)	guarda un entero de 32 bits en una interfaz
+runtime.convT64	convT64(val uint64) (x unsafe.Pointer)	guarda un entero de 64 bits en una interfaz
+runtime.convTstring	convTstring(val string) (x unsafe.Pointer)	guarda una cadena en una interfaz
+runtime.convTslice	convTslice(val []byte) (x unsafe.Pointer)	guarda un slice en una interfaz
+runtime.assertE2I	assertE2I(inter *interfacetype, t *_type) *itab	x.(Interfaz)
+runtime.assertE2I2	assertE2I2(inter *interfacetype, t *_type) *itab	v, ok = x.(Interfaz)
+runtime.typeAssert	typeAssert(s *abi.TypeAssert, t *_type) *itab	x.(Interfaz), con caché
+runtime.interfaceSwitch	interfaceSwitch(s *abi.InterfaceSwitch, t *_type) (int, *itab)	switch de tipos con interfaces
+runtime.getitab	getitab(inter *interfacetype, typ *_type, canfail bool) *itab	busca la tabla de métodos de un tipo para una interfaz
+runtime.makemap	makemap(t *abi.MapType, hint int, m *maps.Map) *maps.Map	make(map[K]V, hint)
+runtime.makemap_small	makemap_small() *maps.Map	make(map[K]V)
+runtime.makemap64	makemap64(t *abi.MapType, hint int64, m *maps.Map) *maps.Map	make(map[K]V, hint)
+runtime.mapaccess1	mapaccess1(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer	m[k]
+runtime.mapaccess2	mapaccess2(t *abi.MapType, m *maps.Map, key unsafe.Pointer) (unsafe.Pointer, bool)	v, ok = m[k]
+runtime.mapaccess1_fast32	mapaccess1_fast32(t *abi.MapType, m *maps.Map, key uint32) unsafe.Pointer	m[k]
+runtime.mapaccess2_fast32	mapaccess2_fast32(t *abi.MapType, m *maps.Map, key uint32) (unsafe.Pointer, bool)	v, ok = m[k]
+runtime.mapaccess1_fast64	mapaccess1_fast64(t *abi.MapType, m *maps.Map, key uint64) unsafe.Pointer	m[k]
+runtime.mapaccess2_fast64	mapaccess2_fast64(t *abi.MapType, m *maps.Map, key uint64) (unsafe.Pointer, bool)	v, ok = m[k]
+runtime.mapaccess1_faststr	mapaccess1_faststr(t *abi.MapType, m *maps.Map, ky string) unsafe.Pointer	m[k]
+runtime.mapaccess2_faststr	mapaccess2_faststr(t *abi.MapType, m *maps.Map, ky string) (unsafe.Pointer, bool)	v, ok = m[k]
+runtime.mapassign	mapassign(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer	m[k] = v
+runtime.mapassign_fast32	mapassign_fast32(t *abi.MapType, m *maps.Map, key uint32) unsafe.Pointer	m[k] = v
+runtime.mapassign_fast64	mapassign_fast64(t *abi.MapType, m *maps.Map, key uint64) unsafe.Pointer	m[k] = v
+runtime.mapassign_fast64ptr	mapassign_fast64ptr(t *abi.MapType, m *maps.Map, key unsafe.Pointer) unsafe.Pointer	m[k] = v
+runtime.mapassign_faststr	mapassign_faststr(t *abi.MapType, m *maps.Map, s string) unsafe.Pointer	m[k] = v
+runtime.mapdelete	mapdelete(t *abi.MapType, m *maps.Map, key unsafe.Pointer)	delete(m, k)
+runtime.mapdelete_fast32	mapdelete_fast32(t *abi.MapType, m *maps.Map, key uint32)	delete(m, k)
+runtime.mapdelete_fast64	mapdelete_fast64(t *abi.MapType, m *maps.Map, key uint64)	delete(m, k)
+runtime.mapdelete_faststr	mapdelete_faststr(t *abi.MapType, m *maps.Map, ky string)	delete(m, k)
+runtime.mapclear	mapclear(t *abi.MapType, m *maps.Map)	clear(m)
+runtime.mapIterStart	mapIterStart(t *abi.MapType, m *maps.Map, it *maps.Iter)	empieza range m
+runtime.mapIterNext	mapIterNext(it *maps.Iter)	siguiente de range m
+runtime.concatstrings	concatstrings(buf *tmpBuf, a []string) string	a + b + …
+runtime.concatstring2	concatstring2(buf *tmpBuf, a0, a1 string) string	a + b
+runtime.concatstring3	concatstring3(buf *tmpBuf, a0, a1, a2 string) string	a + b + c
+runtime.concatstring4	concatstring4(buf *tmpBuf, a0, a1, a2, a3 string) string	a + b + c + d
+runtime.concatstring5	concatstring5(buf *tmpBuf, a0, a1, a2, a3, a4 string) string	a + b + c + d + e
+runtime.concatbytes	concatbytes(buf *tmpBuf, a []string) []byte	[]byte(a + b + …)
+runtime.slicebytetostring	slicebytetostring(buf *tmpBuf, ptr *byte, n int) string	string(b)
+runtime.slicebytetostringtmp	slicebytetostringtmp(ptr *byte, n int) string	string(b) sin copiar
+runtime.stringtoslicebyte	stringtoslicebyte(buf *tmpBuf, s string) []byte	[]byte(s)
+runtime.stringtoslicerune	stringtoslicerune(buf *[tmpStringBufSize]rune, s string) []rune	[]rune(s)
+runtime.slicerunetostring	slicerunetostring(buf *tmpBuf, a []rune) string	string(r)
+runtime.intstring	intstring(buf *[4]byte, v int64) (s string)	string(rune)
+runtime.decoderune	decoderune(s string, k uint) (r rune, pos uint)	siguiente carácter de range s
+runtime.countrunes	countrunes(s string) int	len([]rune(s))
+runtime.typedmemmove	typedmemmove(typ *abi.Type, dst, src unsafe.Pointer)	*dst = *src, con barrera de escritura
+runtime.typedslicecopy	typedslicecopy(typ *_type, dstPtr unsafe.Pointer, dstLen int, srcPtr unsafe.Pointer, srcLen int) int	copy(dst, src), con barrera de escritura
+runtime.typedmemclr	typedmemclr(typ *_type, ptr unsafe.Pointer)	pone a cero, con barrera de escritura
+runtime.memclrHasPointers	memclrHasPointers(ptr unsafe.Pointer, n uintptr)	pone a cero memoria con punteros
+runtime.memclrNoHeapPointers	memclrNoHeapPointers(ptr unsafe.Pointer, n uintptr)	pone a cero
+runtime.memmove	memmove(to, from unsafe.Pointer, n uintptr)	copia memoria
+runtime.memequal	memequal(a, b unsafe.Pointer, size uintptr) bool	compara memoria
+runtime.efaceeq	efaceeq(t *_type, x, y unsafe.Pointer) bool	a == b con interfaces vacías
+runtime.ifaceeq	ifaceeq(tab *itab, x, y unsafe.Pointer) bool	a == b con interfaces
+runtime.strequal	strequal(p, q unsafe.Pointer) bool	a == b con cadenas
+runtime.interequal	interequal(p, q unsafe.Pointer) bool	a == b con interfaces
+runtime.nilinterequal	nilinterequal(p, q unsafe.Pointer) bool	a == b con interfaces vacías
+runtime.printlock	printlock()	empieza print
+runtime.printunlock	printunlock()	termina print
+runtime.printstring	printstring(s string)	print(s)
+runtime.printint	printint(v int64)	print(n)
+runtime.printuint	printuint(v uint64)	print(n)
+runtime.printhex	printhex(v uint64)	print en hexadecimal
+runtime.printbool	printbool(v bool)	print(b)
+runtime.printpointer	printpointer(p unsafe.Pointer)	print(p)
+runtime.printnl	printnl()	println
+runtime.printsp	printsp()	print de un espacio
+runtime.systemstack	systemstack(fn func())	ejecuta fn en la pila del sistema
+runtime.mcall	mcall(fn func(*g))	cambia a la pila del sistema y no vuelve por aquí
+runtime.morestack	morestack()	amplía la pila de la gorrutina
+runtime.morestack_noctxt	morestack_noctxt()	amplía la pila de la gorrutina

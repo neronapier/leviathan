@@ -176,6 +176,7 @@ impl Muta {
                 }
                 S::Retorna(Some(e)) => self.exp(e),
                 S::RetornaPar(a, b) => { self.exp(a); self.exp(b) }
+                S::RetornaVarios(v) => v.iter_mut().for_each(|e| self.exp(e)),
                 _ => {}
             }
             self.hondo -= es_bucle;
