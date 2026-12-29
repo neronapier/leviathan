@@ -55,7 +55,38 @@ fn citas(m: &Modulo, f: u32) -> Vec<Cita> {
     v
 }
 
-pub fn grafo(m: &Modulo, n: &Nombres) -> (Obra, HashMap<u32, Vec<Buscado>>) {
+/// La identidad de cada cosa en el grafo, por su fila. Sale de los nombres que trae el programa: se calcula antes de poner los
+/// del usuario.
+#[derive(Default)]
+pub struct Ids {
+    pub tipo: Vec<String>,
+    pub metodo: Vec<String>,
+    pub campo: Vec<String>,
+}
+pub fn identidades(m: &Modulo) -> Ids {
+    let me = &m.meta;
+    let mut r = Ids { tipo: vec![String::new(); m.n_tipos() as usize + 1], metodo: vec![String::new(); me.filas(t::METHOD) as usize + 1], campo: vec![String::new(); me.filas(t::FIELD) as usize + 1] };
+    let mut vistos: HashSet<String> = HashSet::new();
+    for d in 1..=m.n_tipos() {
+        // Los tipos genéricos llevan su aridad: `Lista` y `Lista<T>` son distintos.
+        let id = m.nom_def(d).completo();
+        let id = if vistos.insert(id.clone()) { id } else { format!("{id}~{d:x}") };
+        let mut veces: HashMap<&str, u32> = HashMap::new();
+        for f in m.metodos_de(d) {
+            let s = me.texto(t::METHOD, f, 3);
+            // Lo que no se enseña no cuenta.
+            if s.starts_with('<') || me.celda(t::METHOD, f, 1) & 3 == 3 { continue }
+            let k = veces.entry(s).or_default();
+            *k += 1;
+            r.metodo[f as usize] = if *k > 1 { format!("f@{id}.{s}~{k}") } else { format!("f@{id}.{s}") };
+        }
+        for f in m.campos_de(d) { r.campo[f as usize] = format!("k@{id}.{}", me.texto(t::FIELD, f, 1)); }
+        r.tipo[d as usize] = format!("t@{id}");
+    }
+    r
+}
+
+pub fn grafo(m: &Modulo, n: &Nombres, ids: &Ids) -> (Obra, HashMap<u32, Vec<Buscado>>) {
     let me = &m.meta;
     let mut o = Obra::default();
     let seg = Certeza::Segura;
@@ -83,32 +114,25 @@ pub fn grafo(m: &Modulo, n: &Nombres) -> (Obra, HashMap<u32, Vec<Buscado>>) {
     let completo = |d: u32| { let e = espacio(d); if e.is_empty() { ruta[d as usize].0.clone() } else { format!("{e}.{}", ruta[d as usize].0) } };
     for d in 1..=nt {
         if inventado[d as usize] || d == 1 && m.metodos_de(1).next().is_none() && m.campos_de(1).next().is_none() { continue }
-        // Los tipos genéricos llevan su aridad: `Lista` y `Lista<T>` son distintos.
-        let id = format!("t@{}", m.nom_def(d).completo());
-        let id = if o.hay(&id).is_some() { format!("{id}~{d:x}") } else { id };
-        nodo_t[d as usize] = o.nodo(if m.es_enum(&m.tipo_propio(d)) == Some(true) { Clase::Tipo } else { Clase::Clase }, &id, &completo(d));
+        nodo_t[d as usize] = o.nodo(if m.es_enum(&m.tipo_propio(d)) == Some(true) { Clase::Tipo } else { Clase::Clase }, &ids.tipo[d as usize], &completo(d));
     }
     let mut buscados: HashMap<u32, Vec<Buscado>> = HashMap::new();
     let (mut nodo_m, mut nodo_f) = (vec![NADA; nm as usize + 1], vec![NADA; nf as usize + 1]);
     for d in 1..=nt {
         let nd = nodo_t[d as usize];
         if nd == NADA { continue }
-        let id = o.ver(nd).map_or(String::new(), |x| x.id[2..].to_string());
         let (cl, raiz) = ruta[d as usize].clone();
         let p = m.padre[d as usize];
         if p != 0 { o.contiene(nodo_t[p as usize], nd, Fuente::Formato) } else if !espacio(d).is_empty() { let e = espacio(d); let k = o.nodo(Clase::Modulo, &format!("m@{e}"), &e); o.contiene(k, nd, Fuente::Formato) }
         let mios = buscados.entry(raiz).or_default();
         let simple = n.tipo[d as usize].clone();
         mios.push(Buscado { clase: cl.strip_suffix(&simple).unwrap_or("").trim_end_matches('.').into(), nombre: simple.clone(), params: NADA, nodo: nd });
-        let mut veces: HashMap<&str, u32> = HashMap::new();
         for f in m.metodos_de(d) {
             // Los de un delegado los pone el entorno de ejecución.
             if oculto(f) || me.celda(t::METHOD, f, 1) & 3 == 3 { continue }
             let original = me.texto(t::METHOD, f, 3);
-            let k = veces.entry(original).or_default();
-            *k += 1;
             let nom = if original.starts_with('.') { original } else { &n.metodo[f as usize] };
-            let x = o.nodo(Clase::Funcion, &if *k > 1 { format!("f@{id}.{original}~{k}") } else { format!("f@{id}.{original}") }, &format!("{}.{nom}", completo(d)));
+            let x = o.nodo(Clase::Funcion, &ids.metodo[f as usize], &format!("{}.{nom}", completo(d)));
             o.contiene(nd, x, Fuente::Formato);
             nodo_m[f as usize] = x;
             let (nombre, params) = match m.accesores.get(&f) {
@@ -121,7 +145,7 @@ pub fn grafo(m: &Modulo, n: &Nombres) -> (Obra, HashMap<u32, Vec<Buscado>>) {
         for f in m.campos_de(d) {
             let s = me.texto(t::FIELD, f, 1);
             if s.starts_with('<') || s == "value__" { continue }
-            let x = o.nodo(Clase::Campo, &format!("k@{id}.{s}"), &format!("{}.{}", completo(d), n.campo[f as usize]));
+            let x = o.nodo(Clase::Campo, &ids.campo[f as usize], &format!("{}.{}", completo(d), n.campo[f as usize]));
             o.contiene(nd, x, Fuente::Formato);
             nodo_f[f as usize] = x;
             mios.push(Buscado { clase: cl.clone(), nombre: n.campo[f as usize].clone(), params: NADA, nodo: x });
@@ -134,12 +158,10 @@ pub fn grafo(m: &Modulo, n: &Nombres) -> (Obra, HashMap<u32, Vec<Buscado>>) {
         let mut v = vec![];
         x.alguno(&mut |x| {
             if let Some(q) = x.nom() {
-                if q.def != 0 { v.push(nodo_t[q.def as usize]) } else if ajenos { v.push(NADA - 1) }
+                if q.def != 0 { v.push(nodo_t[q.def as usize]) } else if ajenos { v.push(fuera(o, &q.completo())) }
             }
             false
         });
-        v.retain(|k| *k != NADA);
-        for k in &mut v { if *k == NADA - 1 { *k = nombre_de(x.pelado()).map_or(NADA, |s| fuera(o, &s)) } }
         v.retain(|k| *k != NADA);
         v.sort_unstable();
         v.dedup();
