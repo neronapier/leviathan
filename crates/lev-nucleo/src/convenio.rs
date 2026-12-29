@@ -444,7 +444,8 @@ impl Convenio {
     pub fn segundo(&self, ret: Ret) -> Reg {
         match (ret, self.flot, self.flotantes) {
             (Ret::ParFlot, Some(_), _) if matches!(self.arq, Arq::Mips(_)) => Reg::v(2, false),
-            (Ret::ParFlot, Some(f), [a, b, ..]) if f == *a && !self.comunes => *b,
+            // En SPARC V9 las posiciones son comunes solo para los argumentos: así vuelven también las mitades de un `long double`.
+            (Ret::ParFlot, Some(f), [a, b, ..]) if f == *a && (!self.comunes || matches!(self.arq, Arq::Sparc(_))) => *b,
             _ => self.seg,
         }
     }

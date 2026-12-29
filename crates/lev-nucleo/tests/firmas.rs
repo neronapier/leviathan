@@ -469,3 +469,15 @@ fn el_signo_de_un_float_devuelto() {
     assert_eq!(f.ret, Ret::Flotante(32), "{c}");
     assert!(!c.contains("double"), "{c}");
 }
+/// En SPARC V9 un `long double` vuelve en %d0 y %d2: quien usa los dos no se queda solo con el primero.
+#[test]
+fn las_dos_mitades_de_un_real_en_sparc() {
+    // %f0 += %f4; %f2 += %f6. Y otra que lo llama y guarda los dos resultados en [%i0].
+    let suma = [0x81a00844u32, 0x81c3e008, 0x85a08846];
+    let usa = [0x9de3bf50u32, 0x7ffffffc, 0x01000000, 0xc13e2000, 0xc53e2008, 0x81c7e008, 0x81e80000];
+    let p = palabras(&[&suma.map(u32::swap_bytes), &usa.map(u32::swap_bytes)], None, &SPARC64);
+    let (f, c) = texto(&p, 0);
+    assert_eq!(f.ret, Ret::ParFlot, "{c}");
+    let (f, c) = texto(&p, 1);
+    assert!(!f.dudas.contains(RETORNO_DUDOSO), "{:?}\n{c}", f.dudas);
+}
