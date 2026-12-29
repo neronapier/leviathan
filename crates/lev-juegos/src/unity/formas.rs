@@ -10,6 +10,14 @@ pub fn revision(t: &str) -> Revision {
     let mut p = t.split(|c: char| !c.is_ascii_digit()).map(|x| x.parse().unwrap_or(0));
     (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0))
 }
+/// `campos.txt` se escribió consultando una recopilación cuyo origen no declara licencia: no va en la edición libre.
+#[cfg(not(feature = "libre"))]
+const CAMPOS: &str = include_str!("campos.txt");
+#[cfg(feature = "libre")]
+const CAMPOS: &str = "";
+/// Descripciones que Unity escribió en los paquetes de juegos de código abierto (las reúne `examples/arboles.rs`).
+const PROPIOS: &str = include_str!("campos-propios.txt");
+
 struct Campo {
     tipo: &'static str,
     nombre: &'static str,
@@ -25,7 +33,7 @@ struct Formas {
 static FORMAS: LazyLock<Formas> = LazyLock::new(|| {
     let mut f = Formas::default();
     let mut actual = "";
-    for l in include_str!("campos.txt").lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for l in CAMPOS.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let p: Vec<&'static str> = l.split(' ').collect();
         match p[..] {
             ["estructura", n] => actual = n,
@@ -45,6 +53,41 @@ static FORMAS: LazyLock<Formas> = LazyLock::new(|| {
     }
     f
 });
+
+struct Propia {
+    clase: i32,
+    version: Revision,
+    arbol: Vec<Nodo>,
+}
+static PROPIAS: LazyLock<Vec<Propia>> = LazyLock::new(|| {
+    let mut v: Vec<Propia> = vec![];
+    for l in PROPIOS.lines() {
+        match l.split(' ').collect::<Vec<_>>()[..] {
+            ["clase", k, r, _] => v.push(Propia { clase: k.parse().unwrap_or(0), version: revision(r), arbol: vec![] }),
+            [n, tipo, nombre] => if let Some(p) = v.last_mut() {
+                let (nombre, vector) = nombre.strip_suffix('*').map_or((nombre, false), |n| (n, true));
+                let (nombre, alinea) = nombre.strip_suffix('|').map_or((nombre, false), |n| (n, true));
+                p.arbol.push(Nodo { nivel: n.parse().unwrap_or(0), tipo: tipo.replace('~', " "), nombre: nombre.replace('~', " "), vector, alinea });
+            },
+            _ => {}
+        }
+    }
+    v
+});
+/// De cada clase, la descripción propia de la versión más cercana que `cuadra` con los objetos del archivo: de una versión a
+/// otra casi siempre cambia el tamaño, y entonces no cuadra ninguna y la clase se queda sin leer.
+pub fn propias(v: Revision, cuadra: &dyn Fn(i32, &[Nodo]) -> bool) -> HashMap<i32, Vec<Nodo>> {
+    let lejos = |r: Revision| (r.0.abs_diff(v.0), r.1.abs_diff(v.1), r.2.abs_diff(v.2));
+    let mut c: Vec<&Propia> = PROPIAS.iter().collect();
+    c.sort_by_key(|p| (p.clase, lejos(p.version)));
+    let mut o = HashMap::new();
+    for p in c {
+        if !o.contains_key(&p.clase) && cuadra(p.clase, &p.arbol) { o.insert(p.clase, p.arbol.clone()); }
+    }
+    o
+}
+/// Clases que la edición normal lee aunque el juego no describa sus campos.
+pub const DE_LA_NORMAL: [&str; 9] = ["Sprite", "SpriteAtlas", "Mesh", "Material", "Font", "VideoClip", "Cubemap", "Texture2DArray", "Texture3D"];
 
 /// Las clases conocidas, con sus campos en una versión de Unity 5 o posterior.
 pub fn de(v: Revision) -> HashMap<i32, Vec<Nodo>> {

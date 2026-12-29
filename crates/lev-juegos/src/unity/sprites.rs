@@ -16,6 +16,8 @@ pub struct Trozo {
     desplazado: [f32; 2],
     escala: f32,
     ajustes: u32,
+    /// Dónde cae el pivote en la hoja, si lo dice.
+    pivote: Option<[f32; 2]>,
 }
 impl Trozo {
     fn empaquetado(&self) -> bool { self.ajustes & 1 != 0 }
@@ -31,6 +33,8 @@ pub struct Sprite {
     ancho: f32,
     alto: f32,
     poligono: bool,
+    /// En píxeles, desde abajo a la izquierda.
+    pivote: [f32; 2],
     /// Vértices en píxeles del sprite entero y, si los trae, su sitio en la textura de 0 a 1.
     puntos: Vec<[f32; 2]>,
     uv: Vec<[f32; 2]>,
@@ -54,6 +58,7 @@ pub fn trozo(v: &Value) -> Res<Trozo> {
         // Una variante del atlas guarda la textura reducida y las medidas de la original.
         escala: v["downscaleMultiplier"].as_f64().map(|x| x as f32).filter(|x| *x > 0.0 && *x <= 1.0).unwrap_or(1.0),
         ajustes: v["settingsRaw"].as_u64().unwrap_or(0) as u32,
+        pivote: dec(&v["uvTransform"]["y"]).ok().zip(dec(&v["uvTransform"]["w"]).ok()).map(|(x, y)| [x, y]),
     })
 }
 pub fn clave(v: &Value) -> String {
@@ -78,6 +83,7 @@ pub fn leer(c: &Campos, v: Revision, grande: bool) -> Res<Sprite> {
         clave: clave(&c.v["m_RenderDataKey"]),
         ancho: r[2],
         alto: r[3],
+        pivote,
         poligono: c.v["m_IsPolygon"].as_bool() == Some(true),
         ..Default::default()
     };
@@ -102,9 +108,11 @@ pub struct Imagen {
     pub ancho: usize,
     pub alto: usize,
     pub rgba: Vec<u8>,
+    /// Sale girada un cuarto de vuelta en un sentido que nada confirma.
+    pub dudosa: bool,
 }
 impl Imagen {
-    fn vacia(ancho: usize, alto: usize) -> Self { Imagen { ancho, alto, rgba: vec![0; ancho * alto * 4] } }
+    fn vacia(ancho: usize, alto: usize) -> Self { Imagen { ancho, alto, rgba: vec![0; ancho * alto * 4], dudosa: false } }
     fn copia(&self, x: usize, y: usize) -> [u8; 4] {
         let i = (y * self.ancho + x) * 4;
         [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2], self.rgba[i + 3]]
@@ -129,7 +137,7 @@ fn sitio(giro: u32, x: usize, y: usize, w: usize, h: usize) -> (usize, usize) {
         1 => (a, y),
         2 => (x, b),
         3 => (a, b),
-        // En la hoja está girado un cuarto a la izquierda; las otras tres, un cuarto a la derecha y sus reflejos.
+        // Un cuarto de vuelta a un lado, al otro y los reflejos de los dos.
         4 => (y, a),
         5 => (b, x),
         6 => (y, x),
@@ -153,7 +161,7 @@ pub fn recortar(s: &Sprite, t: &Trozo, hoja: &Imagen) -> Res<Imagen> {
     let medida = |x: f32| (x * e).round().clamp(0.0, 32768.0) as usize;
     let (mut w, mut h) = (medida(s.ancho), medida(s.alto));
     let mut d = [(t.desplazado[0] * e).round() as i64, (t.desplazado[1] * e).round() as i64];
-    let giro = if t.empaquetado() { s.giro(t, hoja, [x0, y0, rw, rh], d) } else { 0 };
+    let (giro, seguro) = if t.empaquetado() { s.giro(t, hoja, [x0, y0, rw, rh], d) } else { (0, true) };
     let (tw, th) = if giro > 3 { (rh, rw) } else { (rw, rh) };
     // Un tamaño original que no contiene el trozo, o desmedido, no sirve: queda solo el trozo.
     let cabe = d[0] >= 0 && d[1] >= 0 && d[0] as usize + tw <= w + 1 && d[1] as usize + th <= h + 1;
@@ -161,6 +169,7 @@ pub fn recortar(s: &Sprite, t: &Trozo, hoja: &Imagen) -> Res<Imagen> {
     if !original { (w, h) = (tw, th) }
     let origen = if original { d } else { std::mem::take(&mut d) };
     let mut o = Imagen::vacia(w, h);
+    o.dudosa = !seguro;
     let arriba = hoja.alto - y1;
     for y in 0..th {
         // Fila del sprite, contando desde arriba.
@@ -180,22 +189,28 @@ impl Sprite {
     pub fn sin_sitio(&mut self) {
         self.uv.clear();
     }
-    /// Cómo está girado en la hoja. Lo dicen los ajustes; si la malla trae su sitio en la textura, decide ella.
-    fn giro(&self, t: &Trozo, hoja: &Imagen, r: [usize; 4], d: [i64; 2]) -> u32 {
+    /// Cómo está girado en la hoja y si es seguro. Lo dicen los ajustes, pero si la malla trae su sitio en la textura, manda ella.
+    /// Unity no documenta ningún cuarto de vuelta: de ese valor no se sabe el sentido, y sin malla solo lo delata el pivote.
+    fn giro(&self, t: &Trozo, hoja: &Imagen, r: [usize; 4], d: [i64; 2]) -> (u32, bool) {
         let dicho = if t.giro() <= 4 { t.giro() } else { 0 };
-        if self.uv.len() != self.puntos.len() || self.uv.len() < 3 || self.uv.iter().flatten().all(|x| *x == 0.0) { return dicho }
-        let error = |g: u32| -> f32 {
+        // Lo que se aparta de su sitio en la hoja, en píxeles desde abajo a la izquierda, un punto del sprite.
+        let aparta = |g: u32, p: [f32; 2], sitio: [f32; 2]| -> f32 {
             let (w, h) = if g > 3 { (r[3], r[2]) } else { (r[2], r[3]) };
             let (w, h) = (w as f32, h as f32);
-            self.puntos.iter().zip(&self.uv).map(|(p, u)| {
-                let (x, y) = (p[0] * t.escala - d[0] as f32, h - (p[1] * t.escala - d[1] as f32));
-                let (a, b) = match g { 1 => (w - x, y), 2 => (x, h - y), 3 => (w - x, h - y), 4 => (y, w - x), 5 => (h - y, x), 6 => (y, x), 7 => (h - y, w - x), _ => (x, y) };
-                let (ux, uy) = (u[0] * hoja.ancho as f32 - r[0] as f32, r[3] as f32 - (u[1] * hoja.alto as f32 - r[1] as f32));
-                (a - ux).abs() + (b - uy).abs()
-            }).sum::<f32>() / self.uv.len() as f32
+            let (x, y) = (p[0] * t.escala - d[0] as f32, h - (p[1] * t.escala - d[1] as f32));
+            let (a, b) = match g { 1 => (w - x, y), 2 => (x, h - y), 3 => (w - x, h - y), 4 => (y, w - x), 5 => (h - y, x), 6 => (y, x), 7 => (h - y, w - x), _ => (x, y) };
+            (a - (sitio[0] - r[0] as f32)).abs() + (b - (r[3] as f32 - (sitio[1] - r[1] as f32))).abs()
         };
+        if self.uv.len() != self.puntos.len() || self.uv.len() < 3 || self.uv.iter().flatten().all(|x| *x == 0.0) {
+            if dicho != 4 { return (dicho, true) }
+            let mut v: Vec<(f32, u32)> = t.pivote.iter().flat_map(|q| [4, 5].map(|g| (aparta(g, self.pivote, q.map(|x| x * t.escala)), g))).collect();
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+            return match v[..] { [(a, g), (b, _)] if a < 3.0 && b > a + 3.0 => (g, true), _ => (dicho, false) };
+        }
+        let error = |g: u32| self.puntos.iter().zip(&self.uv).map(|(p, u)| aparta(g, *p, [u[0] * hoja.ancho as f32, u[1] * hoja.alto as f32])).sum::<f32>() / self.uv.len() as f32;
         let mejor = (0..8).map(|g| (error(g), g != dicho, g)).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1))).unwrap_or((f32::MAX, false, dicho));
-        if mejor.0 < 2.0 && error(dicho) > mejor.0 + 1.0 { mejor.2 } else { dicho }
+        let g = if mejor.0 < 2.0 && error(dicho) > mejor.0 + 1.0 { mejor.2 } else { dicho };
+        (g, g < 4 || error(g) < 2.0)
     }
     /// Borra lo que queda fuera de la malla: en una hoja ajustada, ahí hay trozos de otros sprites.
     fn tapar(&self, o: &mut Imagen, escala: f32, fuera: [f32; 2]) -> Res<()> {
@@ -239,7 +254,7 @@ mod pruebas {
 
     /// Hoja en la que cada píxel es distinto.
     fn hoja(w: usize, h: usize) -> Imagen {
-        Imagen { ancho: w, alto: h, rgba: (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 7, 255]).collect() }
+        Imagen { ancho: w, alto: h, rgba: (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 7, 255]).collect(), dudosa: false }
     }
     fn trozo(giro: u32, rect: [f32; 4], ajustado: bool) -> Trozo {
         Trozo { rect, escala: 1.0, ajustes: 1 | (!ajustado as u32) << 1 | giro << 2, ..Default::default() }
@@ -265,6 +280,20 @@ mod pruebas {
             if g < 5 { assert_eq!(recortar(&sp, &trozo(g, r, false), &a).unwrap().rgba, s.concat(), "{g}") }
             sp.puntos = vec![[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0]];
             sp.uv = sp.puntos.iter().map(|p| esquina(p[0], p[1])).collect();
+            if g == 4 || g == 5 {
+                // Sin malla, el sentido lo da el sitio del pivote; si está en el centro, nada lo confirma.
+                let sin = Sprite { ancho: 3.0, alto: 2.0, pivote: [0.0, 0.0], ..Default::default() };
+                let q = esquina(0.0, 0.0).map(|x| x * 8.0);
+                let lejos = Sprite { pivote: [-6.0, 0.0], ..sin.clone() };
+                let q6 = esquina(-6.0, 0.0).map(|x| x * 8.0);
+                for (s2, q) in [(&sin, q), (&lejos, q6)] {
+                    let o = recortar(s2, &Trozo { pivote: Some(q), ..trozo(4, r, false) }, &a).unwrap();
+                    assert_eq!((o.rgba, o.dudosa), (s.concat(), false), "{g} por el pivote");
+                }
+                let centro = Sprite { pivote: [1.5, 1.0], ..sin };
+                assert!(recortar(&centro, &Trozo { pivote: Some([2.0, 4.5]), ..trozo(4, r, false) }, &a).unwrap().dudosa);
+                assert!(recortar(&centro, &trozo(4, r, false), &a).unwrap().dudosa);
+            }
             // Un trozo de 3×2 dicho como 2×3 no cabe; los demás se corrigen con cualquier ajuste.
             assert_eq!(recortar(&sp, &trozo(0, r, false), &a).unwrap().rgba, s.concat(), "{g} por la malla");
         }

@@ -412,3 +412,103 @@ i32 m_UsageMode 2020.2..
 bool m_IsReadable| 5.4..
 bytes image~data|
 StreamingInfo m_StreamData 5.6..
+
+estructura StaticBatchInfo
+u16 firstSubMesh
+u16 subMeshCount
+clase 23 MeshRenderer
+PPtr<GameObject> m_GameObject
+bool m_Enabled| ..5.4
+bool m_Enabled 5.4..
+u8 m_CastShadows
+bool m_ReceiveShadows| ..5.4
+u8 m_ReceiveShadows 5.4..
+u8 m_DynamicOccludee 2017.2..
+u8 m_StaticShadowCaster 2021.1..
+u8 m_MotionVectors 5.4..
+u8 m_LightProbeUsage 5.4..
+u8 m_ReflectionProbeUsage| 5.4..2019.3
+u8 m_ReflectionProbeUsage 2019.3..
+u8 m_RayTracingMode| 2019.3..2020.1
+u8 m_RayTracingMode 2020.1..
+u8 m_RayTraceProcedural| 2020.1..2023.2
+u8 m_RayTraceProcedural 2023.2..
+u8 m_RayTracingAccelStructBuildFlagsOverride 2023.2..
+u8 m_RayTracingAccelStructBuildFlags| 2023.2..2023.3
+u8 m_RayTracingAccelStructBuildFlags 2023.3..
+u8 m_SmallMeshCulling| 2023.3..
+i16 m_ForceMeshLod| 6000.2..
+f32 m_MeshLodSelectionBias 6000.2..
+u32 m_RenderingLayerMask 2018.1..
+i32 m_RendererPriority 2018.3..
+u16 m_LightmapIndex
+u16 m_LightmapIndexDynamic
+Vector4f m_LightmapTilingOffset
+Vector4f m_LightmapTilingOffsetDynamic
+vector<PPtr<Material>> m_Materials ..2017.1
+vector<PPtr<Material>> m_Materials| 2017.1..
+vector<u32> m_SubsetIndices ..5.5
+StaticBatchInfo m_StaticBatchInfo 5.5..
+PPtr<Transform> m_StaticBatchRoot
+bool m_UseLightProbes| ..5.4
+i32 m_ReflectionProbeUsage ..5.4
+PPtr<Transform> m_ProbeAnchor
+PPtr<GameObject> m_LightProbeVolumeOverride| 5.4..
+i32 m_SortingLayerID
+i16 m_SortingLayer 5.6..
+i16 m_SortingOrder|
+i32 m_MaskInteraction| 6000.3..
+PPtr<Mesh> m_AdditionalVertexStreams
+PPtr<Mesh> m_EnlightenVertexStream 2020.1..
+clase 137 SkinnedMeshRenderer
+PPtr<GameObject> m_GameObject
+bool m_Enabled| ..5.4
+bool m_Enabled 5.4..
+u8 m_CastShadows
+bool m_ReceiveShadows| ..5.4
+u8 m_ReceiveShadows 5.4..
+u8 m_DynamicOccludee 2017.2..
+u8 m_StaticShadowCaster 2021.1..
+u8 m_MotionVectors 5.4..
+u8 m_LightProbeUsage 5.4..
+u8 m_ReflectionProbeUsage| 5.4..2019.3
+u8 m_ReflectionProbeUsage 2019.3..
+u8 m_RayTracingMode| 2019.3..2020.1
+u8 m_RayTracingMode 2020.1..
+u8 m_RayTraceProcedural| 2020.1..2023.2
+u8 m_RayTraceProcedural 2023.2..
+u8 m_RayTracingAccelStructBuildFlagsOverride 2023.2..
+u8 m_RayTracingAccelStructBuildFlags| 2023.2..2023.3
+u8 m_RayTracingAccelStructBuildFlags 2023.3..
+u8 m_SmallMeshCulling| 2023.3..
+i16 m_ForceMeshLod| 6000.2..
+f32 m_MeshLodSelectionBias 6000.2..
+u32 m_RenderingLayerMask 2018.1..
+i32 m_RendererPriority 2018.3..
+u16 m_LightmapIndex
+u16 m_LightmapIndexDynamic
+Vector4f m_LightmapTilingOffset
+Vector4f m_LightmapTilingOffsetDynamic
+vector<PPtr<Material>> m_Materials ..2017.1
+vector<PPtr<Material>> m_Materials| 2017.1..
+vector<u32> m_SubsetIndices ..5.5
+StaticBatchInfo m_StaticBatchInfo 5.5..
+PPtr<Transform> m_StaticBatchRoot
+bool m_UseLightProbes| ..5.4
+i32 m_ReflectionProbeUsage ..5.4
+PPtr<Transform> m_ProbeAnchor
+PPtr<GameObject> m_LightProbeVolumeOverride| 5.4..
+i32 m_SortingLayerID
+i16 m_SortingLayer 5.6..
+i16 m_SortingOrder|
+i32 m_MaskInteraction| 6000.3..
+i32 m_Quality
+bool m_UpdateWhenOffscreen| ..5.4
+bool m_UpdateWhenOffscreen 5.4..
+bool m_SkinnedMotionVectors| 5.4..
+PPtr<Mesh> m_Mesh
+vector<PPtr<Transform>> m_Bones|
+vector<f32> m_BlendShapeWeights|
+PPtr<Transform> m_RootBone
+AABB m_AABB
+bool m_DirtyAABB|

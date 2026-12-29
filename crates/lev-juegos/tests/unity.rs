@@ -85,6 +85,7 @@ fn atlas(v: &[(i64, i64, [f32; 4], [f32; 2], i64)]) -> Vec<u8> {
     o.b(b"").c(&[0]).a().0
 }
 /// Las capas de un cubo, una lista y un volumen con dos niveles salen cada una en su imagen, y en su orden.
+#[cfg(not(feature = "libre"))]
 #[test]
 fn texturas_de_varias_capas() {
     let cara = |k: usize| [k as u8, 0, 0, 255].repeat(4);
@@ -150,10 +151,23 @@ fn con_atlas() -> Vec<u8> {
     serie(&v, &[])
 }
 
+/// La edición libre no trae los campos de los atlas de esta versión: no los inventa, y lo dice. Los sprites sin huesos son
+/// iguales que en 2019.4.
+#[cfg(feature = "libre")]
+#[test]
+fn atlas_sin_describir() {
+    let (v, i) = abre(vec![("a.assets".into(), con_atlas())]);
+    assert!(dice(&i, "no puede leer 1 SpriteAtlas de esta versión de Unity; la normal sí") && dice(&i, "4 × Sprite: no está el atlas"), "{i:?}");
+    assert!(!v.iter().any(|x| x.ruta.contains("/Sprite") && x.ruta.ends_with(".png")));
+    assert!(texto(&v, "a.assets/Sprite/girado.json").contains("m_RD"));
+    assert_eq!(png(dato(&v, "a.assets/Texture2D/hoja.png")).0, 32);
+}
+#[cfg(not(feature = "libre"))]
 #[test]
 fn sprites_de_un_atlas() {
     let (v, i) = abre(vec![("J_Data/a.assets".into(), con_atlas())]);
-    assert_eq!(i, Informe::default());
+    // El girado no trae malla y su pivote está en el centro: no hay modo de saber hacia dónde se giró.
+    assert!(i.notas.len() == 1 && dice(&i, "1 × Sprite: en su atlas está girado un cuarto de vuelta"), "{i:?}");
     let p = |n: &str| png(dato(&v, &format!("J_Data/a.assets/Sprite/{n}.png")));
     // La hoja entera se sigue guardando.
     assert_eq!(png(dato(&v, "J_Data/a.assets/Texture2D/hoja.png")).0, 32);
@@ -225,6 +239,57 @@ fn mallas() {
     assert_eq!(cuerpo("b.assets/Mesh/cubo x.obj").join("\n"), vertices);
 }
 
+fn material(nombre: &str, textura: (i64, i64), escala: [f32; 2], color: [f32; 4]) -> Vec<u8> {
+    O::default().b(nombre.as_bytes()).r(0, 0).i(&[0, 0, 0]).c(&[0, 0]).a().i(&[-1, 0, 0])
+        .i(&[2]).b(b"_BumpMap").r(0, 77).f(&[1.0, 1.0, 0.0, 0.0]).b(b"_MainTex").r(textura.0, textura.1).f(&escala).f(&[0.0, 0.5])
+        .i(&[0, 0, 1]).b(b"_Color").f(&color).i(&[0]).0
+}
+fn dibuja(objeto: i64, materiales: &[(i64, i64)], lote: [u8; 4]) -> Vec<u8> {
+    let o = O::default().r(0, objeto).c(&[1; 10]).a().i(&[1, 0, 0]).f(&[0.0; 8]).i(&[materiales.len() as i64]);
+    materiales.iter().fold(o, |o, m| o.r(m.0, m.1)).c(&lote).r(0, 0).r(0, 0).r(0, 0).i(&[0, 0]).r(0, 0).r(0, 0).0
+}
+/// La escena dice qué material lleva cada parte de una malla de otro archivo, y la textura está en un tercero que va después.
+fn con_materiales() -> Vec<(String, Vec<u8>)> {
+    let filtro = |o: i64, m: (i64, i64)| O::default().r(0, o).r(m.0, m.1).0;
+    let v = vec![
+        (1, 33, filtro(101, (1, 1))), (2, 23, dibuja(101, &[(1, 10), (1, 11)], [0; 4])),
+        (3, 33, filtro(102, (1, 1))), (4, 23, dibuja(102, &[(1, 10), (1, 11)], [0; 4])),
+        (5, 33, filtro(103, (1, 1))), (6, 23, dibuja(103, &[(1, 12)], [0; 4])),
+        // En una malla juntada con otras, este objeto solo dibuja la segunda parte.
+        (7, 33, filtro(104, (1, 2))), (8, 23, dibuja(104, &[(1, 12)], [1, 0, 1, 0])),
+    ];
+    let m = vec![
+        (1, 43, malla(false)), (2, 43, malla(false)),
+        (10, 21, material("piedra gris", (1, 5), [2.0, 3.0], [1.0, 0.5, 0.25, 1.0])), (11, 21, material("agua", (2, 5), [1.0, 1.0], [1.0; 4])), (12, 21, material("oro", (0, 0), [1.0, 1.0], [2.0, 1.0, 0.0, 1.0])),
+    ];
+    vec![("level0".into(), serie(&v, &["m.assets"])), ("m.assets".into(), serie(&m, &["t.assets", "perdido.assets"])), ("t.assets".into(), serie(&[(5, 28, textura("roca 1", 2, 2, &hoja(2, 2), None))], &[]))]
+}
+#[test]
+fn materiales_de_las_mallas() {
+    let (v, i) = abre(con_materiales());
+    assert!(i.notas.len() == 2 && dice(&i, "level0/: 8 objetos de 2 clases") && dice(&i, "m.assets/: 1 × Mesh: se dibujan con varios materiales"), "{i:?}");
+    let a = texto(&v, "m.assets/Mesh/cubo x.obj");
+    assert!(a.starts_with("mtllib cubo_x_1.mtl\n") && a.contains("g cubo_x_0\nusemtl piedra_gris\n") && a.contains("g cubo_x_1\nusemtl agua\n"), "{a}");
+    let m = texto(&v, "m.assets/Mesh/cubo_x_1.mtl");
+    assert!(m.contains("también con: oro\n"), "{m}");
+    assert!(m.contains("newmtl piedra_gris\nKd 1 0.5 0.25\nmap_Kd -s 2 3 1 -o 0 0.5 0 ../../t.assets/Texture2D/roca 1.png\n"), "{m}");
+    assert!(m.contains("newmtl agua\nKd 1 1 1\n# su textura no se ha extraído: está en perdido.assets\n"), "{m}");
+    let b = v.iter().find(|x| x.ruta.starts_with("m.assets/Mesh/") && x.ruta.ends_with("_2.mtl")).unwrap();
+    assert_eq!(String::from_utf8_lossy(&b.datos), "# Materiales de Unity: solo el color y la textura principal\n\nnewmtl oro\nKd 1 1 0\n");
+    let b = v.iter().filter(|x| x.ruta.ends_with(".obj")).map(|x| String::from_utf8_lossy(&x.datos)).find(|t| t.contains("usemtl oro")).unwrap();
+    assert!(b.contains("g cubo_x_1\nusemtl oro\n") && b.matches("usemtl").count() == 1, "{b}");
+}
+/// De un archivo de recursos suelto, qué materiales llevan sus mallas lo dice la escena de al lado.
+#[test]
+fn materiales_de_un_suelto() {
+    let v = con_materiales();
+    let d: Vec<(&str, &[u8])> = v.iter().map(|x| (&*x.0, &x.1[..])).collect();
+    let (v, _) = suelto(carpeta("materiales", &d).join("m.assets"));
+    let m = texto(&v, "m.assets/Mesh/cubo_x_1.mtl");
+    assert!(m.contains("# su textura no se ha extraído: está en t.assets"), "{m}");
+    assert!(v.iter().all(|x| x.ruta.starts_with("m.assets/")));
+}
+
 fn carpeta(n: &str, v: &[(&str, &[u8])]) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{n}-{}", std::process::id()));
     for (r, b) in v {
@@ -241,6 +306,7 @@ fn suelto(r: PathBuf) -> (Vec<Extraido>, Informe) {
     (s, i)
 }
 /// Un archivo suelto usa los de al lado, pero solo entrega lo suyo, y dice qué le falta.
+#[cfg(not(feature = "libre"))]
 #[test]
 fn archivos_sueltos() {
     let d = Dibujo { nombre: "icono", clave: 1, tamano: [4.0, 4.0], textura: (1, 1), atlas: (0, 0), rect: [1.0, 1.0, 4.0, 4.0], desplazado: [0.0; 2], ajustes: 0, malla: &[] };
@@ -286,5 +352,9 @@ fn ejecutable_de_un_juego() {
 fn danados() {
     let d = Dibujo { nombre: "s", clave: 1, tamano: [16.0, 16.0], textura: (1, 1), atlas: (0, 0), rect: [0.0, 0.0, 8.0, 8.0], desplazado: [1.0; 2], ajustes: 1, malla: &[[0.0, 0.0], [16.0, 0.0], [0.0, 16.0]] };
     machaca(&[("a.assets", con_atlas()), ("m.assets", serie(&[(1, 43, malla(false)), (2, 43, malla(true))], &[]))], 3000);
+    let mut m = con_materiales();
+    let (escena, resto) = (m.remove(0), m);
+    machaca_con("level0", &escena.1, &resto, 1000);
+    machaca_con("m.assets", &resto[0].1, &[escena, resto[1].clone()], 1500);
     machaca_con("level0", &serie(&[(1, 213, sprite(&d))], &["t.assets"]), &[("t.assets".into(), serie(&[(1, 28, textura("t", 8, 8, &hoja(8, 8), None))], &[]))], 1500);
 }

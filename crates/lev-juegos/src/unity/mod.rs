@@ -5,6 +5,7 @@ pub mod clases;
 pub mod formas;
 pub mod il2cpp;
 pub mod malla;
+pub mod material;
 pub mod paquete;
 pub mod serie;
 pub mod sprites;
@@ -52,6 +53,36 @@ struct Nombres {
     atlas: HashMap<(Clave, String), (Clave, Clave, sprites::Trozo)>,
     /// Para los sprites que no dicen su atlas.
     sueltos: HashMap<String, Clave>,
+    /// Con las referencias a texturas ya resueltas.
+    materiales: HashMap<Clave, material::Material>,
+    texturas: HashMap<Clave, Clave>,
+    /// Qué materiales lleva cada malla.
+    aspectos: HashMap<Clave, material::Aspecto>,
+}
+/// Lo que se sabe de un objeto que relaciona mallas y materiales.
+enum Enlace {
+    Material(material::Material),
+    /// Objeto de la escena que lo dibuja y malla.
+    Filtro(Clave, Clave),
+    Dibuja(Clave, material::Uso),
+    /// Con huesos, la malla la cita el propio objeto que dibuja.
+    Entero(Clave, material::Uso),
+}
+fn enlace(l: &Lista, a: &str, o: &Objeto) -> Option<Enlace> {
+    let clave = |v: &serde_json::Value| destino(l.s, a, clases::referencia_de(v)).filter(|c| c.1 != 0);
+    if o.clase == 33 {
+        // Dos referencias, en todas las versiones.
+        let mut x = l.lector(o);
+        let mut r = || Some(Ref { archivo: x.i32().ok()?, id: x.i64().ok()? });
+        let (objeto, malla) = (r()?, r()?);
+        return Some(Enlace::Filtro(destino(l.s, a, objeto)?, destino(l.s, a, malla).filter(|c| c.1 != 0)?));
+    }
+    let (v, crudos) = l.con_arbol(o)?.ok()?;
+    Some(match o.clase {
+        21 => Enlace::Material(material::leer(&Campos { v: &v, crudos: &crudos })),
+        23 => Enlace::Dibuja(clave(&v["m_GameObject"])?, material::uso(&v, &clave)),
+        _ => Enlace::Entero(clave(&v["m_Mesh"])?, material::uso(&v, &clave)),
+    })
 }
 /// Un archivo de objetos abierto.
 struct Abierta {
@@ -63,7 +94,13 @@ struct Abierta {
 impl Abierta {
     fn nueva(b: Arc<Vec<u8>>) -> Res<Self> {
         let s = serie::abrir(&b)?;
-        let formas = formas::de(formas::revision(&s.version));
+        let v = formas::revision(&s.version);
+        #[cfg(not(feature = "libre"))]
+        let formas = formas::de(v);
+        #[cfg(feature = "libre")]
+        let formas = formas::propias(v, &|k, a| s.objetos.iter().filter(|o| o.clase == k).take(256).all(|o| {
+            arbol::Lectura::nueva(a, o.datos.len()).objeto(&mut Lector::nuevo(&b[o.datos.clone()], s.grande)).is_ok()
+        }));
         Ok(Abierta { b, s, formas })
     }
     fn lista(&self) -> Lista<'_, '_> {
@@ -100,12 +137,16 @@ impl<'a> Lista<'a, '_> {
     fn lector(&self, o: &Objeto) -> Lector<'a> {
         Lector::nuevo(&self.b[o.datos.clone()], self.s.grande)
     }
+    /// El tipo del objeto, si el archivo trae sus campos.
+    fn descrito(&self, o: &Objeto) -> Option<&serie::Tipo> {
+        self.s.tipos.get(o.tipo).filter(|t| !t.arbol.is_empty())
+    }
     fn con_arbol(&self, o: &Objeto) -> Option<Res<Leido<'a>>> {
         let leer = |a| {
             let mut x = arbol::Lectura::nueva(a, o.datos.len());
             x.objeto(&mut self.lector(o)).map(|v| (v, x.crudos))
         };
-        match self.s.tipos.get(o.tipo).filter(|t| !t.arbol.is_empty()) {
+        match self.descrito(o) {
             Some(t) => Some(leer(&t.arbol)),
             // Si la descripción propia no cuadra, es como no tenerla.
             None => self.formas.get(&o.clase).and_then(|a| leer(a).ok()).map(Ok),
@@ -130,6 +171,7 @@ impl<'a> Lista<'a, '_> {
 /// Extrae todos los objetos de un grupo.
 pub fn grupo(g: &Grupo, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
     let mut n = Nombres::default();
+    let (mut filtros, mut dibujan, mut usos) = (vec![], HashMap::new(), HashMap::<Clave, HashMap<material::Uso, usize>>::new());
     for a in g.series.iter().chain(&g.vecinos) {
         n.archivos.entry(hoja(a).to_lowercase()).or_insert_with(|| a.clone());
         let Some(x) = (g.leer)(a).and_then(|b| Abierta::nueva(b).ok()) else { continue };
@@ -149,17 +191,51 @@ pub fn grupo(g: &Grupo, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
                 _ => {}
             }
         }
+        let v: Vec<(i64, Enlace)> = s.objetos.par_iter().filter(|o| matches!(o.clase, 21 | 23 | 33 | 137)).filter_map(|o| {
+            Some((o.id, protegido(|| Ok(enlace(&l, a, o))).ok()??))
+        }).collect();
+        for (id, e) in v {
+            match e {
+                Enlace::Material(m) => {
+                    let este = (hoja(a).to_lowercase(), id);
+                    if let Some(t) = destino(s, a, m.textura).filter(|t| t.1 != 0) { n.texturas.insert(este.clone(), t); }
+                    n.materiales.insert(este, m);
+                }
+                Enlace::Filtro(o, m) => filtros.push((o, m)),
+                Enlace::Dibuja(o, u) => _ = dibujan.insert(o, u),
+                Enlace::Entero(m, u) => *usos.entry(m).or_default().entry(u).or_default() += 1,
+            }
+        }
     }
+    for (o, m) in filtros {
+        if let Some(u) = dibujan.remove(&o) { *usos.entry(m).or_default().entry(u).or_default() += 1; }
+    }
+    n.aspectos = usos.into_iter().map(|(m, u)| (m, material::aspecto(&u, &n.materiales))).filter(|x| x.1.partes.iter().any(Option::is_some)).collect();
+    let mut hojas = Hojas::default();
     let cerca = Cerca::default();
     for a in &g.series {
         let Some(b) = (g.leer)(a) else {
             inf.nota(format!("{}{a}: no se pudo leer", g.base));
             continue;
         };
-        if let Err(e) = una(g, a, b, &n, &cerca, inf, salida) {
+        if let Err(e) = una(g, a, b, &n, &cerca, &mut hojas, inf, salida) {
             inf.nota(format!("{}{a}: {e}", g.base));
         }
     }
+    // Al final, porque la textura de un material puede estar en un archivo posterior.
+    for (ruta, malla) in &hojas.mtl {
+        let imagen = |c: &Clave, _| {
+            let t = n.texturas.get(c).ok_or("no se sabe en qué archivo está")?;
+            hojas.png.get(t).cloned().ok_or_else(|| format!("está en {}", t.0))
+        };
+        salida(Extraido { ruta: ruta.clone(), datos: material::mtl(ruta, &n.aspectos[malla], &n.materiales, &imagen).into_bytes() });
+    }
+}
+/// Lo escrito que hace falta para los `.mtl`: el PNG de cada textura, y la ruta y la malla de cada uno.
+#[derive(Default)]
+struct Hojas {
+    png: HashMap<Clave, String>,
+    mtl: Vec<(String, Clave)>,
 }
 struct Hecho {
     linea: String,
@@ -179,7 +255,7 @@ struct Pieza {
     sprite: sprites::Sprite,
     tronco: String,
 }
-fn una(g: &Grupo, a: &str, b: Arc<Vec<u8>>, n: &Nombres, cerca: &Cerca, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) -> Res<()> {
+fn una(g: &Grupo, a: &str, b: Arc<Vec<u8>>, n: &Nombres, cerca: &Cerca, hojas: &mut Hojas, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) -> Res<()> {
     let abierta = Arc::new(Abierta::nueva(b)?);
     cerca.0.lock().unwrap_or_else(|e| e.into_inner()).push((a.into(), abierta.clone()));
     let (l, s) = (abierta.lista(), &abierta.s);
@@ -187,6 +263,7 @@ fn una(g: &Grupo, a: &str, b: Arc<Vec<u8>>, n: &Nombres, cerca: &Cerca, inf: &mu
     // Cada fila del catálogo, y aparte el archivo, que en los sprites se sabe al final.
     let mut filas: Vec<(String, String)> = vec![];
     let mut piezas = vec![];
+    let mut varios = 0;
     let mut usados = HashSet::new();
     let mut fallos: BTreeMap<(String, String), usize> = BTreeMap::new();
     for tanda in s.objetos.chunks(256) {
@@ -206,8 +283,19 @@ fn una(g: &Grupo, a: &str, b: Arc<Vec<u8>>, n: &Nombres, cerca: &Cerca, inf: &mu
                     Err(e) => *fallos.entry(("Sprite".into(), e)).or_default() += 1,
                 }
             }
-            for (ext, datos) in h.archivos {
+            let este = (hoja(a).to_lowercase(), o.id);
+            for (ext, mut datos) in h.archivos {
                 let r = libre(&ext) + &ext;
+                if o.clase == 28 && ext == ".png" { hojas.png.insert(este.clone(), r.clone()); }
+                if o.clase == 43 && ext == ".obj" && let Some(x) = n.aspectos.get(&este) {
+                    // Muchos programas no admiten espacios en el nombre del .mtl; con el número no coincide con el de otra malla.
+                    let t = hoja(&r).trim_end_matches(".obj");
+                    let m = if t.contains(char::is_whitespace) { format!("{}_{}.mtl", t.replace(char::is_whitespace, "_"), o.id) } else { format!("{t}.mtl") };
+                    let c = r.strip_suffix(hoja(&r)).unwrap_or_default();
+                    datos.splice(0..0, format!("mtllib {m}\n").into_bytes());
+                    hojas.mtl.push((format!("{c}{m}"), este.clone()));
+                    varios += !x.otros.is_empty() as usize;
+                }
                 if destino.is_empty() {
                     destino.clone_from(&r);
                 }
@@ -226,7 +314,12 @@ fn una(g: &Grupo, a: &str, b: Arc<Vec<u8>>, n: &Nombres, cerca: &Cerca, inf: &mu
     filas.iter().for_each(|(l, d)| catalogo += &format!("{l}{}\n", csv(d.strip_prefix(&base).unwrap_or_default())));
     let (sin, resto): (Vec<_>, Vec<_>) = fallos.into_iter().partition(|f| f.0.1 == SIN_CAMPOS);
     if !sin.is_empty() {
-        inf.nota(format!("{base}: {} objetos de {} clases sin descripción de campos: solo en el catálogo", sin.iter().map(|x| x.1).sum::<usize>(), sin.len()));
+        let v: Vec<String> = sin.iter().filter(|x| formas::DE_LA_NORMAL.contains(&&*x.0.0)).map(|x| format!("{} {}", x.1, x.0.0)).collect();
+        let falta = if cfg!(feature = "libre") && !v.is_empty() { format!(". De ellos, la edición libre de Leviathan no puede leer {} de esta versión de Unity; la normal sí", v.join(", ")) } else { String::new() };
+        inf.nota(format!("{base}: {} objetos de {} clases sin descripción de campos: solo en el catálogo{falta}", sin.iter().map(|x| x.1).sum::<usize>(), sin.len()));
+    }
+    if varios > 0 {
+        inf.nota(format!("{base}: {varios} × Mesh: se dibujan con varios materiales; el .mtl lleva el más frecuente y nombra los otros"));
     }
     for ((c, e), k) in resto {
         inf.nota(format!("{base}: {k} × {c}: {e}"));
@@ -255,7 +348,7 @@ fn imagen(g: &Grupo, n: &Nombres, cerca: &Cerca, c: &Clave) -> Res<sprites::Imag
         let leido = l.con_arbol(o).transpose()?;
         let t = match &leido { Some((v, crudos)) => Campos { v, crudos }.textura()?, None => clases::textura(l.lector(o), l.v, l.s.version.contains('c'))? };
         if l.s.plataforma == 11 { return Err("textura de Xbox 360: orden de bytes propio, sin conversión".into()) }
-        Ok(sprites::Imagen { ancho: t.ancho, alto: t.alto, rgba: clases::decodificar(&t, &traer(g, &t.datos)?)? })
+        Ok(sprites::Imagen { ancho: t.ancho, alto: t.alto, rgba: clases::decodificar(&t, &traer(g, &t.datos)?)?, dudosa: false })
     })
 }
 /// Recorta los sprites hoja a hoja: cada textura se descomprime una vez.
@@ -266,16 +359,17 @@ fn recortes(g: &Grupo, n: &Nombres, cerca: &Cerca, piezas: Vec<Pieza>, filas: &m
     let hojas: Vec<_> = hojas.into_iter().collect();
     // Pocas hojas a la vez: una de 8192×8192 ocupa 256 MB.
     for tanda in hojas.chunks(4) {
-        let v: Vec<Vec<Res<Vec<u8>>>> = tanda.par_iter().map(|((c, f), ps)| {
+        let v: Vec<Vec<Res<(Vec<u8>, bool)>>> = tanda.par_iter().map(|((c, f), ps)| {
             let h = imagen(g, n, cerca, c).and_then(|h| Ok(match f { Some(f) => h.con_alfa(&imagen(g, n, cerca, f)?), None => h }));
             ps.par_iter().map(|p| {
                 let h = h.as_ref().map_err(Clone::clone)?;
-                protegido(|| sprites::recortar(&p.sprite, &p.trozo, h).and_then(|i| png(i.ancho, i.alto, &i.rgba)))
+                protegido(|| sprites::recortar(&p.sprite, &p.trozo, h).and_then(|i| Ok((png(i.ancho, i.alto, &i.rgba)?, i.dudosa))))
             }).collect()
         }).collect();
         for (p, r) in tanda.iter().flat_map(|x| &x.1).zip(v.into_iter().flatten()) {
             match r {
-                Ok(datos) => {
+                Ok((datos, dudosa)) => {
+                    if dudosa { *fallos.entry("en su atlas está girado un cuarto de vuelta, y nada confirma en qué sentido: puede salir cabeza abajo".into()).or_default() += 1 }
                     let ruta = format!("{}.png", p.tronco);
                     filas[p.fila].1.clone_from(&ruta);
                     salida(Extraido { ruta, datos });
@@ -296,9 +390,11 @@ fn objeto(g: &Grupo, a: &str, l: &Lista, o: &Objeto, n: &Nombres) -> Hecho {
     let clase = clases::nombre_clase(o.clase);
     let ruta = n.rutas.get(&(hoja(a).to_lowercase(), o.id)).cloned().unwrap_or_default();
     let mut h = Hecho { linea: String::new(), archivos: vec![], nombre: String::new(), carpeta: nombre_seguro(&clase), nota: None, sprite: None };
-    let leido = l.con_arbol(o);
+    // Los que solo relacionan mallas y materiales ya se han usado: son miles y no dicen nada más.
+    let leido = if matches!(o.clase, 23 | 137) && l.descrito(o).is_none() { None } else { l.con_arbol(o) };
     let mut nombre = String::new();
-    let r = protegido(|| contenido(g, l, o, &leido, &ruta, &mut nombre, &mut h.archivos));
+    let aspecto = n.aspectos.get(&(hoja(a).to_lowercase(), o.id));
+    let r = protegido(|| contenido(g, l, o, &leido, &ruta, aspecto, &mut nombre, &mut h.archivos));
     if let Err(e) = r {
         h.nota = Some((clase.clone(), e));
     }
@@ -364,7 +460,7 @@ fn volcar(mut v: serde_json::Value, crudos: &[&[u8]], aparte: bool, archivos: &m
     archivos.push((".json".into(), serde_json::to_vec_pretty(&v).unwrap_or_default()));
     archivos.extend(sueltos);
 }
-fn contenido(g: &Grupo, l: &Lista, o: &Objeto, leido: &Option<Res<Leido>>, ruta: &str, nombre: &mut String, archivos: &mut Vec<(String, Vec<u8>)>) -> Res<()> {
+fn contenido(g: &Grupo, l: &Lista, o: &Objeto, leido: &Option<Res<Leido>>, ruta: &str, aspecto: Option<&material::Aspecto>, nombre: &mut String, archivos: &mut Vec<(String, Vec<u8>)>) -> Res<()> {
     let campos = match leido {
         Some(Ok((v, crudos))) => Some(Campos { v, crudos }),
         Some(Err(_)) => return Ok(()),
@@ -426,7 +522,8 @@ fn contenido(g: &Grupo, l: &Lista, o: &Objeto, leido: &Option<Res<Leido>>, ruta:
             let c = campos.as_ref().ok_or(SIN_CAMPOS)?;
             *nombre = c.txt("m_Name");
             let fuera = c.aparte().map(|d| traer(&d)).transpose()?;
-            if let Some(t) = malla::obj(c, fuera.as_deref(), formas::revision(&l.s.version), l.s.grande)? {
+            let m: Vec<Option<&str>> = aspecto.map_or(vec![], |x| x.partes.iter().map(|p| p.as_ref().map(|p| &p.1[..])).collect());
+            if let Some(t) = malla::obj(c, fuera.as_deref(), formas::revision(&l.s.version), l.s.grande, &m)? {
                 archivos.push((".obj".into(), t.into_bytes()));
             }
         }
@@ -505,6 +602,8 @@ fn citados(a: &dyn Arbol, series: &[String], inf: &mut Informe) -> Vec<String> {
     let externos = |r: &str| a.leer(r).and_then(|b| serie::abrir(&b).ok()).map_or(vec![], |s| s.externos);
     let mut cola: Vec<String> = ["globalgamemanagers", "maindata"].iter().filter_map(|n| hay.get(*n)).map(|r| r.to_string()).collect();
     let mut faltan = vec![];
+    // Qué material lleva cada malla lo dicen las escenas, que citan a los recursos y no al revés.
+    let escenas: Vec<String> = a.vecinos().iter().filter(|r| r.strip_prefix("level").is_some_and(|n| n.bytes().all(|c| c.is_ascii_digit()))).take(MAX_CITADOS / 2).cloned().collect();
     for r in series {
         for e in externos(r) {
             let h = hoja(&e).to_lowercase();
@@ -519,6 +618,7 @@ fn citados(a: &dyn Arbol, series: &[String], inf: &mut Informe) -> Vec<String> {
     if !faltan.is_empty() {
         inf.nota(format!("faltan archivos que cita y que deberían estar en su misma carpeta: {}", faltan.join(", ")));
     }
+    cola.extend(escenas);
     let mut o: Vec<String> = vec![];
     while !cola.is_empty() && o.len() < MAX_CITADOS {
         let r = cola.remove(0);

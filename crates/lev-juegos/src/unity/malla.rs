@@ -209,7 +209,7 @@ pub fn ancho(v: &Value) -> usize {
 }
 
 /// La malla en OBJ. Unity usa ejes de mano izquierda y OBJ, de mano derecha: se cambia el signo de X y el sentido de las caras.
-pub fn obj(c: &Campos, fuera: Option<&[u8]>, v: Revision, grande: bool) -> Res<Option<String>> {
+pub fn obj(c: &Campos, fuera: Option<&[u8]>, v: Revision, grande: bool, materiales: &[Option<&str>]) -> Res<Option<String>> {
     let mut o = vertices(c, &c.v["m_VertexData"], fuera, v, grande)?;
     let triangulos = comprimidos(c, &mut o)?;
     let a = ancho(c.v);
@@ -236,6 +236,7 @@ pub fn obj(c: &Campos, fuera: Option<&[u8]>, v: Revision, grande: bool) -> Res<O
     if con_n { for q in o.normales.as_chunks::<3>().0.iter().take(o.n) { let _ = writeln!(s, "vn {} {} {}", f(-q[0]), f(q[1]), f(q[2])); } }
     for (k, caras) in p.iter().enumerate() {
         let _ = writeln!(s, "g {nombre}_{k}");
+        if let Some(Some(m)) = materiales.get(k) { let _ = writeln!(s, "usemtl {m}"); }
         for c in caras {
             s.push_str(match c.len() { 1 => "p", 2 => "l", _ => "f" });
             for i in c.iter().rev() {
