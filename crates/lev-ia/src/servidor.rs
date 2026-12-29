@@ -161,6 +161,8 @@ impl Servidor {
         c.env("LLAMA_API_KEY", &clave).arg("--model").arg(modelo)
             .args(["--host", "127.0.0.1", "--port", &puerto.to_string(), "--ctx-size", &CONTEXTO.to_string(), "--parallel", "1", "--jinja", "--no-webui", "--offline", "--cache-ram", "0", "--sleep-idle-seconds", &SIN_USO.to_string()]);
         // Pone en la tarjeta lo que quepa dejando el margen, y el resto en el procesador.
+        // Lee por tandas y solo dice cómo va al acabar cada una: con las de siempre, de 2048, puede callar varios minutos.
+        if v.lento { c.args(["--batch-size", "512"]); }
         if cpu || v.donde == "procesador" { c.args(["--device", "none"]); } else { c.args(["--fit", "on", "--fit-target", &(MARGEN + SIN_CONTAR).to_string()]); }
         let mut h = Hijo(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().with_context(no)?);
         let quejas = Arc::new(Mutex::new(String::new()));
