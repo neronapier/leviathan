@@ -28,16 +28,22 @@ __attribute__((constructor(101))) static void injerta(void)
         uint64_t de = strtoull(l, &q, 16), a = strtoull(q + 1, &q, 16);
         l = *q ? q + 1 : q;
         uint8_t *t = p;
-        /* lock inc qword [CUENTA]; jmp a */
-        memcpy(p, "\xf0\x48\xff\x04\x25\x00\x00\x00\x1e\xe9", 10);
-        int32_t r = (int32_t)(a - (uint64_t)(p + 14));
-        memcpy(p + 10, &r, 4);
+        /* lock inc [CUENTA]; jmp a */
+#ifdef __i386__
+        enum { N = 8 };
+        memcpy(p, "\xf0\xff\x05\x00\x00\x00\x1e\xe9", N);
+#else
+        enum { N = 10 };
+        memcpy(p, "\xf0\x48\xff\x04\x25\x00\x00\x00\x1e\xe9", N);
+#endif
+        int32_t r = (int32_t)(a - (uintptr_t)(p + N + 4));
+        memcpy(p + N, &r, 4);
         p += 16;
-        uint64_t pag = de & ~4095ul;
+        uintptr_t pag = de & ~4095ul;
         if (mprotect((void *)pag, 8192, PROT_READ | PROT_WRITE | PROT_EXEC) && mprotect((void *)pag, 4096, PROT_READ | PROT_WRITE | PROT_EXEC)) _exit(97);
-        r = (int32_t)((uint64_t)t - (de + 5));
-        *(uint8_t *)de = 0xe9;
-        memcpy((void *)(de + 1), &r, 4);
+        r = (int32_t)((uintptr_t)t - (de + 5));
+        *(uint8_t *)(uintptr_t)de = 0xe9;
+        memcpy((void *)(uintptr_t)(de + 1), &r, 4);
     }
     unsetenv("LEV_INJ"), unsetenv("LEV_INJ_F"), unsetenv("LEV_INJ_C");
 }
