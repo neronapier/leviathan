@@ -145,8 +145,9 @@ pub fn detectar(a: &dyn Arbol) -> Vec<Deteccion> {
             }
         } else if c.starts_with(&[0xc1, 0x83, 0x2a, 0x9e]) {
             firme(&mut p, Unreal, "paquete de Unreal");
-            let v = u32::from_le_bytes([c[4], c[5], c[6], c[7]]) as i32;
-            p.entry(Unreal).or_default().version(if v <= -8 { "5" } else { "4" });
+            if let Ok(v) = le32(&c, 4) {
+                p.entry(Unreal).or_default().version(if v as i32 <= -8 { "5" } else { "4" });
+            }
         }
         // GameMaker.
         if gamemaker::es(&c) && let Ok(x) = gamemaker::general(a, r) {
