@@ -449,6 +449,14 @@ impl Convenio {
             _ => self.seg,
         }
     }
+    /// El registro del segundo real que se devuelve, si no hace a la vez de segundo entero.
+    pub fn segundo_real(&self) -> Option<Reg> {
+        Some(self.segundo(Ret::ParFlot)).filter(|r| *r != self.seg && self.go.is_none())
+    }
+    /// El del tercero, donde una estructura de tres o cuatro reales también vuelve en registros.
+    pub fn tercero_real(&self) -> Option<Reg> {
+        self.flotantes.get(2).copied().filter(|_| self.go.is_none() && matches!(self.arq, Arq::Arm64 | Arq::Sparc(crate::sparc::Modo { x64: true, .. })))
+    }
     /// Dónde puede haber ya parámetros en la pila. En ELFv2 una función local puede recibirlos en la zona que el convenio
     /// guarda para los registros: LLVM no la reserva si no hace falta.
     pub fn pila_local(&self) -> i64 {

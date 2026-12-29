@@ -481,3 +481,28 @@ fn las_dos_mitades_de_un_real_en_sparc() {
     let (f, c) = texto(&p, 1);
     assert!(!f.dudas.contains(RETORNO_DUDOSO), "{:?}\n{c}", f.dudas);
 }
+/// Lo que se pone en el segundo registro real y no lee nadie es para devolverlo, aunque no se vea ninguna llamada.
+#[test]
+fn dos_reales_puestos_a_proposito() {
+    let una = |c: &[u32]| {
+        let p = palabras(&[&c.iter().map(|x| x.swap_bytes()).collect::<Vec<_>>()], Some(0), &SPARC64);
+        let (f, c) = texto(&p, 0);
+        (f.ret, f.dudas, c)
+    };
+    const VUELVE: u32 = 0x81c3e008;
+    // %f0 = [%o0]; %f2 = [%o0 + 8].
+    let (r, _, c) = una(&[0xc11a2000, VUELVE, 0xc51a2008]);
+    assert_eq!(r, Ret::ParFlot, "{c}");
+    // `conj`: el primero vuelve como llegó y el segundo, con el signo cambiado.
+    let (r, _, c) = una(&[VUELVE, 0x85a000c2]);
+    assert_eq!(r, Ret::ParFlot, "{c}");
+    // Una carga adelantada a un salto: %f0 += %f0; if (%o0) %f0 += [%o1].
+    let (r, d, c) = una(&[0x81a00840, 0x02ca0003, 0xc51a6000, 0x81a00842, VUELVE, 0x01000000]);
+    assert!(r == Ret::Flotante(64) && !d.iter().any(|x| x.contains("reales")), "{d:?}\n{c}");
+    // Una suma que solo está por sus excepciones: if (%o0) %f2 = %f0 + %f0; return %f0 + %f0.
+    let (r, d, c) = una(&[0x02ca0003, 0x01000000, 0x85a00840, VUELVE, 0x81a00840]);
+    assert!(r == Ret::Flotante(64) && !d.iter().any(|x| x.contains("reales")), "{d:?}\n{c}");
+    // Con un tercero en %f4 la firma se queda corta, y se dice.
+    let (_, d, c) = una(&[0xc11a2000, 0xc51a2008, VUELVE, 0xc91a2010]);
+    assert!(d.iter().any(|x| x.contains("tres reales")), "{d:?}\n{c}");
+}
