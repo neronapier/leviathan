@@ -2,6 +2,7 @@
 
 mod comun;
 use comun::compilar;
+use std::process::Command;
 use lev_binario::depuracion::{Tipo, Ubicacion};
 use lev_binario::prototipos::{ClaseTipo, Plataforma, buscar, cuantas, no_retorna};
 use lev_binario::*;
@@ -69,6 +70,23 @@ fn importaciones() {
     let Some(b) = compilar("importaciones", "pe.exe", "x86_64-w64-mingw32-gcc", &["-O2"]) else { return };
     let b = cargar(&b).unwrap();
     assert!(b.importaciones.iter().any(|i| i.nombre == "GetLastError" && i.biblioteca.eq_ignore_ascii_case("kernel32.dll") && i.ranura.is_some()));
+}
+
+/// En un programa estático `strlen` se elige al cargar: la ranura no lleva a quien elige, sino a una `strlen`.
+#[test]
+fn las_que_se_eligen_al_cargar_son_importaciones() {
+    for (n, op) in [("estatico", &["-static"][..]), ("propia", &["-DPROPIA"])] {
+        let fuente = "#include <string.h>\n#include <stdio.h>\nstatic int una(int x) { return x + 1; }\nstatic int (*elige(void))(int) { return una; }\nint suma(int) __attribute__((ifunc(\"elige\")));\nint main(int n, char **v) { printf(\"%zu\", strlen(v[0])); return suma(n); }\n";
+        let d = comun::carpeta("elegidas");
+        let (c, p) = (d.join(format!("{n}.c")), d.join(n));
+        std::fs::write(&c, fuente).unwrap();
+        if !Command::new("gcc").args(op).args(["-O1", "-o"]).arg(&p).arg(&c).status().is_ok_and(|s| s.success()) { eprintln!("{n}: no se puede compilar aquí"); continue }
+        let b = cargar(&std::fs::read(&p).unwrap()).unwrap();
+        for f in if n == "estatico" { &["strlen", "suma"][..] } else { &["suma"] } {
+            let i = b.importaciones.iter().find(|i| i.nombre == *f).unwrap_or_else(|| panic!("{n}: falta {f}"));
+            assert!(i.trampolin.is_some() && b.leer(i.ranura.unwrap()) == Some([0u8; 8]), "{n}: {f}");
+        }
+    }
 }
 
 #[test]
@@ -165,6 +183,8 @@ fn prototipos() {
     let f = buscar("CreateFileW", Plataforma::Windows).unwrap();
     assert_eq!((f.biblioteca, f.parametros.len(), f.parametros[0].1.texto, f.parametros[1].1.clase), (kernel32, 7, "LPCWSTR", ClaseTipo::Entero(32, false)));
     assert_eq!(buscar("strtol", Plataforma::Posix).unwrap().retorno.clase, ClaseTipo::Palabra(true));
+    // `off64_t` tiene 64 bits aunque el programa sea de 32.
+    assert_eq!(buscar("fseeko64", Plataforma::Posix).unwrap().parametros[1].1.clase, ClaseTipo::Entero(64, true));
     assert_eq!(buscar("strtol", Plataforma::Windows).unwrap().retorno.clase, ClaseTipo::Entero(32, true));
     assert_eq!(buscar("sin", Plataforma::Posix).unwrap().retorno.clase, ClaseTipo::Flotante(64));
     for n in ["exit", "abort", "_exit", "longjmp", "__stack_chk_fail", "__cxa_throw", "_Unwind_Resume", "pthread_exit", "__assert_fail"] {

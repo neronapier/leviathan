@@ -228,11 +228,15 @@ pub struct Blq {
     sal: Vec<(u32, Id)>,
     tras: [Tras; 2],
     /// Lo que hace con los registros de retorno, entero y real: `ESCRITO`, `LEIDO` después de escribirlo o sin escribirlo.
-    toca: [u8; 2],
+    toca: [u8; 3],
     /// Lo mismo con el segundo registro real y el tercero.
     otros: [u8; 2],
     /// Cuál de los dos se escribió el último: 1, el entero; 2, el real; 0, ninguno desde la última llamada.
     ultimo: u8,
+    /// Si lo último que se escribió en el de los enteros, y en el segundo, lo puso ahí una instrucción que no hace nada más (`a_proposito`).
+    puesto: [bool; 2],
+    /// Si lee el de los enteros, y el segundo, antes de escribirlo.
+    antes: [bool; 2],
 }
 #[derive(Clone, Debug)]
 pub struct Phi {
@@ -332,12 +336,16 @@ pub struct Func {
     entran: Option<(u8, u8)>,
     /// Go: llama con la pila en otro sitio.
     otra_pila: bool,
+    /// Resta de la pila algo que no es una constante.
+    baja_variable: bool,
     /// Dudas que impiden certificar la función.
     pub dudas: BTreeSet<String>,
     /// Dónde se dejan en la pila los argumentos que la función llamada recibe y su firma no dice: siguen en memoria.
     salientes: BTreeSet<i64>,
     /// Lo mismo donde no se ve escribir nada: puede que se copien de golpe, y entonces se toma esa dirección.
     copiados: BTreeSet<i64>,
+    /// x86 de 32 bits: el primer sitio de la zona de argumentos cuya dirección se toma. Desde ahí no se sabe cuántos hay.
+    zona_desde: Option<i64>,
 }
 
 pub fn sucesores(f: &FinB) -> Vec<usize> {
@@ -400,6 +408,7 @@ pub const PUESTOS: u64 = 1 << 63;
 /// `Entorno::firma` de una función con este bit puesto solo existe si toma la dirección de sus argumentos de la pila: su
 /// firma no los dice todos, y a quien la llama se le pierden.
 pub const ZONA: u64 = 1 << 62;
+const PILA_VARIABLE: &str = "reserva en la pila un tamaño que se decide en ejecución, y el C no lo reserva";
 /// Duda de quien llama a una de ellas.
 const PIERDE_ARGUMENTOS: &str = "llama a una función que recibe en la pila más argumentos de los que se han recuperado";
 const TOMA_ZONA: &str = "la función toma la dirección de su zona de argumentos";
@@ -812,7 +821,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         idx.insert(*d, k);
     }
     let mut f = Func {
-        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], niega: vec![], fija_segundo: false, pisa_real: false, real: (Real::Quiza, vec![]), pasa_hasta: 0, puestos: vec![], sin_escribir: FxHashSet::default(), salientes: BTreeSet::new(), copiados: BTreeSet::new(), ambigua: false, extendidos: vec![], quiza: false, dudosos: FxHashSet::default(), pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), dos_reales: None, contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: de_entrada(e, dir, conv), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, rellenos, supuestas: BTreeMap::new(), dudas: BTreeSet::new(),
+        dir, g, b: vec![], phis: FxHashMap::default(), n_phi: 0, var_w: FxHashMap::default(), sust_tmp: FxHashMap::default(), saltos_fuera: vec![], destinos: tablas.destinos.clone(), restos: FxHashSet::default(), sucia: false, inciertos: FxHashSet::default(), no_devueltos: FxHashSet::default(), retornos_usados: vec![], dos_reales: None, niega: vec![], fija_segundo: false, pisa_real: false, real: (Real::Quiza, vec![]), pasa_hasta: 0, puestos: vec![], sin_escribir: FxHashSet::default(), salientes: BTreeSet::new(), copiados: BTreeSet::new(), zona_desde: None, ambigua: false, extendidos: vec![], quiza: false, dudosos: FxHashSet::default(), pasa: vec![], recoge: vec![], segundos_flot: FxHashMap::default(), contados_flot: BTreeSet::new(), exigido: exigido(e, dir), corto: conv.go.is_none() && conv.corto != Corto::Signo && e.pedida(dir).is_some_and(|p| p.ret == Some(Ret::Entero(32))), fijos: None, ret: Ret::Nada, promovidas: BTreeSet::new(), directas: FxHashSet::default(), modifica: Regs::default(), limpia, retira, conv, valores: de_entrada(e, dir, conv), instrucciones: instr, marco: None, vectoriales: FxHashMap::default(), prologo, entran: conv.go.as_ref().filter(|g| g.clase == ClaseGo::Interna).and_then(|_| e.entradas(dir, guarda)), otra_pila: false, baja_variable: false, rellenos, supuestas: BTreeMap::new(), dudas: BTreeSet::new(),
     };
     if conv.arq == Arq::X86 && !cuadra {
         f.dudas.insert("no se sabe cuántos argumentos retira de la pila alguna llamada".into());
@@ -820,7 +829,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     let mut externos: Vec<Blq> = vec![];
     let base_ext = orden.len();
     for d in orden.iter() {
-        let mut c = Constructor { f: &mut f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 2], otros: [0; 2], ultimo: 0, tras: Default::default() };
+        let mut c = Constructor { f: &mut f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 3], otros: [0; 2], ultimo: 0, puesto: [false; 2], antes: [false; 2], tras: Default::default() };
         let mut aqui = *d;
         let (fin, fin_dir) = loop {
             let p = &pasos[&aqui];
@@ -909,8 +918,8 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
         };
         let (ef, ent) = (std::mem::take(&mut c.ef), std::mem::take(&mut c.ent));
         let sal: Vec<_> = c.act.iter().map(|(k, v)| (*k, *v)).collect();
-        let (toca, otros, ultimo, tras) = (c.toca, c.otros, c.ultimo, std::mem::take(&mut c.tras));
-        f.b.push(Blq { dir: *d, ef, fin, fin_dir, pred: vec![], ent, sal, toca, otros, ultimo, tras });
+        let (toca, otros, ultimo, puesto, antes, tras) = (c.toca, c.otros, c.ultimo, c.puesto, c.antes, std::mem::take(&mut c.tras));
+        f.b.push(Blq { dir: *d, ef, fin, fin_dir, pred: vec![], ent, sal, toca, otros, ultimo, puesto, antes, tras });
     }
     f.b.extend(externos);
     if !sin_vuelta.is_empty() {
@@ -920,7 +929,7 @@ fn crudo(e: &dyn Entorno, dir: u64, tablas: &Tablas) -> Result<Func, Fallo> {
     if !f.b[0].pred.is_empty() {
         // La entrada no puede ser destino de un bucle.
         let n = f.b.len();
-        let mut viejo = Blq { dir: Destino(dir, 255), ef: vec![], fin: FinB::Ir(n), fin_dir: dir, pred: vec![], ent: vec![], sal: vec![], toca: [0; 2], otros: [0; 2], ultimo: 0, tras: Default::default() };
+        let mut viejo = Blq { dir: Destino(dir, 255), ef: vec![], fin: FinB::Ir(n), fin_dir: dir, pred: vec![], ent: vec![], sal: vec![], toca: [0; 3], otros: [0; 2], ultimo: 0, puesto: [false; 2], antes: [false; 2], tras: Default::default() };
         std::mem::swap(&mut f.b[0], &mut viejo);
         f.b.push(viejo);
         for b in f.b.iter_mut().skip(1) {
@@ -952,11 +961,15 @@ struct Constructor<'a> {
     ent: Vec<(u32, u32)>,
     ef: Vec<(u64, Ef)>,
     tmp: FxHashMap<Id, Id>,
-    toca: [u8; 2],
+    toca: [u8; 3],
     /// Lo mismo con el segundo registro real y el tercero.
     otros: [u8; 2],
     /// Cuál de los dos se escribió el último: 1, el entero; 2, el real; 0, ninguno desde la última llamada.
     ultimo: u8,
+    /// Si lo último que se escribió en el de los enteros, y en el segundo, lo puso ahí una instrucción que no hace nada más (`a_proposito`).
+    puesto: [bool; 2],
+    /// Si lee el de los enteros, y el segundo, antes de escribirlo.
+    antes: [bool; 2],
     tras: [Tras; 2],
 }
 const ESCRITO: u8 = 1;
@@ -971,12 +984,16 @@ impl Constructor<'_> {
             let x = &mut self.otros[k];
             if q == Some(r) { *x = if escribe { ESCRITO | *x & ANTES } else { *x | LEIDO | if *x & ESCRITO == 0 { ANTES } else { 0 } } }
         }
-        for (k, q) in [Some(self.f.conv.ent), self.f.conv.flot].into_iter().enumerate() {
+        for (k, q) in [Some(self.f.conv.ent), self.f.conv.flot, Some(self.f.conv.seg)].into_iter().enumerate() {
             if q == Some(r) {
+                if k != 1 && !escribe && self.toca[k] == 0 { self.antes[k / 2] = true }
                 self.toca[k] = if escribe { ESCRITO } else { self.toca[k] | LEIDO };
                 if escribe {
-                    self.tras[k].ultima = None;
-                    self.ultimo = k as u8 + 1;
+                    if k < 2 {
+                        self.tras[k].ultima = None;
+                        self.ultimo = k as u8 + 1;
+                    }
+                    if k != 1 { self.puesto[k / 2] = false }
                 }
             }
         }
@@ -1042,8 +1059,28 @@ impl Constructor<'_> {
         }
         p.regs.iter().map(|(r, v)| (r.0 as u32, self.valor(*v))).collect()
     }
+    /// ¿Es un valor traído tal cual, sin operar? Quien opera puede hacerlo solo por los indicadores.
+    fn copia(&self, mut i: Id) -> bool {
+        loop {
+            i = match self.f.g.n(i) {
+                Nodo::Un(U::Zext | U::Sext | U::Trunc, x) => x,
+                n => return matches!(n, Nodo::Const(_) | Nodo::Reg(_) | Nodo::Tmp(_)),
+            }
+        }
+    }
     fn escribe(&mut self, rs: Vec<(u32, Id)>) {
         rs.iter().for_each(|x| self.marca(Reg(x.0 as u8), true));
+        // `pop rax` también sirve para retirar una palabra de la pila.
+        if !rs.iter().any(|x| x.0 == self.f.conv.sp.0 as u32) {
+            for (k, r) in [self.f.conv.ent, self.f.conv.seg].into_iter().enumerate() {
+                if let Some((_, v)) = rs.iter().find(|x| x.0 == r.0 as u32) { self.puesto[k] = rs.len() == 1 || self.copia(*v) }
+            }
+        }
+        if let Some((_, v)) = rs.iter().find(|x| x.0 == self.f.conv.sp.0 as u32) {
+            let g = &self.f.g;
+            let v = match g.n(*v) { Nodo::Un(U::Zext, x) => x, _ => *v };
+            self.f.baja_variable |= matches!(g.n(v), Nodo::Bin(B::Add | B::Sub, _, k) if g.constante(k).is_none());
+        }
         for (k, q) in [self.f.conv.segundo_real(), self.f.conv.tercero_real()].into_iter().enumerate() {
             if rs.iter().any(|x| q == Some(Reg(x.0 as u8)) && self.f.calcula_real(x.1)) { self.otros[k] |= CALCULADO }
         }
@@ -1265,7 +1302,7 @@ impl Constructor<'_> {
         (no_vuelve, 0)
     }
     fn final_a(&mut self, e: &dyn Entorno, a: Objetivo, dir: u64) -> Blq {
-        let mut c = Constructor { f: self.f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 2], otros: [0; 2], ultimo: 0, tras: Default::default() };
+        let mut c = Constructor { f: self.f, act: FxHashMap::default(), ent: vec![], ef: vec![], tmp: FxHashMap::default(), toca: [0; 3], otros: [0; 2], ultimo: 0, puesto: [false; 2], antes: [false; 2], tras: Default::default() };
         // En una llamada final la pila ya apunta a la dirección de retorno.
         let sp = c.lee(c.f.conv.sp);
         let sp = c.sube(sp, c.f.conv.ret_pila);
@@ -1273,7 +1310,7 @@ impl Constructor<'_> {
         c.f.limpia = c.f.limpia.max(limpia);
         let fin = if nv { FinB::Trampa } else { c.retorna(None) };
         let sal = c.act.iter().map(|(k, v)| (*k, *v)).collect();
-        Blq { dir: Destino(dir, 254), ef: c.ef, fin, fin_dir: dir, pred: vec![], ent: c.ent, sal, toca: c.toca, otros: c.otros, ultimo: c.ultimo, tras: c.tras }
+        Blq { dir: Destino(dir, 254), ef: c.ef, fin, fin_dir: dir, pred: vec![], ent: c.ent, sal, toca: c.toca, otros: c.otros, ultimo: c.ultimo, puesto: c.puesto, antes: c.antes, tras: c.tras }
     }
 }
 
@@ -1589,6 +1626,7 @@ impl Func {
         loop {
             let mut sub: FxHashMap<Nodo, Id> = FxHashMap::default();
             self.copias(&mut sub);
+            self.alturas(&mut sub);
             sub.retain(|x, _| !ciclos.contains(x));
             let mut poda = false;
             let mut tarde = vec![];
@@ -1684,6 +1722,52 @@ impl Func {
                 return;
             }
             ciclos.extend(self.rehacer(&sub));
+        }
+    }
+    /// Uniones que siempre dan la misma altura de la pila, aunque unos caminos la bajen antes de unirse y la suban después. Se
+    /// supone que sí y se quitan las que se contradicen, hasta que no cambia nada.
+    fn alturas(&mut self, sub: &mut FxHashMap<Nodo, Id>) {
+        // Altura de un valor: fija, la de otra unión y un desplazamiento, u otra cosa.
+        let de = |g: &Grafo, i: Id| -> Option<(Option<u32>, i64)> {
+            if let Some(d) = pila(g, i) { return Some((None, d)) }
+            let (mut i, mut d) = (i, 0);
+            loop {
+                match g.n(i) {
+                    Nodo::Phi(p) => return Some((Some(p), d)),
+                    Nodo::Un(U::Zext, x) | Nodo::Un(U::Trunc, x) if g.w(x).min(g.w(i)) == self.conv.ptr => i = x,
+                    Nodo::Bin(B::Add, x, k) if g.w(i) == self.conv.ptr => (i, d) = (x, d + signo(g.constante(k)?, self.conv.ptr)),
+                    _ => return None,
+                }
+            }
+        };
+        let mut ps: BTreeMap<u32, Vec<(Option<u32>, i64)>> = BTreeMap::new();
+        for (p, f) in &self.phis {
+            if let Some(v) = f.args.iter().map(|a| if self.g.w(*a) == 64 { de(&self.g, *a) } else { None }).collect() { ps.insert(*p, v); }
+        }
+        if !ps.values().flatten().any(|x| x.0.is_none()) { return }
+        let mut val: FxHashMap<u32, i64> = FxHashMap::default();
+        loop {
+            let (mut cambia, mut fuera) = (false, vec![]);
+            for (p, args) in &ps {
+                for (q, d) in args {
+                    let x = match q {
+                        None => *d,
+                        Some(q) if !ps.contains_key(q) => { fuera.push(*p); break }
+                        Some(q) => match val.get(q) { Some(x) => x + d, None => continue },
+                    };
+                    if *val.entry(*p).or_insert_with(|| { cambia = true; x }) != x { fuera.push(*p); break }
+                }
+            }
+            if !fuera.is_empty() {
+                // Lo que salió de una que sobra se vuelve a mirar.
+                fuera.iter().for_each(|p| { ps.remove(p); });
+                val.clear();
+            } else if !cambia { break }
+        }
+        let sp = self.g.reg(self.conv.sp);
+        for (p, d) in val {
+            let v = if d == 0 && self.conv.ptr == 64 { sp } else { self.sube(sp, d) };
+            sub.entry(Nodo::Phi(p)).or_insert(v);
         }
     }
     /// Lo que se elige según una condición por la que ya se ha saltado es una de las dos ramas: en Thumb, un bloque IT escribe
@@ -2187,7 +2271,8 @@ impl Func {
         match self.g.n(i) {
             Nodo::Indef(_) => true,
             Nodo::Tmp(t) => self.restos.contains(&t) || propio.is_some() && self.inciertos.contains(&t),
-            Nodo::Reg(r) => Some(r) == propio,
+            // El valor que vigila la pila se deja en un registro al comprobarlo: no es de nadie.
+            Nodo::Reg(r) => Some(r) == propio || r == Reg::CANARIO,
             // Una variable de la pila que por algún camino no se ha escrito: si por otro sí, lo que se lee es la variable.
             Nodo::Phi(p) => {
                 let sin = |a: Id| self.sin_escribir.contains(&self.g.n(a));
@@ -2216,6 +2301,38 @@ impl Func {
                 Nodo::Phi(p) => pend.extend(&self.phis[&p].args),
                 Nodo::Indef(_) => {}
                 _ => return true,
+            }
+        }
+        false
+    }
+    /// ¿Lee alguien, después de ese bloque, el registro de retorno de los enteros, o el segundo, tal como lo deja?
+    fn se_lee(&self, b: usize, segundo: bool) -> bool {
+        let (mut pend, mut visto) = (sucesores(&self.b[b].fin), FxHashSet::default());
+        while let Some(b) = pend.pop() {
+            if !visto.insert(b) { continue }
+            if self.b[b].antes[segundo as usize] { return true }
+            if self.b[b].toca[2 * segundo as usize] == 0 { pend.extend(sucesores(&self.b[b].fin)) }
+        }
+        false
+    }
+    /// ¿Se pone en el registro de retorno de los enteros, o en el segundo, por algún camino, un valor que ya no lee nadie? Un
+    /// compilador no escribe lo que no hace falta: es para devolverlo.
+    fn a_proposito(&self, segundo: bool) -> bool {
+        let r = if segundo { self.conv.seg } else { self.conv.ent };
+        let (mut pend, mut visto) = (vec![], FxHashSet::default());
+        for (b, q) in self.b.iter().enumerate() {
+            if let FinB::Retorna { ent, seg, .. } = q.fin {
+                // Lo puesto tiene que valer algo: reponer lo que había al entrar no cuenta.
+                if self.trae_algo(if segundo { seg } else { ent }, Some(r)) { pend.push(b) }
+            }
+        }
+        while let Some(b) = pend.pop() {
+            if !visto.insert(b) { continue }
+            match self.b[b].toca[2 * segundo as usize] {
+                0 => pend.extend(&self.b[b].pred),
+                // Si por otro camino se lee, se puso para eso.
+                ESCRITO if self.b[b].puesto[segundo as usize] && !self.se_lee(b, segundo) => return true,
+                _ => {}
             }
         }
         false
@@ -2415,12 +2532,21 @@ impl Func {
                     // Al leer la variable de la pila se amplía o se recorta: los caminos se siguen viendo por separado. En el
                     // segundo registro no: ahí lo que queda por un camino suele ser de otra cuenta.
                     Nodo::Un(U::Zext | U::Sext | U::Trunc, x) if r == Some(self.conv.ent) => pend.push(x),
+                    _ if r == Some(self.conv.seg) && self.a_medias(i, self.conv.seg) => {}
                     _ if !self.basura(i, r, &mut FxHashSet::default()) => return true,
                     _ => {}
                 }
             }
         }
         false
+    }
+    /// En 32 bits, el segundo registro con un byte escrito encima de un resto es un borrador (`setg dl`), y no media respuesta.
+    fn a_medias(&self, i: Id, r: Reg) -> bool {
+        let Nodo::Bin(B::Or, a, b) = self.g.n(i) else { return false };
+        self.conv.ptr == 32 && [a, b].into_iter().any(|x| match self.g.n(x) {
+            Nodo::Bin(B::And, x, m) if self.g.constante(m).is_some_and(|m| [0xff, 0xffff, 0xff00].contains(&(!m & 0xffff_ffff))) => self.basura(x, Some(r), &mut FxHashSet::default()) || self.a_medias(x, r),
+            _ => self.a_medias(x, r),
+        })
     }
     /// Si solo se fijó la parte baja del registro, lo de arriba es un resto: queda la parte baja.
     fn util(&mut self, i: Id, r: Reg) -> Id {
@@ -2496,7 +2622,7 @@ impl Func {
         }
         let (mut e, mut r, mut p) = (fijos, nf, 0);
         for x in pide {
-            let (n, tope) = if x == Pide::Entero { (&mut e, conv.fijos) } else { (&mut r, conv.flotantes.len()) };
+            let (n, tope) = if x != Pide::Real { (&mut e, conv.fijos) } else { (&mut r, conv.flotantes.len()) };
             if *n < tope { *n += 1 } else { p += 1 }
         }
         // Un entero de más iría a un registro libre y no a la pila.
@@ -2504,9 +2630,112 @@ impl Func {
         (p == 0 || e == conv.fijos).then_some(())?;
         (c.ent[fijos..e].iter().all(pone) && c.flot[nf..r].iter().all(pone)).then_some((e, r, p, clase.is_some()))
     }
+    /// Lo último que se deja en ese sitio de la pila antes del efecto `k` del bloque `b`, por cada camino y hasta la llamada
+    /// anterior, que lo escrito antes de ella era suyo: si se escribe por alguno, si por todos y qué valores, con su sitio.
+    /// `cuentan`: los registros que no son parámetros de esta función también se meten en la pila para alinearla.
+    fn escrito_en_la_pila(&self, b: usize, k: usize, q: i64, cuentan: &dyn Fn(Reg) -> bool) -> (bool, bool, Vec<(i64, u8, Id)>) {
+        // Lo que se guarda al empezar para reponerlo al salir no es un argumento.
+        let guarda = |v: Id| self.entrada(v).is_some_and(|r| r == Reg::CANARIO || Some(r) == self.conv.enlace || self.conv.guardados.contains(&r) || !cuentan(r));
+        let (mut pend, mut visto, mut todos, mut v) = (vec![(b, k)], FxHashSet::default(), true, vec![]);
+        while let Some((b, k)) = pend.pop() {
+            let deja = self.b[b].ef[..k].iter().rev().find_map(|x| match x.1 {
+                Ef::Escribir { dir, val, w } if !guarda(val) => pila(&self.g, dir).filter(|d| (*d..d + (w as i64 / 8).max(self.conv.hueco)).contains(&q)).map(|d| Some((d, w, val))),
+                Ef::Llamar { .. } => Some(None),
+                _ => None,
+            });
+            match deja {
+                Some(Some(x)) => if !v.contains(&x) { v.push(x) },
+                Some(None) => todos = false,
+                None if b == 0 => todos = false,
+                None => pend.extend(self.b[b].pred.iter().filter(|p| visto.insert(**p)).map(|p| (*p, self.b[*p].ef.len()))),
+            }
+        }
+        (!v.is_empty(), todos, v)
+    }
+    /// x86 de 32 bits: los argumentos sin nombre están todos en la pila. Los cuenta el formato, si se conoce, y si no, lo
+    /// que se dejó escrito. Dice si es seguro.
+    fn variables_en_la_pila(&mut self, e: &dyn Entorno, b: usize, k: usize, sp: i64, firma: &Option<Firma>, propios: &FxHashSet<Reg>, args: &mut Vec<Id>, antes: &mut Vec<(u64, Ef)>) -> bool {
+        use crate::formato::{argumentos, cadena, familia, Familia, Pide};
+        let (conv, dir) = (self.conv, self.b[b].ef[k].0);
+        let fijos = || firma.iter().flat_map(|f| &f.params).filter_map(|p| if let Lugar::Pila(d) = p.0 { Some((d, (p.1.max(conv.ptr) / 8) as i64)) } else { None });
+        let mut q = fijos().map(|p| p.0 + p.1).max().unwrap_or(conv.pila0) - conv.ret_pila + sp;
+        let clase = firma.as_ref().and_then(|f| familia(&f.nombre));
+        // Un texto que no pide nada: lo que haya detrás es relleno.
+        let liso = clase.is_none() && fijos().map(|p| p.0).max().is_some_and(|d| {
+            let (_, todos, v) = self.escrito_en_la_pila(b, k, sp + d - conv.ret_pila, &|_| true);
+            todos && v.iter().all(|x| self.g.constante(x.2).and_then(|d| cadena(e, d)).is_some_and(|t| crate::formato::sin_huecos(&t)))
+        });
+        let texto = fijos().map(|p| p.0).max().and_then(|d| {
+            let (_, true, v) = self.escrito_en_la_pila(b, k, sp + d - conv.ret_pila, &|_| true) else { return None };
+            // Con varios textos posibles, todos tienen que pedir lo mismo.
+            let mut pide = v.iter().map(|x| argumentos(&cadena(e, self.g.constante(x.2)?)?, clase.unwrap_or(Familia::Imprime)));
+            let p = pide.next()??;
+            pide.all(|x| x.as_ref() == Some(&p)).then_some(p)
+        }).filter(|p| clase.is_some() || !p.is_empty());
+        let mut pone = |s: &mut Self, q: i64, w: u8| {
+            let c = if let Ef::Llamar { cand: Some(c), .. } = &s.b[b].ef[k].1 { c.sp } else { return };
+            let d = s.sube(c, q - sp);
+            let (t, v) = s.g.tmp(w);
+            antes.push((dir, Ef::Leer { t, w, dir: d }));
+            args.push(v);
+        };
+        if let Some(p) = &texto {
+            let anchos: Vec<u8> = p.iter().flat_map(|x| match x { Pide::Entero => &[32][..], Pide::Doble | Pide::Real => &[64], Pide::Largo => &[32, 32, 32] }).copied().collect();
+            let fin = q + anchos.iter().map(|w| *w as i64 / 8).sum::<i64>();
+            if (q..fin).step_by(4).all(|q| self.escrito_en_la_pila(b, k, q, &|_| true).1) {
+                for w in anchos {
+                    pone(self, q, w);
+                    q += w as i64 / 8;
+                }
+                // Un `long double` ocupa 8 bytes o 12, según la biblioteca.
+                return clase.is_some() && !p.contains(&Pide::Largo);
+            }
+        }
+        if liso { return false }
+        // Lo que hay hasta un hueco sin escribir. Un registro que no se sabe si es parámetro también se mete para alinear, y entonces
+        // queda detrás de los argumentos: con otro valor detrás, o con otro registro igual de dudoso al lado, sí se pasa.
+        let mut sitios: Vec<(i64, u8, Option<Reg>)> = vec![];
+        for _ in 0..64 {
+            let (hay, todos, v) = self.escrito_en_la_pila(b, k, q, &|_| true);
+            if !todos {
+                // Por algún camino hay más de los que se recuperan.
+                if hay { self.salientes.insert(q); self.dudas.insert(PIERDE_ARGUMENTOS.into()); } else { self.copiados.insert(q); }
+                break;
+            }
+            let w = if v.iter().all(|x| x.0 == q && x.1 == 64) { 64 } else { 32 };
+            let dudoso = v.first().and_then(|x| self.entrada(x.2)).filter(|r| conv.enteros.contains(r) && !propios.contains(r) && v.iter().all(|x| self.entrada(x.2) == Some(*r)));
+            sitios.push((q, w, dudoso));
+            q += w as i64 / 8;
+        }
+        if let Some(r @ Some(_)) = sitios.last().map(|x| x.2) {
+            let n = sitios.iter().rposition(|x| x.2 != r).map_or(0, |n| n + 1);
+            if n == 0 || sitios[n - 1].2.is_none() {
+                self.copiados.insert(sitios[n].0);
+                sitios.truncate(n);
+            }
+        }
+        for (q, w, _) in sitios { pone(self, q, w) }
+        false
+    }
+    /// Un `alloca` o una matriz de tamaño variable bajan la pila lo que se decide en ejecución, y el C no reserva ese sitio. Se ve
+    /// en las llamadas: la pila no está a una distancia fija ni de la entrada ni del marco alineado.
+    fn mira_altura(&mut self) {
+        if self.conv.go.is_some() { return }
+        let suelta = |mut x: Id| loop {
+            x = match self.g.n(x) {
+                Nodo::Un(U::Zext | U::Trunc, x) => x,
+                // También alineada.
+                Nodo::Bin(B::Add | B::And, x, k) if self.g.constante(k).is_some() => x,
+                n => return n != Nodo::Reg(self.conv.sp) && n != Nodo::Reg(Reg::MARCO),
+            }
+        };
+        let mut alturas = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| if let Ef::Llamar { cand: Some(c), go: None, .. } = &e.1 { Some(c.sp) } else { None }).peekable();
+        if if alturas.peek().is_none() { self.baja_variable } else { alturas.any(suelta) } { self.dudas.insert(PILA_VARIABLE.into()); }
+    }
     /// Decide los argumentos de cada llamada.
     fn argumentos(&mut self, e: &dyn Entorno) {
         let conv = self.conv;
+        self.mira_altura();
         // Parámetros seguros de la función: pasarlos tal cual a otra es deliberado.
         let mut propios: FxHashSet<Reg> = FxHashSet::default();
         let mut dobles: FxHashSet<u32> = FxHashSet::default();
@@ -2577,6 +2806,19 @@ impl Func {
                 propios.extend(&regs[..k]);
             }
         }
+        // Lo que sirve aquí de dirección para leer o escribir, y la de lo que se recibe en la pila, puede estar en un registro de
+        // argumento solo por eso: tras uno que no se toca, no dice que se pase nada.
+        let bases: FxHashSet<Id> = self.b.iter().flat_map(|b| &b.ef).filter_map(|(_, e)| match e {
+            Ef::Leer { dir, .. } | Ef::Escribir { dir, .. } => Some(*dir),
+            _ => None,
+        }).map(|mut i| loop {
+            i = match self.g.n(i) {
+                Nodo::Un(U::Zext | U::Trunc, x) if self.g.w(x).min(self.g.w(i)) == conv.ptr => x,
+                Nodo::Bin(B::Add, x, k) if self.g.constante(k).is_some() => x,
+                _ => return i,
+            }
+        }).collect();
+        let base = |g: &Grafo, i: Id| pila(g, i).is_some_and(|d| d >= conv.pila0) || bases.contains(&i) || matches!(g.n(i), Nodo::Un(U::Zext, x) if bases.contains(&x));
         // Cuántos registros le ponen quienes la llaman; solo se pregunta si hace falta.
         let mut puestos: Option<usize> = None;
         for b in &self.b {
@@ -2638,13 +2880,22 @@ impl Func {
                     let nf = firma.as_ref().map_or(0, |f| f.params.iter().filter(|p| matches!(p.0, Lugar::Flotante(_))).count());
                     let sabido = firma.as_ref().and_then(|f| self.de_formato(e, f, &c, fijos, nf));
                     let mut hasta = fijos;
+                    let mut seguro = false;
+                    // Sin firma, si aquí se pone el tercer registro, los dos primeros los pasa tal como los recibió.
+                    if firma.is_none() {
+                        let destino = if let Objetivo::Indirecto(x) = a { Some(self.g.un(U::Zext, x, 64)) } else { None };
+                        let suyo = |n: usize| !doble(self, c.ent[n]) && limpio(self, c.ent[n], regs[n]);
+                        let hueco = |n: usize| !doble(self, c.ent[n]) && self.sin_tocar(c.ent[n], regs[n]);
+                        let n = (0..regs.len()).take_while(|n| suyo(*n) || hueco(*n)).filter(|n| suyo(*n) && Some(c.ent[*n]) != destino && (!base(&self.g, c.ent[*n]) || (0..*n).all(suyo))).last();
+                        hasta = n.map_or(0, |n| n + 1);
+                    }
                     while hasta < sabido.map_or(regs.len(), |s| s.0) {
                         let (v, r) = (c.ent[hasta], regs[hasta]);
                         // El formato lo pide: no hay que adivinar.
                         if sabido.is_none() && (doble(self, v) || !limpio(self, v, r)) {
                             // Puede que lo pasara quien llamó a esta función y aquí no se toque: eso solo se ve allí.
-                            // Sin la firma de la llamada no hay prueba de que ella lo espere: se queda en la duda de siempre.
-                            // Tampoco si se lee el último argumento fijo y es un texto que no pide ninguno.
+                            // Sin la firma de la llamada no hay prueba de que ella lo espere: se queda en la duda de siempre. Tampoco
+                            // si se lee el último argumento fijo y es un texto que no pide ninguno.
                             if firma.is_none() || doble(self, v) || !self.sin_tocar(v, r) || self.texto_sin_huecos(e, &c, fijos) { break }
                             if self.g.n(v) != Nodo::Reg(r) || !self.tras_llamada(b, k, r) {
                                 self.pasa_hasta = self.pasa_hasta.max(hasta as u8 + 1);
@@ -2666,8 +2917,8 @@ impl Func {
                             Nodo::Bin(B::Or, x, y) => [(x, y), (y, x)].into_iter().find(|(x, _)| matches!(self.g.n(*x), Nodo::Bin(B::And, _, m) if self.g.constante(m) == Some(!0xff))).map_or(c.al, |x| x.1),
                             _ => c.al,
                         };
-                        let al = self.g.un(U::Trunc, bajo, 8);
-                        // En las demás llamadas AL puede ser un resto: solo cuentan valores con sentido.
+                        // En las demás llamadas AL puede ser un resto: solo cuentan valores con sentido, y con el registro entero.
+                        let al = if firma.is_none() { bajo } else { self.g.un(U::Trunc, bajo, 8) };
                         let n = match self.g.constante(al) {
                             Some(n) if n <= 8 => {
                                 if firma.is_some() {
@@ -2685,7 +2936,9 @@ impl Func {
                         args.extend(&c.flot[nf..nf + n]);
                     }
                     self.vectoriales.insert(dir, ini..args.len());
-                    if !conv.comunes && fijos + n_extra >= regs.len() {
+                    if let (Arq::X86, Some(s0)) = (conv.arq, pila(&self.g, c.sp)) {
+                        seguro = self.variables_en_la_pila(e, b, k, s0, &firma, &propios, &mut args, &mut antes);
+                    } else if !conv.comunes && fijos + n_extra >= regs.len() {
                         // Lo que se dejó escrito justo encima de la pila son más argumentos.
                         let ya = firma.iter().flat_map(|f| &f.params).filter_map(|p| if let Lugar::Pila(d) = p.0 { Some(d + (p.1.max(conv.ptr) / 8) as i64) } else { None }).max().unwrap_or(conv.pila0);
                         for n in 0..sabido.map_or(64, |s| s.2) {
@@ -2699,7 +2952,7 @@ impl Func {
                             args.push(v);
                         }
                     }
-                    if !sabido.is_some_and(|s| s.3) {
+                    if !seguro && !sabido.is_some_and(|s| s.3) {
                         self.dudas.insert(if firma.is_some() { "argumentos variables deducidos" } else { "llamada a una función de firma desconocida" }.into());
                     }
                 } else if let Objetivo::Directo(d) = a {
@@ -2707,22 +2960,10 @@ impl Func {
                         let ya = firma.iter().flat_map(|f| &f.params).filter_map(|p| if let Lugar::Pila(d) = p.0 { Some(d + (p.1.max(conv.ptr) / 8) as i64) } else { None }).max().unwrap_or(conv.pila0);
                         let q = s + ya - conv.ret_pila;
                         if e.firma(d | ZONA).is_some() {
-                            // Lo que se guarda al empezar para reponerlo al salir no es un argumento.
-                            let guarda = |v: Id| self.entrada(v).is_some_and(|r| r == Reg::CANARIO || Some(r) == conv.enlace || conv.guardados.contains(&r));
-                            // Hacia atrás por cada camino, hasta la llamada anterior: lo escrito antes de ella era para ella.
-                            let deja = |b: usize, k: usize| self.b[b].ef[..k].iter().rev().find_map(|x| match x.1 {
-                                Ef::Escribir { dir, val, .. } if pila(&self.g, dir) == Some(q) && !guarda(val) => Some(true),
-                                Ef::Llamar { .. } => Some(false),
-                                _ => None,
-                            });
-                            let (mut pend, mut visto, mut hay) = (vec![(b, k)], FxHashSet::default(), false);
-                            while let (false, Some((b, k))) = (hay, pend.pop()) {
-                                match deja(b, k) {
-                                    Some(x) => hay = x,
-                                    None => pend.extend(self.b[b].pred.iter().filter(|p| visto.insert(**p)).map(|p| (*p, self.b[*p].ef.len()))),
-                                }
-                            }
-                            if hay {
+                            if q >= conv.pila0 {
+                                // Salta a ella con la pila como la recibió: es su zona la que lee, y quien llame a esta también la pierde.
+                                self.dudas.extend([PIERDE_ARGUMENTOS.into(), TOMA_ZONA.into()]);
+                            } else if self.escrito_en_la_pila(b, k, q, &|_| true).0 {
                                 self.salientes.insert(q);
                                 self.dudas.insert(PIERDE_ARGUMENTOS.into());
                             } else { self.copiados.insert(q); }
@@ -3216,6 +3457,9 @@ impl Func {
         if min < 0 {
             self.marco = Some((min, (-min) as u64));
         }
+        if self.conv.arq == Arq::X86 && self.conv.var_pila && !escapes.contains(&0) && !self.otra_pila {
+            self.zona_desde = escapes.iter().copied().find(|e| *e >= self.conv.pila0 && (e - self.conv.pila0) % self.conv.hueco == 0);
+        }
         if escapes.iter().any(|e| *e >= 0) || grupos.iter().any(|g| g.0 >= techo && !var.contains_key(&g.0)) {
             self.dudas.insert(TOMA_ZONA.into());
         }
@@ -3557,10 +3801,22 @@ impl Func {
         }
         (true, seguro)
     }
+    /// De una llamada sin firma de la que se usa el real, lo que queda en el registro de los enteros es un resto.
+    fn uno_solo(&mut self) {
+        if self.conv.go.is_some() { return }
+        let firmes = self.usados_con(&|e| e.usa(), &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() });
+        let usa = |t: &u32| firmes.contains(&Nodo::Tmp(*t));
+        let sobran: Vec<u32> = self.b.iter().flat_map(|b| &b.ef).filter_map(|e| match &e.1 {
+            Ef::Llamar { t, flot, st, firma, .. } if firma.as_ref().is_none_or(|f| f.ret == Ret::Desconocido) && !usa(t) && (usa(flot) || usa(&st[0])) => Some(*t),
+            _ => None,
+        }).collect();
+        self.restos.extend(sobran);
+    }
     fn retorno_en_registros(&mut self, exigido: Option<Ret>) {
         let m68k = self.conv.copia_ent().is_some();
         // Si tampoco de esta se sabe, lo que dejan las otras es lo que devuelve.
         if self.quiza { self.restos.retain(|t| !self.dudosos.contains(t)) }
+        self.uno_solo();
         let rs: Vec<(Id, Id)> = self.b.iter().filter_map(|b| if let FinB::Retorna { ent, flot, .. } = b.fin { Some((ent, flot)) } else { None }).collect();
         let vale = |s: &Self, f: fn(&(Id, Id)) -> Id, r| !rs.is_empty() && rs.iter().all(|x| !s.basura(f(x), Some(r), &mut FxHashSet::default()));
         // Un registro de argumentos que al volver vale lo que al entrar. Si se perdió y se ha repuesto, es para devolverlo.
@@ -3589,12 +3845,15 @@ impl Func {
         // El destino de la copia es el último que se escribió: los bits de un real se devuelven justo al revés.
         let ultimos = if copia { self.ultimos() } else { 0 };
         let (copiado, a_bits) = (copia && ultimos & 1 == 0, ultimos == 1);
+        // Lo que alguna salida pone ahí para devolverlo se devuelve, aunque por otra solo quede un resto: es que no se llega a ella
+        // o que ahí no importa. Sin esto, si solo la llaman por un puntero, nadie diría que falta.
+        let en = en || !fl && !copiado && exigido.is_none() && self.a_proposito(false);
         let fl = fl || copiado;
         if !m68k { self.pisa_real = !copiado && self.pisa_real(false) }
         let segs: Vec<Id> = self.b.iter().filter_map(|b| if let FinB::Retorna { seg, .. } = b.fin { Some(seg) } else { None }).collect();
         // Dos `double` solo si todas las salidas los fijan; si no, se decide como si nadie los hubiera pedido.
         let par_doble = exigido == Some(Ret::ParFlot) && (self.dos_reales.is_some() || fl && segs.iter().all(|x| !self.basura(*x, Some(self.conv.segundo(Ret::ParFlot)), &mut FxHashSet::default())));
-        self.fija_segundo = exigido != Some(Ret::ParFlot) && !segs.is_empty() && segs.iter().all(|x| !self.basura(*x, Some(self.conv.seg), &mut FxHashSet::default()));
+        self.fija_segundo = exigido != Some(Ret::ParFlot) && !segs.is_empty() && segs.iter().all(|x| !self.a_medias(*x, self.conv.seg) && !self.basura(*x, Some(self.conv.seg), &mut FxHashSet::default()));
         let exigido = exigido.filter(|x| *x != Ret::ParFlot || par_doble);
         if self.conv.flot.is_some() {
             // Sin nada propio en el de los enteros, lo que se ha puesto en el de los reales es para devolverlo.
@@ -3675,6 +3934,9 @@ impl Func {
             Ret::Flotante(if baja || rs.iter().all(|x| real(self, x.1)) && rs.iter().any(|x| self.g.constante(x.1).is_none()) { 32 } else { 64 })
         } else if exigido == Some(Ret::Par) && !estructura && self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { seg, .. } if self.trae_algo(seg, Some(self.conv.seg)))) {
             if mitad { Ret::Entero(64) } else { Ret::Par }
+        } else if mitad && en && !estructura && !matches!(exigido, Some(Ret::Par)) && self.fija_segundo && self.a_proposito(true) {
+            // La mitad alta de un resultado de 64 bits, aunque nadie que se vea la recoja.
+            Ret::Entero(64)
         } else if en || matches!(exigido, Some(Ret::Entero(_))) && (rs.iter().any(|x| self.trae_algo(x.0, Some(self.conv.ent))) || cabe(&pe, Some(self.conv.ent))) {
             // Con que en un camino los bits altos sean lo que dejó una llamada, quien llama no puede contar con ellos.
             let sucios = self.sucios();
@@ -4041,7 +4303,7 @@ impl Func {
     /// seguidos, uno cada 8 bytes en x86-64, desde el primero sin nombre hasta el último.
     fn primero_variable(&self) -> Option<usize> {
         // En PowerPC de 32 bits es igual, de 4 en 4 bytes.
-        let paso = if self.conv.al { 8 } else if matches!(self.conv.arq, Arq::Ppc(m) if !m.x64) { 4 } else { return None };
+        let paso = if self.conv.al || self.conv.arq == Arq::Arm64 && !self.conv.var_pila && !self.conv.var_entera && self.conv.go.is_none() { 8 } else if matches!(self.conv.arq, Arq::Ppc(m) if !m.x64) { 4 } else { return None };
         let en = |r: Reg| self.b.iter().flat_map(|b| &b.ef).filter_map(move |e| match &e.1 {
             Ef::Escribir { dir, val, .. } if self.entrada(*val) == Some(r) => pila(&self.g, *dir),
             _ => None,
@@ -4057,6 +4319,7 @@ impl Func {
     /// Así empiezan las variádicas en System V: guardan los registros vectoriales solo si AL no es cero o, si no los
     /// usan, al menos los enteros junto a la dirección de los argumentos de la pila.
     pub fn variadica(&self) -> bool {
+        if self.zona_desde.is_some() { return true }
         let u = self.usados();
         if self.recorre_pila() && self.primero_variable().is_some_and(|k| k + 1 < self.conv.fijos) {
             return true;
@@ -4072,12 +4335,26 @@ impl Func {
     pub fn firma(&self, nombre: String) -> Firma {
         let variadica = self.variadica();
         let mut params = self.parametros();
-        if variadica {
+        if let Some(z) = self.zona_desde {
+            // Los que hay hasta esa dirección son los que tienen nombre.
+            params.retain(|p| !matches!(p.0, Lugar::Pila(d) if d >= z));
+            let mut d = params.iter().filter_map(|p| if let Lugar::Pila(d) = p.0 { Some(d + (p.1.max(self.conv.ptr) / 8) as i64) } else { None }).max().unwrap_or(self.conv.pila0);
+            while d < z {
+                params.push((Lugar::Pila(d), 0));
+                d += self.conv.hueco;
+            }
+        } else if variadica {
             // Los que tienen nombre van siempre, aunque la función no los use; quien llama pasa los demás detrás.
             let n = self.primero_variable().unwrap_or(0);
             params = (0..n as u8).map(|k| (Lugar::Entero(k), params.iter().find(|p| p.0 == Lugar::Entero(k)).map_or(0, |p| p.1))).collect();
         }
-        let vuelve = self.b.iter().any(|b| matches!(b.fin, FinB::Retorna { .. } | FinB::Indirecto { .. }));
+        let sale = |f: fn(&FinB) -> bool| self.b.iter().any(|b| f(&b.fin));
+        let abierta = sale(|f| matches!(f, FinB::Indirecto { .. }));
+        let vuelve = abierta || sale(|f| matches!(f, FinB::Retorna { .. }));
+        if abierta && !sale(|f| matches!(f, FinB::Retorna { .. })) && self.conv.go.is_none() {
+            // Lo que sigue al salto no se ve: ni qué recibe, ni qué devuelve, ni qué registros cambia.
+            return Firma { nombre, params, ret: Ret::Desconocido, variadica: true, no_vuelve: false, modifica: None, limpia: self.limpia, sucia: false };
+        }
         let llama = self.b.iter().flat_map(|b| &b.ef).any(|e| matches!(e.1, Ef::Llamar { .. }));
         Firma { nombre, params, ret: self.ret, variadica, no_vuelve: !vuelve && llama, modifica: Some(self.modifica), limpia: self.limpia, sucia: self.sucia }
     }
@@ -4100,18 +4377,28 @@ impl Func {
     /// Registros y posiciones de pila de entrada que la función usa como parámetros.
     pub fn parametros(&self) -> Vec<(Lugar, u8)> {
         if let Some(ps) = &self.fijos { return ps.clone() }
-        let hojas = self.usados();
-        let usa = |r: Reg| hojas.contains(&Nodo::Reg(r));
         let conv = self.conv;
         let regs = conv.enteros;
+        let mut hojas = self.usados();
+        // Con 32 bits, si EDX solo sirve para volver con él en la mitad alta, es un resto que nadie pasa. Dicho que lo recibe,
+        // quien la llama le daría el resto de otra, y las dos se darían la razón.
+        if conv.arq == Arq::X86 && self.ret == Ret::Entero(64) && hojas.contains(&Nodo::Reg(conv.seg)) {
+            let firmes = self.usados_con(&|e| e.usa(), &|f| if matches!(f, FinB::Retorna { .. }) { vec![] } else { f.usa() });
+            if !firmes.contains(&Nodo::Reg(conv.seg)) { hojas.remove(&Nodo::Reg(conv.seg)); }
+        }
+        let usa = |r: Reg| hojas.contains(&Nodo::Reg(r));
         let mut anchos: FxHashMap<Reg, u8> = FxHashMap::default();
         for (i, n) in self.demanda() {
             if let Nodo::Reg(r) = self.g.n(i) {
                 anchos.insert(r, if n <= 32 { 32 } else { 64 });
             }
         }
-        let ancho = |r: Reg| anchos.get(&r).copied().unwrap_or(if usa(r) { 64 } else { 0 });
+        // Un registro de 32 bits se modela con 64, pero lo que llega en él son 32.
+        let tope_r = |r: Reg| if conv.ptr == 32 && regs.contains(&r) { 32 } else { 64 };
+        let ancho = |r: Reg| anchos.get(&r).copied().unwrap_or(if usa(r) { 64 } else { 0 }).min(tope_r(r));
         let en_pila = |k: i64| Reg((PARAM + k as u32) as u8);
+        // Si lee la zona de argumentos por su dirección, los que no usa por su nombre también cuentan.
+        let zona = if self.dudas.contains(TOMA_ZONA) { conv.ptr } else { 0 };
         let ini = [conv.pila_local(), conv.pila0].map(|d| d / conv.hueco);
         let k0 = if (ini[0]..ini[1]).any(|k| usa(en_pila(k))) { ini[0] } else { ini[1] };
         let ultimo = (k0..51).rev().find(|&k| usa(en_pila(k)));
@@ -4157,7 +4444,7 @@ impl Func {
             }
             // En una pila de 32 bits, un parámetro de 64 ocupa dos huecos.
             let doble = conv.hueco == 4 && self.var_w.get(&(PARAM + k as u32)) == Some(&64);
-            v.push((Lugar::Pila(k * conv.hueco), if doble { 64 } else { ancho(en_pila(k)) }));
+            v.push((Lugar::Pila(k * conv.hueco), if doble { 64 } else { ancho(en_pila(k)).max(zona) }));
             k += 1 + doble as i64;
         }
         v

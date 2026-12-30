@@ -86,6 +86,12 @@ fn un_de(g: &mut Grafo, op: U, a: Id, w: u8) -> Id {
                     return bin(g, B::Shl, x, k);
                 }
             }
+            // AH, CH: el resto del registro no cuenta.
+            Nodo::Bin(B::Shr, x, k) if g.constante(k).is_some() && matches!(g.n(x), Nodo::Bin(B::Or | B::And, ..)) => {
+                if posibles(g, a, 8) & masc(w) == 0 { return g.k(0, w) }
+                let x = sin_ajenos(g, a, masc(w), &mut 48);
+                if x != a { return un(g, op, x, w) }
+            }
             Nodo::Un(o @ (U::Not | U::Neg), x) => {
                 let x = un(g, U::Trunc, x, w);
                 return un(g, o, x, w);
@@ -146,6 +152,19 @@ pub fn bin(g: &mut Grafo, op: B, a: Id, b: Id) -> Id {
 }
 fn bin_de(g: &mut Grafo, op: B, a: Id, b: Id) -> Id {
     let w = g.w(a);
+    if w == 1 {
+        // Con un bit, estas cuentas son lógica; y con signo, 1 es -1.
+        match op {
+            B::Mul => return bin(g, B::And, a, b),
+            B::Add | B::Sub => return bin(g, B::Xor, a, b),
+            B::Ult | B::Slt => {
+                let (a, b) = if op == B::Ult { (a, b) } else { (b, a) };
+                let a = negada(g, a);
+                return bin(g, B::And, a, b);
+            }
+            _ => {}
+        }
+    }
     let kb = g.constante(b);
     // Operaciones sobre valores extendidos: se hacen en el ancho corto.
     let (za, zb) = (hijo_un(g, a, U::Zext), hijo_un(g, b, U::Zext));

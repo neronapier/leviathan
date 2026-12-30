@@ -813,6 +813,16 @@ fn hacer(p: &Prog, datos: &material::Datos, d: u64, op: &Opciones) -> Hecha {
     Hecha { fun, inf, usa, proto, mat, citados, arbol, quiza }
 }
 
+/// En x86 de 32 bits los argumentos van en la pila y los retira quien llama. Lo que se aparte de eso no se ve en el C.
+fn fuera_de_la_pila(f: &Firma) -> String {
+    let nombre = |r: Reg| match r { Reg::RAX => "eax", Reg::RCX => "ecx", _ => "edx" };
+    let regs: Vec<String> = f.params.iter().enumerate().filter_map(|(k, (l, _))| matches!(l, Lugar::Entero(_)).then(|| format!("param_{} en {}", k + 1, nombre(lev_nucleo::convenio::X86.registro(*l))))).collect();
+    let mut s = String::new();
+    if !regs.is_empty() { s += &format!("/* Recibe {}. */\n", regs.join(", ")) }
+    if f.limpia > 0 { s += &format!("/* Retira {} bytes de argumentos al volver. */\n", f.limpia) }
+    s
+}
+
 /// Las firmas del usuario que el código admite.
 struct Firmas {
     /// Programa con todas ellas puestas.
@@ -980,6 +990,7 @@ pub fn decompilar(b: &[u8], nombre: &str, op: &Opciones, ctl: &Control) -> Resul
         // Lo que Go conserva de la función va delante, en un comentario.
         let mut nota = p.go.as_ref().and_then(|g| g.comentario(h.fun.dir)).unwrap_or_default();
         if h.quiza { nota += "/* Puede que el original no devuelva nada: este es el valor que deja en el registro de retorno. */\n" }
+        if p.bin.arquitectura == Arquitectura::X86 && let Some(f) = p.firma(h.fun.dir) { nota += &fuera_de_la_pila(&f) }
         let texto = p.go.as_ref().map_or_else(|| texto.clone(), |g| g.anota(&p.bin, &del_runtime, &texto));
         let salto = nota.matches('\n').count();
         (h.fun.c, h.fun.lineas) = (Some(nota + &texto), lineas(origen.into_iter().map(|(n, d)| (n + salto, d)).collect()));

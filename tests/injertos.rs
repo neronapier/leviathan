@@ -3,7 +3,8 @@
 //! procesador ejecuta. Solo se ejecutan programas compilados aquí o indicados por quien prueba.
 //! `medida` lo hace con los programas de LEV_INJERTOS, un archivo con líneas «binario<tab>orden<tab>lista»: la orden es de
 //! sh, con $P el programa; la lista, opcional, un archivo con los nombres de sus funciones. Se enlazan sin PIE y con
-//! `injertos/injerto.c`; los de ARM64, estáticos, van en un emulador y la orden son sus argumentos. LEV_INJERTOS_SALE: carpeta donde quedan el C y un registro. LEV_SOLO=función,función.
+//! `injertos/injerto.c`; también valen los de 32 bits. Los de ARM64, estáticos,
+//! van en un emulador: la orden son sus argumentos y, con « ; », los de cada una de varias ejecuciones seguidas. LEV_INJERTOS_SALE: carpeta donde quedan el C y un registro. LEV_SOLO=función,función.
 #![cfg(all(target_arch = "x86_64", target_os = "linux"))]
 #[path = "injertos/emula.rs"]
 mod emula;
@@ -35,10 +36,14 @@ pub fn preparar(bin: &Path, d: &Path, mias: &[String]) -> Injertos {
     let (p, informes, _) = nativo::decompilar(&b, &nombre, &Opciones::default(), &Default::default()).unwrap();
     let o = object::File::parse(&*b).unwrap();
     let arm = o.architecture() == object::Architecture::Aarch64;
+    let m32 = o.architecture() == object::Architecture::I386;
     let compilador = |e: &[&str], de: &Path, a: &Path, define: Option<String>| {
-        let mut c = Command::new(if arm { "clang" } else { "gcc" });
+        let mut c = Command::new("timeout");
+        // Con miles de saltos calculados gcc puede tardar horas.
+        c.args(["-k", "1", "240", if arm { "clang" } else { "gcc" }]);
         // Sin biblioteca, `main` es una función más y clang no le exige sus parámetros.
         if arm { c.args(["--target=aarch64-linux-gnu", "-ffreestanding"]); }
+        if m32 { c.arg("-m32"); }
         c.env("LC_ALL", "C").args(["-std=gnu17", "-w", "-O1", "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks", "-ffp-contract=off", "-fno-pic", "-fno-pie", "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-c"]).args(e);
         if let Some(x) = define { c.arg(x); }
         let s = c.arg("-o").arg(a).arg(de).output().unwrap();
@@ -59,20 +64,42 @@ pub fn preparar(bin: &Path, d: &Path, mias: &[String]) -> Injertos {
     let mut objetos = vec![];
     for (_, n, x) in r { match x { Ok(o) => objetos.push(o), Err(e) => no_compila.push((n, e)) } }
     // Todo lo demás conserva la dirección que tiene en el programa.
-    let mut defs: BTreeMap<String, u64> = o.symbols().chain(o.dynamic_symbols()).filter(|s| s.is_definition() && s.address() != 0).filter_map(|s| Some((s.name().ok()?.split('@').next()?.to_string(), s.address()))).collect();
+    let mut defs: BTreeMap<String, u64> = o.symbols().chain(o.dynamic_symbols()).filter(|s| s.is_definition() && s.address() != 0)
+        // El símbolo de una función que se elige al cargar es el de quien la elige.
+        .filter(|s| !matches!(s.flags(), object::SymbolFlags::Elf { st_info, .. } if st_info.0 & 15 == 10)).filter_map(|s| Some((s.name().ok()?.split('@').next()?.to_string(), s.address()))).collect();
     defs.extend(p.globales.iter().map(|g| (g.nombre.clone(), g.dir)));
     // También los bloques de datos enteros, que empiezan alineados a 64.
     defs.extend(p.unidad.iter().flat_map(|u| &u.datos).filter(|x| x.nombre != "datos_hilo").map(|x| (x.nombre.clone(), if x.definicion.is_empty() { x.dir } else { x.dir & !63 })));
     defs.extend(p.funciones.iter().map(|f| (f.id.clone(), f.dir)));
+    defs.remove("_GLOBAL_OFFSET_TABLE_");
     let ejecutable = |d: u64| p.bloques.iter().any(|b| b.x && d >= b.inicio && d - b.inicio < b.tam);
     let mut asm = String::from(".text\n");
+    let mut pasos = BTreeSet::new();
     for e in &p.externas {
         if ejecutable(e.dir) { defs.insert(e.nombre.clone(), e.dir); } else if e.dir != 0 && !defs.contains_key(&e.nombre) {
             asm += &if arm { format!(".globl {0}\n{0}: adrp x16, {1:#x}\n ldr x16, [x16, #{2}]\n br x16\n", e.nombre, e.dir & !4095, e.dir & 4095) } else { format!(".globl {0}\n{0}: jmp *{1:#x}\n", e.nombre, e.dir) };
         }
     }
     // La única ayuda que el C pide a la biblioteca de matemáticas aunque el programa no la use.
-    if !arm { asm += ".weak fmodl\nfmodl: fldt 24(%rsp)\n fldt 8(%rsp)\n1: fprem\n fnstsw %ax\n test $4, %ah\n jnz 1b\n fstp %st(1)\n ret\n"; }
+    if m32 { asm += ".weak fmodl\nfmodl: fldt 16(%esp)\n fldt 4(%esp)\n1: fprem\n fnstsw %ax\n test $4, %ah\n jnz 1b\n fstp %st(1)\n ret\n"; } else if !arm { asm += ".weak fmodl\nfmodl: fldt 24(%rsp)\n fldt 8(%rsp)\n1: fprem\n fnstsw %ax\n test $4, %ah\n jnz 1b\n fstp %st(1)\n ret\n"; }
+    // En 32 bits el C recibe todo en la pila. Entre él y las que usan registros, o retiran sus argumentos, va un paso que
+    // copia de más lo que haya en la pila: no se sabe cuánto es suyo.
+    for f in p.funciones.iter().filter(|f| m32 && !ajenas.contains(&&f.nombre[..])) {
+        let c = f.c.as_deref().unwrap_or_default();
+        let regs: Vec<&str> = c.lines().find_map(|l| l.strip_prefix("/* Recibe ")).map_or(vec![], |l| l.trim_end_matches(". */").split(", ").map(|x| x.rsplit(' ').next().unwrap()).collect());
+        let limpia: usize = c.lines().find_map(|l| l.strip_prefix("/* Retira ")).map_or(0, |l| l.split(' ').next().unwrap().parse().unwrap());
+        if regs.is_empty() && limpia == 0 { continue }
+        let (id, n) = (&f.id, regs.len());
+        // La pila tiene que quedar alineada a 16 en cada llamada.
+        let alinea = |k: usize| format!(" andl $-16, %esp\n subl ${}, %esp\n", (16 - 4 * k % 16) % 16);
+        let copia = |desde: usize| (0..16).rev().map(|k| format!(" pushl {}(%ebp)\n", 8 + 4 * (desde + k))).collect::<String>();
+        asm += &format!(".globl entra_{id}\nentra_{id}: pushl %ebp\n movl %esp, %ebp\n{}{}{} call inj_{id}\n leave\n ret ${limpia}\n", alinea(16 + n), copia(0), regs.iter().rev().map(|r| format!(" pushl %{r}\n")).collect::<String>());
+        let carga: String = regs.iter().enumerate().map(|(k, r)| format!(" movl {}(%ebp), %{r}\n", 8 + 4 * k)).collect();
+        asm += &format!(".globl {id}\n{id}: pushl %ebp\n movl %esp, %ebp\n{}{}{carga} call original_{id}\n leave\n ret\n", alinea(16), copia(n));
+        defs.remove(id);
+        defs.insert(format!("original_{id}"), f.dir);
+        pasos.insert(f.dir);
+    }
     asm += ".section .note.GNU-stack,\"\",@progbits\n";
     std::fs::write(d.join("saltos.s"), asm).unwrap();
     compilador(&[], &d.join("saltos.s"), &d.join("saltos.o"), None).unwrap();
@@ -81,7 +108,7 @@ pub fn preparar(bin: &Path, d: &Path, mias: &[String]) -> Injertos {
     let elf = d.join("injertos.elf");
     let base = if arm { BASE_ARM } else { BASE };
     let mut enlaza = Command::new(if arm { "ld.lld" } else { "ld" });
-    let s = enlaza.env("LC_ALL", "C").args(if arm { &[][..] } else { &["--no-warn-rwx-segments"] }).args(["-z", "noexecstack", "-N", "-e", "0", "--unresolved-symbols=report-all", "--noinhibit-exec"]).arg(format!("-Ttext={base:#x}")).arg("-o").arg(&elf).arg(d.join("saltos.o")).arg(format!("@{}", d.join("objetos").display())).arg(d.join("defs.ld")).output().unwrap();
+    let s = enlaza.env("LC_ALL", "C").args(if arm { &[][..] } else if m32 { &["--no-warn-rwx-segments", "-m", "elf_i386"][..] } else { &["--no-warn-rwx-segments"][..] }).args(["-z", "noexecstack", "-N", "-e", "0", "--unresolved-symbols=report-all", "--noinhibit-exec"]).arg(format!("-Ttext={base:#x}")).arg("-o").arg(&elf).arg(d.join("saltos.o")).arg(format!("@{}", d.join("objetos").display())).arg(d.join("defs.ld")).output().unwrap();
     let faltan: BTreeSet<String> = String::from_utf8_lossy(&s.stderr).lines().filter(|l| l.contains("undefined")).map(|l| l.rsplit(['`', ' ']).next().unwrap().trim_matches(['\'', '`']).to_string()).collect();
     if !faltan.is_empty() { println!("    sin definir: {faltan:?}") }
     let e = std::fs::read(&elf).unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&s.stderr)));
@@ -98,7 +125,11 @@ pub fn preparar(bin: &Path, d: &Path, mias: &[String]) -> Injertos {
     let dirs: BTreeMap<&str, u64> = p.funciones.iter().map(|f| (&f.id[..], f.dir)).collect();
     // El salto que las desvía ocupa 5 bytes en x86: en una más corta pisaría la siguiente.
     let cabe = |d: u64| arm || propias.range(d + 1..).next().is_none_or(|x| x - d >= 5);
-    let nuevas = e.symbols().filter_map(|s| Some((*dirs.get(s.name().ok()?.strip_prefix("inj_")?)?, s.address()))).filter(|x: &(u64, u64)| cabe(x.0)).collect();
+    let nuevas = e.symbols().filter_map(|s| {
+        let n = s.name().ok()?;
+        let d = *dirs.get(n.strip_prefix("inj_").or(n.strip_prefix("entra_"))?)?;
+        (pasos.contains(&d) == n.starts_with("entra_")).then_some((d, s.address()))
+    }).filter(|x: &(u64, u64)| cabe(x.0)).collect();
     Injertos { p, informes, nuevas, imagen, no_compila }
 }
 
@@ -107,10 +138,18 @@ fn correr(bin: &Path, orden: &str, d: &Path, i: Option<(&Injertos, &[u64])>, top
     let t = tempfile::tempdir_in(d).unwrap();
     let b = std::fs::read(bin).unwrap();
     if b[18] == 183 {
-        let args: Vec<String> = std::iter::once("programa").chain(orden.split_whitespace()).map(str::to_string).collect();
         let im = i.map(|(i, _)| std::fs::read(&i.imagen).unwrap());
         let c: Vec<(u64, u64)> = i.iter().flat_map(|(i, fs)| fs.iter().map(|f| (*f, i.nuevas[f]))).collect();
-        return emula::ejecutar(&b, &args, t.path(), im.as_deref().map(|v| (BASE_ARM, v)), &c, (tope * 6e6) as u64);
+        let (mut todo, mut n) = ((Some(0), vec![]), 0);
+        for x in orden.split(" ; ") {
+            let args: Vec<String> = std::iter::once("programa").chain(x.split_whitespace()).map(str::to_string).collect();
+            let (s, k) = emula::ejecutar(&b, &args, t.path(), im.as_deref().map(|v| (BASE_ARM, v)), &c, (tope * 1e7) as u64);
+            todo.1.extend(s.1);
+            todo.1.extend(format!("\n[{:?}]\n", s.0).bytes());
+            todo.0 = s.0;
+            n += k;
+        }
+        return (todo, n);
     }
     let cuenta = t.path().join("cuenta");
     std::fs::write(&cuenta, [0; 4096]).unwrap();
@@ -200,6 +239,9 @@ fn los_reales_que_solo_se_pasan_siguen_siendo_reales() { con_todos("reales", 7) 
 /// Un puntero a un texto se compara con ese objeto, no con otra copia; y un real que pasa por el registro de los enteros se devuelve.
 #[test]
 fn los_textos_que_se_comparan_son_el_mismo_objeto() { con_todos("nombres", 12) }
+/// De una función a la que solo se llega por un puntero nadie dice si devuelve algo: lo dice su código.
+#[test]
+fn las_que_se_llaman_por_un_puntero_devuelven_lo_suyo() { con_todos("punteros", 5) }
 /// Lo que una función recibe en la pila y su firma no dice se le pierde a quien la llama, y también a quien llama a esta:
 /// si el C de alguna no hace lo mismo, lo tiene que decir.
 #[test]

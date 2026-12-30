@@ -4,7 +4,8 @@ use object::{Object, ObjectSegment};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use unicorn_engine::{Arch, Arm64CpuModel, HookType, Mode, Prot, RegisterARM64 as A, Unicorn};
+use std::os::unix::fs::{FileExt, MetadataExt};
+use unicorn_engine::{Arch, Arm64CpuModel, Mode, Prot, RegisterARM64 as A, Unicorn};
 #[link(name = "atomic")]
 unsafe extern "C" {}
 
@@ -13,7 +14,7 @@ const TAM_PILA: u64 = 8 << 20;
 /// A menos de 128 MiB del programa y de los injertos, que es a donde llega un salto.
 const CUENTA: u64 = 0x300_0000;
 
-struct Sistema { salida: Vec<u8>, archivos: BTreeMap<u64, File>, fin: u64, mapa: u64, codigo: Option<i32>, dir: std::path::PathBuf, raro: Option<u64> }
+struct Sistema { salida: Vec<u8>, archivos: BTreeMap<u64, File>, fin: u64, mapa: u64, codigo: Option<i32>, dir: std::path::PathBuf, raro: Option<u64>, bloques: u64 }
 
 fn cadena(u: &Unicorn<Sistema>, mut d: u64) -> String {
     let mut v = vec![];
@@ -55,19 +56,46 @@ fn sistema(u: &mut Unicorn<Sistema>) {
             let s = u.get_data_mut();
             if !bien { error(14) } else if a <= 2 { if a == 1 { s.salida.extend(&v) } v.len() as u64 } else { match s.archivos.get_mut(&a) { Some(f) => f.write(&v).map_or_else(fallo, |l| l as u64), None => error(9) } }
         }
-        // fstat, newfstatat: solo tamaño y clase
-        80 | 79 => {
-            let (l, clase) = if n == 80 { match u.get_data().archivos.get(&a) { Some(f) => (f.metadata().unwrap().len(), 0o100644u32), None => (0, 0o010600) } } else { (0, 0) };
-            if n == 79 { error(2) } else {
-                let mut s = [0u8; 128];
-                s[16..20].copy_from_slice(&clase.to_le_bytes());
-                s[20..24].copy_from_slice(&1u32.to_le_bytes());
-                s[48..56].copy_from_slice(&l.to_le_bytes());
-                s[56..60].copy_from_slice(&4096u32.to_le_bytes());
-                u.mem_write(b, &s).unwrap();
-                0
-            }
+        // pread64, pwrite64, ftruncate
+        67 => {
+            let mut v = vec![0; c as usize];
+            let l = u.get_data().archivos.get(&a).map_or(Ok(0), |f| f.read_at(&mut v, d));
+            match l { Ok(l) => { u.mem_write(b, &v[..l]).unwrap(); l as u64 } Err(e) => fallo(e) }
         }
+        68 => {
+            let mut v = vec![0; c as usize];
+            if u.mem_read(b, &mut v).is_err() { error(14) } else { u.get_data().archivos.get(&a).map_or(error(9), |f| f.write_at(&v, d).map_or_else(fallo, |l| l as u64)) }
+        }
+        46 => u.get_data().archivos.get(&a).map_or(error(9), |f| f.set_len(b).map_or_else(fallo, |_| 0)),
+        // fstat, newfstatat: sin fechas
+        80 | 79 => {
+            let vacia = n == 79 && d & 0x1000 != 0 && cadena(u, b).is_empty();
+            let (l, clase, nodo) = if n == 80 || vacia {
+                match u.get_data().archivos.get(&a) { Some(f) => { let m = f.metadata().unwrap(); (m.len(), 0o100644u32, m.ino()) } None => (0, 0o010600, a) }
+            } else {
+                match std::fs::metadata(u.get_data().dir.join(cadena(u, b))) { Ok(m) => (m.len(), if m.is_dir() { 0o040755 } else { 0o100644 }, m.ino()), Err(e) => return u.reg_write(A::X0, fallo(e)).unwrap() }
+            };
+            let mut s = [0u8; 128];
+            s[0..8].copy_from_slice(&1u64.to_le_bytes());
+            s[8..16].copy_from_slice(&nodo.to_le_bytes());
+            s[16..20].copy_from_slice(&clase.to_le_bytes());
+            s[20..24].copy_from_slice(&1u32.to_le_bytes());
+            s[48..56].copy_from_slice(&l.to_le_bytes());
+            s[56..60].copy_from_slice(&4096u32.to_le_bytes());
+            s[64..72].copy_from_slice(&l.div_ceil(512).to_le_bytes());
+            u.mem_write(if n == 80 { b } else { c }, &s).unwrap();
+            0
+        }
+        // faccessat, renameat
+        48 => { let r = u.get_data().dir.join(cadena(u, b)); std::fs::metadata(r).map_or_else(fallo, |_| 0) }
+        38 => { let r = |d| u.get_data().dir.join(cadena(u, d)); std::fs::rename(r(b), r(d)).map_or_else(fallo, |_| 0) }
+        // getcwd; readlinkat: nada es un enlace
+        17 => { u.mem_write(a, b"/\0").unwrap(); 2 }
+        78 => error(22),
+        // fcntl, fsync, fdatasync, fchmodat, fchownat, fchmod, fchown, utimensat, umask
+        25 | 82 | 83 | 53 | 54 | 52 | 55 | 88 | 166 => 0,
+        // getuid, geteuid, getgid, getegid
+        174..=177 => 1000,
         93 | 94 => { u.get_data_mut().codigo = Some(a as i32 & 255); u.emu_stop().unwrap(); 0 }
         96 => 100,
         // set_robust_list, futex, rseq, sigaltstack, rt_sigaction, rt_sigprocmask, madvise, mprotect, munmap
@@ -82,16 +110,16 @@ fn sistema(u: &mut Unicorn<Sistema>) {
         261 => { if d != 0 { u.mem_write(d, &[(8u64 << 20).to_le_bytes(), u64::MAX.to_le_bytes()].concat()).unwrap() } 0 }
         278 => { u.mem_write(a, &vec![7; b as usize]).unwrap(); b }
         29 => error(25),
-        78 | 48 | 17 | 216 | 160 => error(38),
+        216 | 160 => error(38),
         _ => { u.get_data_mut().raro = Some(n); error(38) }
     };
     u.reg_write(A::X0, r).unwrap();
 }
 
-/// Salida y código al terminar, y cuántas veces se entró en las funciones cambiadas. `cambios`: original -> nueva.
+/// Salida y código al terminar, y cuántas veces se entró en las funciones cambiadas. `cambios`: original -> nueva; `tope`: bloques.
 pub fn ejecutar(elf: &[u8], args: &[String], dir: &std::path::Path, imagen: Option<(u64, &[u8])>, cambios: &[(u64, u64)], tope: u64) -> ((Option<i32>, Vec<u8>), u64) {
     let o = object::File::parse(elf).unwrap();
-    let s = Sistema { salida: vec![], archivos: BTreeMap::new(), fin: 0, mapa: 0x5000_0000_0000, codigo: None, dir: dir.into(), raro: None };
+    let s = Sistema { salida: vec![], archivos: BTreeMap::new(), fin: 0, mapa: 0x5000_0000_0000, codigo: None, dir: dir.into(), raro: None, bloques: 0 };
     let mut u = Unicorn::new_with_data(Arch::ARM64, Mode::LITTLE_ENDIAN, s).unwrap();
     u.ctl_set_cpu_model(Arm64CpuModel::A72 as i32).unwrap();
     let pon = |u: &mut Unicorn<Sistema>, d: u64, v: &[u8], t: u64| {
@@ -116,8 +144,8 @@ pub fn ejecutar(elf: &[u8], args: &[String], dir: &std::path::Path, imagen: Opti
         u.mem_write(*de, &b(*de, e).to_le_bytes()).unwrap();
     }
     // argc, argv, entorno y vector auxiliar.
-    let mut sp = PILA - 4096;
-    let mut pos = PILA - 3000;
+    let mut sp = PILA - (1 << 18) - 4096;
+    let mut pos = PILA - (1 << 18);
     let mut dirs = vec![];
     for a in args { u.mem_write(pos, a.as_bytes()).unwrap(); dirs.push(pos); pos += a.len() as u64 + 1 }
     let aux = [(6u64, 4096u64), (25, PILA - 64), (3, 0), (16, 3), (0, 0)];
@@ -128,8 +156,9 @@ pub fn ejecutar(elf: &[u8], args: &[String], dir: &std::path::Path, imagen: Opti
     u.reg_write(A::SP, sp).unwrap();
     u.reg_write(A::CPACR_EL1, 3 << 20).unwrap();
     u.add_intr_hook(|u, n| if n == 2 { sistema(u) } else { u.emu_stop().unwrap() }).unwrap();
-    let r = u.emu_start(o.entry(), 0, tope, 0);
-    let _ = HookType::CODE;
+    // El tope es en bloques de instrucciones, para que no dependa de la carga del equipo.
+    u.add_block_hook(1, 0, move |u, _, _| { let s = u.get_data_mut(); s.bloques += 1; if s.bloques > tope { u.emu_stop().unwrap() } }).unwrap();
+    let r = u.emu_start(o.entry(), 0, 0, 0);
     let mut n = [0; 8];
     u.mem_read(CUENTA, &mut n).unwrap();
     if std::env::var_os("LEV_VERBOSO").is_some() { println!("    emulador: {r:?} en {:x}, llamada desconocida {:?}", u.pc_read().unwrap(), u.get_data().raro) }

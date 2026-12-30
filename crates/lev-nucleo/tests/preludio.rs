@@ -113,7 +113,7 @@ fn el_preludio_calcula_lo_mismo_que_el_interprete() {
         let ret = tipo(&e);
         let texto = esc(&e, 0);
         let params = ps.iter().enumerate().map(|(i, t)| (format!("p{i}"), *t)).collect();
-        let f = FuncionC { nombre: format!("f{k}"), ret: Some(ret), par: false, par_doble: false, varios: None, base_hilo: None, largo: false, variadica: false, params, vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(e))] };
+        let f = FuncionC { nombre: format!("f{k}"), ret: Some(ret), par: false, par_doble: false, varios: None, base_hilo: None, ptr32: false, largo: false, variadica: false, params, vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(e))] };
         t += &format!("__attribute__((noipa)) {}", f.escribir());
         for _ in 0..N {
             let a: Vec<u64> = ps.iter().map(|t| z.de(*t)).collect();
@@ -139,8 +139,8 @@ fn el_preludio_calcula_lo_mismo_que_el_interprete() {
     let d = std::env::temp_dir().join(format!("lev_preludio_{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     std::fs::write(d.join("p.c"), t).unwrap();
-    for opt in ["-O0", "-O2"] {
-        let o = std::process::Command::new("gcc").args(["-std=gnu17", "-fwrapv", "-fno-strict-aliasing", "-w", opt, "-o"]).arg(d.join("p")).arg(d.join("p.c")).arg("-lm").output().expect("hace falta gcc");
+    for (opt, otras) in [("-O0", &[][..]), ("-O2", &[]), ("-O2 -m32", &["-m32", "-O2", "-msse2", "-mfpmath=sse"])] {
+        let o = std::process::Command::new("gcc").args(if otras.is_empty() { vec![opt] } else { otras.to_vec() }).args(["-std=gnu17", "-fwrapv", "-fno-strict-aliasing", "-w", "-o"]).arg(d.join("p")).arg(d.join("p.c")).arg("-lm").output().expect("hace falta gcc");
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"));
         let s = std::process::Command::new(d.join("p")).output().unwrap();
         let s = String::from_utf8(s.stdout).unwrap();

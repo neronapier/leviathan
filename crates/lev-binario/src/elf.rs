@@ -223,7 +223,7 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
     dinamico(c, &e);
 
     for s in &e.secs {
-        if (s.nombre.starts_with(".plt") || s.nombre == ".MIPS.stubs") && s.marcas & 4 != 0 {
+        if (s.nombre.starts_with(".plt") || s.nombre == ".iplt" || s.nombre == ".MIPS.stubs") && s.marcas & 4 != 0 {
             c.trampolines.push((s.dir, s.dir.saturating_add(s.tam)));
         }
         if s.nombre == ".eh_frame" && s.tipo != 8 {
@@ -236,6 +236,7 @@ pub fn cargar<'a>(c: &mut Carga<'a>, b: &'a [u8]) -> Result<(), String> {
             simbolos_estaticos(c, &e, s);
         }
     }
+    elegidas(c);
     if c.eh_frame.is_empty()
         && let Some(h) = e.segs.iter().find(|s| s.tipo == 0x6474_e550)
         && let Some(dir) = eh_frame_desde_hdr(c, h.dir)
@@ -270,6 +271,15 @@ fn mips(c: &mut Carga, e: &Elf, marcas: u32, x64: bool) -> Result<(Arquitectura,
     let real = e.segs.iter().find(|s| s.tipo == 0x7000_0003).and_then(|s| trozo(e.b, s.pos, s.en_archivo).get(7)).copied();
     let abi = Mips { x64, mayor: e.o.mayor, suave: real == Some(3), fr: x64 || matches!(real, Some(4 | 6 | 7)), nan2008: marcas & 0x400 != 0 };
     Ok((if x64 { Arquitectura::Mips64 } else { Arquitectura::Mips32 }, Abi::Mips(abi)))
+}
+
+/// Las funciones que se eligen al cargar (`memcpy` en un programa estático) son como las de otra biblioteca: se sabe su
+/// nombre, si queda el símbolo de quien las elige, pero no cuál toca.
+fn elegidas(c: &mut Carga) {
+    for (ranura, a) in std::mem::take(&mut c.elegidas) {
+        let nombre = c.resolutores.iter().filter(|r| r.0 == a).map(|r| &r.1).min_by_key(|n| (n.starts_with('_'), n.len(), *n)).cloned();
+        c.importacion(nombre.unwrap_or_else(|| format!("elegida_{a:x}")), String::new(), Some(ranura), None);
+    }
 }
 
 /// Tabla de excepciones de ARM: una entrada por función, en orden, con su dirección relativa.
@@ -339,6 +349,9 @@ fn anotar_simbolo(c: &mut Carga, s: &Sim, dinamico: bool) {
     // En ARM, el bit 0 de una función dice que es de Thumb.
     let inicio = if c.bin.arquitectura == Arquitectura::Arm32 { s.valor & !1 } else { s.valor };
     let es_codigo = c.bin.es_codigo(s.valor);
+    if tipo == 10 {
+        c.resolutores.push((s.valor, s.nombre.clone()));
+    }
     let es_funcion = es_codigo && (matches!(tipo, 2 | 10) || (tipo == 0 && s.info >> 4 == 1 && s.nombre == "_start"));
     if es_funcion {
         if es_trozo(&s.nombre) {
@@ -592,22 +605,24 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
             c.punteros.push(a);
         }
         Resolutor => {
-            c.escribir_puntero(dir, a);
+            c.escribir_puntero(dir, 0);
+            c.elegidas.push((dir, a));
             c.semilla(a, None, Origen::Inicializador);
         }
         Simbolo { con_sumando, ranura } => {
             let Some(s) = s else { return };
             let a = if con_sumando { a } else { 0 };
             if s.seccion != 0 {
+                if s.info & 15 == 10 {
+                    // Lo que llega a la ranura es la función que elija, no ella.
+                    c.escribir_puntero(dir, 0);
+                    c.elegidas.push((dir, s.valor));
+                    return c.semilla(s.valor, None, Origen::Inicializador);
+                }
                 let v = s.valor.wrapping_add(a);
                 c.escribir_puntero(dir, v);
                 c.punteros.push(v);
-                if ranura && s.info & 15 == 10 {
-                    // Lo que hay en el símbolo es quien elige la función, no la función.
-                    c.semilla(s.valor, None, Origen::Inicializador);
-                } else if ranura {
-                    c.enlazadas.insert(dir, v);
-                }
+                if ranura { c.enlazadas.insert(dir, v); }
             } else {
                 c.escribir_puntero(dir, 0);
                 let b = biblioteca(s);

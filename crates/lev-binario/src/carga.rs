@@ -37,6 +37,10 @@ pub struct Carga<'a> {
     /// Zonas ejecutables que son datos y no código.
     pub no_codigo: Vec<(u64, u64)>,
     pub got: Option<u64>,
+    /// Funciones que eligen a otra al cargar el programa, por su dirección, y la función que se obtiene con ellas.
+    pub resolutores: Vec<(u64, String)>,
+    /// Ranuras que se rellenan con lo que elige un resolutor, y ese resolutor.
+    pub elegidas: Vec<(u64, u64)>,
     /// Ranuras de la PLT que el cargador rellena con una función del propio programa.
     pub enlazadas: FxHashMap<u64, u64>,
     /// MIPS sin `abicalls`: `gp` vale lo mismo en todo el programa, aunque haya una GOT.

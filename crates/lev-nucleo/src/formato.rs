@@ -4,6 +4,8 @@ use crate::func::Entorno;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pide {
     Entero,
+    /// Entero de 64 bits en todos los sistemas: en los de 32 ocupa dos sitios.
+    Doble,
     Real,
     /// `long double`: va en la pila aunque queden registros.
     Largo,
@@ -69,10 +71,13 @@ pub fn argumentos(f: &[u8], familia: Familia) -> Option<Vec<Pide>> {
         // Los posicionales (`%2$d`) pueden repetir u omitir argumentos.
         if f[ini..i].iter().any(|c| *c == b'$') || f.get(i) == Some(&b'$') { return None }
         let mut largo = false;
+        // `%I64d` de Windows; la marca `I` ya se ha saltado.
+        let mut doble = f[ini..i].ends_with(b"I64");
         while let Some(c) = f.get(i).filter(|c| b"hlLqjztwm".contains(c)) {
             // Sin conversión que lo acompañe, `%m` es el texto de `errno`.
             if *c == b'm' && familia == Familia::Imprime { break }
             largo |= *c == b'L';
+            doble |= b"qjL".contains(c) || *c == b'l' && f[i - 1] == b'l';
             i += 1;
         }
         let c = *f.get(i)?;
@@ -82,7 +87,7 @@ pub fn argumentos(f: &[u8], familia: Familia) -> Option<Vec<Pide>> {
             Familia::Imprime => match c {
                 b'm' => {}
                 _ if real => v.push(if largo { Pide::Largo } else { Pide::Real }),
-                b'd' | b'i' | b'u' | b'o' | b'x' | b'X' | b'c' | b'C' | b's' | b'S' | b'p' | b'n' | b'b' | b'B' => v.push(Pide::Entero),
+                b'd' | b'i' | b'u' | b'o' | b'x' | b'X' | b'c' | b'C' | b's' | b'S' | b'p' | b'n' | b'b' | b'B' => v.push(if doble && !b"cCsSpn".contains(&c) { Pide::Doble } else { Pide::Entero }),
                 _ => return None,
             },
             Familia::Lee => {
@@ -118,6 +123,7 @@ mod pruebas {
         assert_eq!(p("%d %5.2f %-*.*s %lu%c"), Some(vec![Entero, Real, Entero, Entero, Entero, Entero, Entero]));
         assert_eq!(p("%Lf %m %.14g %p"), Some(vec![Largo, Real, Entero]));
         assert_eq!(p("%.*Lg"), Some(vec![Entero, Largo]));
+        assert_eq!(p("%lld %ld %I64x %jd %llu%hhd"), Some(vec![Doble, Entero, Doble, Doble, Doble, Entero]));
         for t in ["%2$d %1$d", "%", "%k", "a%5", "%y"] { assert_eq!(p(t), None, "{t}") }
         let s = |t: &str| argumentos(t.as_bytes(), Familia::Lee);
         assert_eq!(s("%d %*d %lf %[^]a] %%%c"), Some(vec![Entero; 4]));

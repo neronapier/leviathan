@@ -504,7 +504,10 @@ pub(crate) fn funcion(p: &Prog, v: &Vista, f: &Func) -> m::Funcion {
             match base {
                 Valor::Dato(d) => r.datos.push(m::UsoDato { dir: d, uso: if guarda.is_some() { m::Uso::Escribe } else { m::Uso::Lee }, ancho }),
                 Valor::Local { v, desp } if !matches!(x.vals[v as usize], OrigenValor::Pila(_)) => {
-                    let gv = guarda.map_or(Valor::Desconocido, |i| x.valor(i, 0));
+                    // Dos punteros copiados de una vez en un programa de 32 bits no son uno.
+                    let varios = w > f.conv.ptr;
+                    let gv = guarda.map_or(Valor::Desconocido, |i| if varios { Valor::Desconocido } else { x.valor(i, 0) });
+                    let q = if varios && q == Naturaleza::Puntero { Naturaleza::Desconocida } else { q };
                     r.accesos.push(m::Acceso { v, desp, ancho, naturaleza: q, escribe: guarda.is_some(), escala, guarda: gv });
                 }
                 _ => {}
@@ -835,12 +838,13 @@ pub(crate) fn cabecera(p: &Prog, d: &Datos, g: &Globales, fs: &[m::Funcion]) -> 
     orden.sort_by_key(|k| !llamadas.contains(&(*k as u32)));
     for k in orden {
         let n = p.importadas[k].as_str();
-        if ya(n) || !vistas.insert(n) {
+        let partes = matches!((lev_nucleo::c::en_macro(n), &p.protos[k]), (Some(n), Some(f)) if f.params.len() != n);
+        if ya(n) && !partes || !vistas.insert(n) {
             continue;
         }
         let e = enlace(k, n);
         let _ = match &p.protos[k] {
-            Some(f) => writeln!(s, "{}{e};", lev_nucleo::func::Firma { nombre: n.into(), ..f.clone() }.declaracion()),
+            Some(f) => writeln!(s, "{}{e};", lev_nucleo::func::Firma { nombre: if partes { format!("({n})") } else { n.into() }, ..f.clone() }.declaracion()),
             None if g.ajenos.contains(n) && !llamadas.contains(&(k as u32)) => writeln!(s, "extern uint8_t {n}[]{e};"),
             None => writeln!(s, "uint64_t {n}(){e};"),
         };

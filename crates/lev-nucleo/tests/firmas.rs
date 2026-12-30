@@ -402,6 +402,154 @@ fn un_float_constante_sobre_medio_double_sigue_siendo_float() {
     let (f, c) = texto(&p, 0);
     assert_eq!(f.ret, Ret::Flotante(32), "{c}");
 }
+/// Nadie las llama directamente, así que solo su código dice que devuelven algo: un valor que se copia al registro de retorno y
+/// que nadie lee. Que por un camino al que no se llega ese valor sea un resto no lo desmiente (`pcache1Fetch` de sqlite).
+#[test]
+fn lo_que_se_pone_para_devolverlo_se_devuelve() {
+    // f0: blr x1; cbz w0, 1f; ldr x9, [x0]; 1: mov x0, x9; ret. f1: cbz x2, 1f; b f0; 1: mov x0, #0; ret.
+    let f0 = [ABRE, 0xd63f0020, 0x34000040, 0xf9400009, CIERRA, 0xaa0903e0, RET];
+    let p = arm64(&[&f0, &[0xb4000042, 0x17fffff8, 0xd2800000, RET]], None);
+    for k in 0..2 {
+        let (f, c) = texto(&p, k);
+        assert_eq!(f.ret, Ret::Entero(64), "{c}");
+    }
+}
+/// x86 de 32 bits: `void f0(int n, const char *t, ...) { f1(n, t, ap); }`. Los argumentos sin nombre se recogen donde los
+/// pone quien la llama, también un `double`, y un registro que solo alinea la pila no es uno de ellos.
+#[test]
+fn las_variadicas_propias_de_32_bits_reciben_todo() {
+    let p = x86(&[
+        &|a, f| {
+            a.lea(eax, dword_ptr(esp + 12)).unwrap(); a.push(eax).unwrap(); a.push(dword_ptr(esp + 12)).unwrap(); a.push(dword_ptr(esp + 12)).unwrap();
+            a.call(f[1]).unwrap(); a.add(esp, 12).unwrap(); a.ret().unwrap()
+        },
+        &|a, _| {
+            a.mov(eax, dword_ptr(esp + 12)).unwrap(); a.mov(edx, dword_ptr(esp + 4)).unwrap(); a.mov(eax, dword_ptr(eax)).unwrap();
+            a.add(eax, dword_ptr(esp + 8)).unwrap(); a.mov(dword_ptr(edx), eax).unwrap(); a.ret().unwrap()
+        },
+        &|a, f| {
+            a.sub(esp, 8).unwrap(); a.fld(qword_ptr(0x50_0000)).unwrap(); a.fstp(qword_ptr(esp)).unwrap(); a.push(77).unwrap(); a.push(0x50_0100).unwrap(); a.push(dword_ptr(esp + 20)).unwrap();
+            a.call(f[0]).unwrap(); a.add(esp, 20).unwrap(); a.ret().unwrap()
+        },
+        &|a, f| {
+            a.push(ecx).unwrap(); a.push(ecx).unwrap(); a.push(0x50_0100).unwrap(); a.push(dword_ptr(esp + 16)).unwrap();
+            a.call(f[0]).unwrap(); a.add(esp, 16).unwrap(); a.ret().unwrap()
+        },
+    ]);
+    let f = p.firma(p.dirs[0]).unwrap();
+    assert!(f.variadica && f.params.iter().map(|x| x.0).eq([Lugar::Pila(4), Lugar::Pila(8)]), "{f:?}");
+    let args = |k: usize| construir(&p, p.dirs[k]).unwrap().b.iter().flat_map(|b| &b.ef).find_map(|e| if let Ef::Llamar { args, .. } = &e.1 { Some(args.len()) } else { None }).unwrap();
+    #[cfg(feature = "ampliado")]
+    assert_eq!(args(2), 4, "{}", texto(&p, 2).1);
+    let (f, c) = texto(&p, 3);
+    assert!(args(3) == 2 && f.parametros().len() == 1, "{c}");
+}
+/// La mitad alta de un resultado de 64 bits va en EDX: si se pone y nadie la lee, es para devolverla.
+#[test]
+fn la_mitad_alta_que_nadie_recoge_se_devuelve() {
+    let p = x86(&[
+        &|a, _| { a.mov(eax, dword_ptr(esp + 4)).unwrap(); a.mov(edx, dword_ptr(esp + 8)).unwrap(); a.add(eax, 1).unwrap(); a.adc(edx, 0).unwrap(); a.mov(edx, edx).unwrap(); a.ret().unwrap() },
+        // Aquí EDX es un borrador.
+        &|a, _| { a.mov(edx, dword_ptr(esp + 4)).unwrap(); a.mov(eax, dword_ptr(edx)).unwrap(); a.ret().unwrap() },
+        &|a, _| { a.mov(eax, dword_ptr(esp + 4)).unwrap(); a.imul_2(eax, eax).unwrap(); a.pop(edx).unwrap(); a.push(edx).unwrap(); a.ret().unwrap() },
+    ]);
+    for (k, r) in [Ret::Entero(64), Ret::Entero(32), Ret::Entero(32)].into_iter().enumerate() {
+        let (f, c) = texto(&p, k);
+        assert_eq!(f.ret, r, "{c}");
+    }
+}
+/// Un parámetro que no se usa ocupa un sitio de la pila, no dos, y un `double` llega como los bits que son.
+#[test]
+fn los_parametros_de_32_bits_ocupan_su_sitio() {
+    let p = x86(&[&|a, _| { a.mov(eax, dword_ptr(esp + 8)).unwrap(); a.and(eax, 32).unwrap(); a.ret().unwrap() }]);
+    let c = texto(&p, 0).1;
+    assert!(!c.contains("64_t param"), "{c}");
+}
+/// `(*t)(a, b, 7)` sin tocar `a` ni `b`, que siguen en sus registros: si se pone el tercero, los dos primeros se pasan.
+#[test]
+fn a_una_desconocida_le_llega_lo_que_no_se_toca() {
+    // stp x29, x30, [sp, #-16]!; movz x9, #0x50, lsl #16; ldr x9, [x9, #0x100]; mov x2, #7; blr x9; ldp x29, x30, [sp], #16; ret
+    let p = arm64(&[&[0xa9bf7bfd, 0xd2a00a09, 0xf9408129, 0xd28000e2, 0xd63f0120, 0xa8c17bfd, RET]], None);
+    let (f, c) = texto(&p, 0);
+    let n = f.b.iter().flat_map(|b| &b.ef).find_map(|e| if let Ef::Llamar { args, .. } = &e.1 { Some(args.len()) } else { None });
+    assert!(n == Some(3) && f.parametros().iter().take(2).all(|x| x.1 > 0), "{n:?} {c}");
+}
+/// Dos bucles que comparten el final de una llamada, como en un intérprete: cada uno baja la pila por su cuenta y sube
+/// después de unirse. Los parámetros se siguen leyendo de donde están, y no de un sitio que depende de por dónde se llegó.
+#[test]
+fn la_pila_sigue_a_la_misma_altura_tras_unir_bucles() {
+    let p = x86(&[
+        &|a, f| {
+            let (mut uno, mut dos, mut junta) = (a.create_label(), a.create_label(), a.create_label());
+            a.push(ebx).unwrap(); a.xor(ebx, ebx).unwrap(); a.sub(esp, 8).unwrap();
+            a.set_label(&mut uno).unwrap();
+            a.mov(eax, dword_ptr(esp + 16)).unwrap(); a.cmp(dword_ptr(eax), 0).unwrap(); a.jz(dos).unwrap();
+            a.sub(esp, 12).unwrap(); a.push(eax).unwrap(); a.jmp(junta).unwrap();
+            a.set_label(&mut dos).unwrap();
+            a.inc(ebx).unwrap(); a.sub(esp, 12).unwrap(); a.push(dword_ptr(esp + 32)).unwrap();
+            a.set_label(&mut junta).unwrap();
+            a.call(f[1]).unwrap(); a.add(esp, 16).unwrap(); a.add(ebx, eax).unwrap(); a.cmp(ebx, 100).unwrap(); a.jl(uno).unwrap();
+            a.cmp(ebx, 200).unwrap(); a.jl(dos).unwrap();
+            a.mov(eax, ebx).unwrap(); a.add(esp, 8).unwrap(); a.pop(ebx).unwrap(); a.ret().unwrap()
+        },
+        &|a, _| { a.mov(eax, dword_ptr(esp + 4)).unwrap(); a.mov(eax, dword_ptr(eax)).unwrap(); a.ret().unwrap() },
+    ]);
+    let (f, c) = texto(&p, 0);
+    assert!(f.parametros().len() == 2 && !c.contains("marco"), "{c}");
+}
+/// `*(long long *)p = (unsigned)&local;`: gcc extiende el signo de un puntero de 32 bits, y la mitad alta tiene que ser 0.
+#[test]
+fn las_direcciones_de_32_bits_no_tienen_signo() {
+    let p = x86(&[&|a, f| {
+        a.sub(esp, 12).unwrap(); a.mov(eax, esp).unwrap(); a.movd(xmm0, eax).unwrap(); a.mov(ecx, dword_ptr(esp + 16)).unwrap();
+        a.movq(qword_ptr(ecx), xmm0).unwrap(); a.push(eax).unwrap(); a.call(f[1]).unwrap(); a.add(esp, 16).unwrap(); a.ret().unwrap()
+    }, &|a, _| { a.mov(eax, dword_ptr(esp + 4)).unwrap(); a.mov(dword_ptr(eax), 5).unwrap(); a.ret().unwrap() }]);
+    let c = texto(&p, 0).1;
+    assert!(c.contains("= (uint64_t)(uintptr_t)&marco"), "{c}");
+}
+/// `f1` usa EDX como borrador en un camino y por el otro lo deja como estaba; `f0` la llama dos veces. Ni `f1` recibe nada en
+/// EDX ni `f0` recoge de ahí lo que le pasa la segunda vez.
+#[test]
+fn dos_funciones_no_se_dan_la_razon_sobre_edx() {
+    let p = x86(&[&|a, f| {
+        a.push(ebx).unwrap(); a.mov(ebx, dword_ptr(esp + 8)).unwrap();
+        for _ in 0..3 { a.push(ebx).unwrap(); a.call(f[1]).unwrap(); a.add(esp, 4).unwrap(); a.add(ebx, eax).unwrap(); }
+        a.mov(eax, ebx).unwrap(); a.pop(ebx).unwrap(); a.ret().unwrap()
+    }, &|a, _| {
+        let mut fin = a.create_label();
+        a.mov(eax, dword_ptr(esp + 4)).unwrap(); a.cmp(dword_ptr(eax), 0).unwrap(); a.jz(fin).unwrap();
+        a.cmp(dword_ptr(eax + 4), 9).unwrap(); a.setg(dl).unwrap(); a.cmp(dword_ptr(eax + 8), 9).unwrap(); a.setg(dh).unwrap(); a.or(dl, dh).unwrap(); a.jz(fin).unwrap();
+        a.mov(edx, dword_ptr(0x50_0000)).unwrap(); a.mov(dword_ptr(eax), edx).unwrap();
+        a.set_label(&mut fin).unwrap(); a.mov(eax, dword_ptr(eax + 12)).unwrap(); a.ret().unwrap()
+    }]);
+    for k in 0..2 {
+        let (f, c) = texto(&p, k);
+        assert!(f.ret == Ret::Entero(32) && f.parametros().len() == 1, "{:?} {c}", f.ret);
+    }
+}
+/// Los dos registros que deja una función de biblioteca en 32 bits se recogen como un entero de 64. Con una estructura, `f`
+/// recibiría por delante la dirección donde dejarla.
+#[test]
+fn en_32_bits_dos_registros_no_son_una_estructura() {
+    let p = x86(&[&|a, f| {
+        let mut fin = a.create_label();
+        a.call(f[1]).unwrap(); a.mov(ecx, eax).unwrap(); a.test(edx, edx).unwrap(); a.jz(fin).unwrap(); a.mov(dword_ptr(0x50_0010), edx).unwrap();
+        a.set_label(&mut fin).unwrap(); a.mov(dword_ptr(0x50_0014), ecx).unwrap(); a.ret().unwrap()
+    }, &|a, _| { a.jmp(dword_ptr(0x50_0000)).unwrap() }]);
+    p.firmas.write().unwrap().insert(p.dirs[1], Firma { nombre: "strlen".into(), params: vec![], ret: Ret::Entero(32), variadica: false, no_vuelve: false, modifica: None, limpia: 0, sucia: false });
+    let c = generar(&construir(&p, p.dirs[0]).unwrap(), &p).unwrap().escribir();
+    assert!(!c.contains("(par64 (*)") && c.contains("en_par("), "{c}");
+}
+/// De una función que acaba en un salto que no se sabe a dónde va no se conoce la firma: quien la llama le pasa lo que deja
+/// puesto y recoge lo que usa. Dada por una sin argumentos ni resultado, el C la llamaba vacía, se quedaba con el real de
+/// antes y no avisaba.
+#[test]
+fn un_salto_sin_resolver_deja_la_firma_sin_saber() {
+    let p = arm64(&[&[ABRE, 0xd28000e1, 0xd28000a0, bl(3, 8), 0xd2a00a09, 0xfd000120, CIERRA, RET], &[0xd2c40010, 0xd61f0200]], None);
+    let (f, c) = texto(&p, 0);
+    let n = f.b.iter().flat_map(|b| &b.ef).find_map(|e| if let Ef::Llamar { args, .. } = &e.1 { Some(args.len()) } else { None });
+    assert!(n == Some(2) && f.parametros().is_empty() && !f.dudas.is_empty(), "{n:?} {:?} {c}", f.dudas);
+}
 /// `return x == 5 ? 1 : 114;` con el 114 puesto por la misma condición por la que después se salta, como hace un bloque IT de
 /// Thumb: lo que hubiera antes en EAX no cuenta.
 #[test]
@@ -468,6 +616,53 @@ fn el_signo_de_un_float_devuelto() {
     let (f, c) = texto(&p, 1);
     assert_eq!(f.ret, Ret::Flotante(32), "{c}");
     assert!(!c.contains("double"), "{c}");
+}
+/// Una variádica guarda los ocho registros antes de que se sepa que lo es. Dos funciones que se llaman entre sí no se quedan
+/// con los argumentos que pareció pedir al principio.
+#[test]
+fn las_recursivas_no_heredan_los_registros_de_una_variadica() {
+    // `f(a, b, ...)` de gcc: monta su va_list, la copia, guarda q0-q7 y x2-x7 y llama a vf(a, b, &copia).
+    let f: &[u32] = &[0xa9b07bfd, 0x128005e9, 0x12800fe8, 0x910003fd, 0x910343ea, 0x910403eb, 0xa9032feb, 0xf90023ea, 0x290923e9, 0xa9432fea, 0xa9012fea, 0xa94427e8, 0xa90227e8, 0x3d8017e0, 0x3d801be1, 0x3d801fe2, 0x3d8023e3, 0x3d8027e4, 0x3d802be5, 0x3d802fe6, 0x3d8033e7, 0xa90d0fe2, 0x910043e2, 0xa90e17e4, 0xa90f1fe6, bl(25, 28), 0xa8d07bfd, RET];
+    let vf: &[u32] = &[0xf9400448, 0xb9801849, 0xf8696900, 0x8b010000, RET];
+    // g(a): si a no es 0, h(a); si lo es, f(a, 7). h(a): g(a).
+    let g: &[u32] = &[ABRE, 0xb4000060, bl(35, 41), 0x14000003, 0xd28000e1, bl(38, 0), CIERRA, RET];
+    let p = arm64(&[f, vf, g, &[ABRE, bl(42, 33), CIERRA, RET]], None);
+    let n = |k: usize| { let (f, c) = texto(&p, k); (f.parametros().iter().filter(|x| x.1 > 0).count(), f.variadica(), c) };
+    let (v, g, h) = (n(0), n(2), n(3));
+    assert!(v.1, "{}", v.2);
+    assert!(g.0 == 1 && h.0 == 1, "{} {}", g.2, h.2);
+}
+/// Un camino por el que se pisa el valor que vigila la pila deja las comparaciones en el C. Ese valor tiene que ser uno solo:
+/// una variable sin iniciar puede dar otro en cada lectura, y la función terminaba en `__stack_chk_fail`.
+#[test]
+fn el_valor_que_vigila_la_pila_es_siempre_el_mismo() {
+    let p = dos(
+        |a| {
+            let mut l = a.create_label();
+            a.sub(rsp, 24).unwrap(); a.mov(rax, qword_ptr(0x28).fs()).unwrap(); a.mov(qword_ptr(rsp + 8), rax).unwrap();
+            a.test(edi, edi).unwrap(); a.jz(l).unwrap(); a.mov(qword_ptr(rsp + 8), 5).unwrap();
+            a.set_label(&mut l).unwrap(); a.mov(rax, qword_ptr(0x28).fs()).unwrap(); a.xor(eax, eax).unwrap(); a.mov(rcx, qword_ptr(0x28).fs()).unwrap();
+            a.cmp(rcx, qword_ptr(rsp + 8)).unwrap(); a.setne(al).unwrap(); a.mov(dword_ptr(rsi), eax).unwrap(); a.add(rsp, 24).unwrap(); a.ret().unwrap()
+        },
+        |a, _| { a.ret().unwrap() },
+    );
+    let c = texto(&p, 0).1;
+    assert!(c.contains(" = 0; /* valor que vigila la pila */"), "{c}");
+}
+/// x86 de 32 bits: `(*t)(fd, p[esp+4], n)` con `fd` y `n` recibidos en EAX y EDX. Nada más que esa llamada los usa, y no son relleno:
+/// detrás de EAX hay otro argumento. Se perdían, y quien la llamaba salía en N2 pasando ceros (`seekAndWriteFd` de sqlite).
+#[test]
+fn un_registro_en_la_pila_con_otro_detras_es_un_argumento() {
+    let p = x86(&[
+        &|a, _| {
+            a.sub(esp, 12).unwrap(); a.push(edx).unwrap(); a.push(eax).unwrap(); a.push(dword_ptr(esp + 24)).unwrap(); a.push(eax).unwrap();
+            a.call(dword_ptr(0x50_0000)).unwrap(); a.add(esp, 28).unwrap(); a.ret().unwrap()
+        },
+        &|a, f| { a.mov(eax, dword_ptr(esp + 4)).unwrap(); a.mov(edx, 9).unwrap(); a.push(5).unwrap(); a.call(f[0]).unwrap(); a.add(esp, 4).unwrap(); a.ret().unwrap() },
+    ]);
+    let n = construir(&p, p.dirs[0]).unwrap().b.iter().flat_map(|b| &b.ef).find_map(|e| if let Ef::Llamar { args, .. } = &e.1 { Some(args.len()) } else { None });
+    let (f, c) = texto(&p, 0);
+    assert!(n == Some(4) && f.parametros().len() == 3, "{c}");
 }
 /// En SPARC V9 un `long double` vuelve en %d0 y %d2: quien usa los dos no se queda solo con el primero.
 #[test]

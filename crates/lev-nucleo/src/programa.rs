@@ -92,6 +92,13 @@ pub fn estabilizar_con(e: &dyn Entorno, dirs: &[u64], nombre: &(dyn Fn(u64) -> S
                 if match marca { Some(m) => fs.insert(d | ZONA, m).is_none(), None => ronda <= 8 && fs.remove(&(d | ZONA)).is_some() } { cambian.push(d); }
                 if quiza > 0 { quizas.insert(d, quiza); }
                 if pone.is_empty() { puestos.remove(&d); } else { puestos.insert(d, pone); }
+                // Una variádica guarda todos los registros de los argumentos, y no se sabe que lo es hasta ver que da su dirección a
+                // otra. Dicho antes que los recibe con nombre, las que la llaman los pedirían, y entre recursivas no se olvida.
+                let fijos = e.convenio_de(d).fijos;
+                if ronda <= 3 && !f.variadica && fijos >= 6 && f.params.iter().any(|p| p.1 > 0 && p.0 == Lugar::Entero(fijos as u8 - 1)) {
+                    f.params.clear();
+                    sig.insert(d);
+                }
                 llamadas.insert(d, llama.clone());
                 dudosas.insert(d, Dudosa { ambigua, pasa, recoge, llama: llama.clone() });
                 if no.is_empty() { niegan.remove(&d); } else { niegan.insert(d, no); }

@@ -101,7 +101,7 @@ fn el_tipo_de_una_ayuda_es_el_del_preludio() {
 #[test]
 fn las_etiquetas_de_un_natural_estrecho_no_llevan_signo() {
     let e = E::Mem(Ty::N(8), bx(E::Var("p".into(), Ty::N(64))));
-    let c = FuncionC { nombre: "f".into(), varios: None, ret: None, par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("p".into(), Ty::N(64))], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Conmuta(e, vec![(vec![158], vec![S::Rompe])], vec![])] };
+    let c = FuncionC { nombre: "f".into(), varios: None, ret: None, par: false, par_doble: false, base_hilo: None, ptr32: false, largo: false, variadica: false, params: vec![("p".into(), Ty::N(64))], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Conmuta(e, vec![(vec![158], vec![S::Rompe])], vec![])] };
     assert!(c.escribir().contains("case 158:"), "{}", c.escribir());
 }
 #[test]
@@ -119,7 +119,7 @@ fn lo_que_c_no_define_no_equivale_a_detenerse() {
 #[test]
 fn sumar_un_bit_es_cambiarlo() {
     let v = || bx(E::Var("v".into(), Ty::Bool));
-    let c = FuncionC { nombre: "f".into(), varios: None, ret: Some(Ty::Bool), par: false, par_doble: false, base_hilo: None, largo: false, variadica: false, params: vec![("v".into(), Ty::Bool)], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(E::Bin(B::Add, Ty::Bool, v(), bx(E::Num(1, Ty::Bool)))))] };
+    let c = FuncionC { nombre: "f".into(), varios: None, ret: Some(Ty::Bool), par: false, par_doble: false, base_hilo: None, ptr32: false, largo: false, variadica: false, params: vec![("v".into(), Ty::Bool)], vars: vec![], marco: None, registros: vec![], punteros: vec![], cuerpo: vec![S::Retorna(Some(E::Bin(B::Add, Ty::Bool, v(), bx(E::Num(1, Ty::Bool)))))] };
     assert!(c.escribir().contains("v != true"), "{}", c.escribir());
 }
 /// Si se recoge un `double` de una función que declara un entero, la llamada se escribe con una conversión de la función

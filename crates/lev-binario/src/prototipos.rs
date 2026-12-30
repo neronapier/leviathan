@@ -58,6 +58,9 @@ struct Base {
     funciones: [FxHashMap<&'static str, &'static str>; 2],
 }
 
+/// Tipos de 64 bits en cualquier equipo.
+const DE_64: [&str; 7] = ["__off64_t", "off64_t", "__dev_t", "eventfd_t", "intmax_t", "uint64_t", "uintmax_t"];
+
 fn base() -> &'static Base {
     static BASE: OnceLock<Base> = OnceLock::new();
     BASE.get_or_init(|| {
@@ -73,7 +76,12 @@ fn base() -> &'static Base {
             match clave {
                 "T" => {
                     if let Some((c, texto)) = resto.split_once('\t') {
-                        b.tipos.push(TipoC { texto, clase: clase(c) });
+                        let clase = match clase(c) {
+                            // La base se generó en un equipo de 64 bits, donde son `long`; en los de 32 siguen siendo de 64.
+                            ClaseTipo::Palabra(s) if DE_64.contains(&texto) => ClaseTipo::Entero(64, s),
+                            c => c,
+                        };
+                        b.tipos.push(TipoC { texto, clase });
                     }
                 }
                 "L" => b.bibliotecas.push(resto),

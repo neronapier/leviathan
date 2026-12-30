@@ -7,10 +7,27 @@
 
 /* Resultado devuelto en dos registros. */
 typedef struct { uint64_t a, b; } par64;
+#if __SIZEOF_POINTER__ == 4
+/* Con registros de 32 bits, los dos son las mitades de un entero de 64: una estructura se devolvería en memoria. */
+static inline par64 en_par(uint64_t x)
+{
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return (par64){x >> 32, (uint32_t)x};
+#else
+    return (par64){(uint32_t)x, x >> 32};
+#endif
+}
+#endif
 /* Lo mismo en dos registros de coma flotante. */
 typedef struct { double a, b; } par_doble;
-/* Valor del puntero de pila al entrar en la función (x86-64). */
+/* Valor del puntero de pila al entrar en la función: en x86, la llamada ha dejado ahí la dirección de retorno. */
+#if defined(__x86_64__)
 #define pila_al_entrar ((uint64_t)__builtin_dwarf_cfa() - 8)
+#elif defined(__i386__)
+#define pila_al_entrar ((uint64_t)(uintptr_t)__builtin_dwarf_cfa() - 4)
+#else
+#define pila_al_entrar ((uint64_t)(uintptr_t)__builtin_dwarf_cfa())
+#endif
 /* Función de la que no se conoce la firma. */
 typedef uint64_t funcion();
 
@@ -56,8 +73,14 @@ static inline int32_t truncar32(double x) { return x >= -2147483648.0 && x < 214
 static inline int32_t redondear32(double x) { return truncar32(__builtin_rint(x)); }
 static inline uint32_t mul_alta_u32(uint32_t a, uint32_t b) { return (uint32_t)(((uint64_t)a * b) >> 32); }
 static inline int32_t mul_alta_i32(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 32); }
+#if __SIZEOF_POINTER__ == 4
+/* Aquí dividir 64 bits es llamar a la biblioteca, y puede que la función recuperada sea esa. */
+static inline uint32_t resto_larga_u32(uint32_t hi, uint32_t lo, uint32_t b) { hi %= b; for (int bit_n = 31; bit_n >= 0; bit_n--) { uint32_t sale = hi >> 31; hi = hi << 1 | (lo >> bit_n & 1); if (sale || hi >= b) hi -= b; } return hi; }
+static inline uint32_t division_larga_u32(uint32_t hi, uint32_t lo, uint32_t b) { uint32_t cociente = 0; hi %= b; for (int bit_n = 31; bit_n >= 0; bit_n--) { uint32_t sale = hi >> 31; hi = hi << 1 | (lo >> bit_n & 1); cociente <<= 1; if (sale || hi >= b) { hi -= b; cociente |= 1; } } return cociente; }
+#else
 static inline uint32_t division_larga_u32(uint32_t hi, uint32_t lo, uint32_t b) { return (uint32_t)(((uint64_t)hi << 32 | lo) / b); }
 static inline uint32_t resto_larga_u32(uint32_t hi, uint32_t lo, uint32_t b) { return (uint32_t)(((uint64_t)hi << 32 | lo) % b); }
+#endif
 static inline int32_t division_larga_i32(int32_t hi, uint32_t lo, int32_t b) { return (int32_t)((int64_t)((uint64_t)hi << 32 | lo) / b); }
 static inline int32_t resto_larga_i32(int32_t hi, uint32_t lo, int32_t b) { return (int32_t)((int64_t)((uint64_t)hi << 32 | lo) % b); }
 
@@ -68,12 +91,35 @@ static inline uint64_t bswap64(uint64_t x) { return __builtin_bswap64(x); }
 static inline uint64_t rotl64(uint64_t x, uint64_t n) { n &= 63; return n ? (uint64_t)((uint64_t)(x << n) | (x >> (64 - n))) : x; }
 static inline int64_t truncar64(double x) { return x >= -9223372036854775808.0 && x < 9223372036854775808.0 ? (int64_t)x : INT64_MIN; }
 static inline int64_t redondear64(double x) { return truncar64(__builtin_rint(x)); }
+#ifdef __SIZEOF_INT128__
 static inline uint64_t mul_alta_u64(uint64_t a, uint64_t b) { return (uint64_t)(((unsigned __int128)a * b) >> 64); }
 static inline int64_t mul_alta_i64(int64_t a, int64_t b) { return (int64_t)(((__int128)a * b) >> 64); }
 static inline uint64_t division_larga_u64(uint64_t hi, uint64_t lo, uint64_t b) { return (uint64_t)(((unsigned __int128)hi << 64 | lo) / b); }
 static inline uint64_t resto_larga_u64(uint64_t hi, uint64_t lo, uint64_t b) { return (uint64_t)(((unsigned __int128)hi << 64 | lo) % b); }
 static inline int64_t division_larga_i64(int64_t hi, uint64_t lo, int64_t b) { return (int64_t)((__int128)((unsigned __int128)hi << 64 | lo) / b); }
 static inline int64_t resto_larga_i64(int64_t hi, uint64_t lo, int64_t b) { return (int64_t)((__int128)((unsigned __int128)hi << 64 | lo) % b); }
+#else
+/* Con procesadores de 32 bits el compilador no tiene enteros de 128. */
+static inline uint64_t mul_alta_u64(uint64_t a, uint64_t b)
+{
+    uint64_t x = (a & UINT32_MAX) * (b & UINT32_MAX), y = (a >> 32) * (b & UINT32_MAX) + (x >> 32), z = (a & UINT32_MAX) * (b >> 32) + (y & UINT32_MAX);
+    return (a >> 32) * (b >> 32) + (y >> 32) + (z >> 32);
+}
+static inline int64_t mul_alta_i64(int64_t a, int64_t b) { return (int64_t)(mul_alta_u64((uint64_t)a, (uint64_t)b) - (a < 0 ? (uint64_t)b : 0) - (b < 0 ? (uint64_t)a : 0)); }
+static inline uint64_t division_larga_u64(uint64_t hi, uint64_t lo, uint64_t b)
+{
+    uint64_t q = 0;
+    for (int k = 0; k < 64; k++) { uint64_t s = hi >> 63; hi = hi << 1 | lo >> 63; lo <<= 1; q <<= 1; if (s || hi >= b) { hi -= b; q |= 1; } }
+    return q;
+}
+static inline uint64_t resto_larga_u64(uint64_t hi, uint64_t lo, uint64_t b) { return lo - division_larga_u64(hi, lo, b) * b; }
+static inline int64_t division_larga_i64(int64_t hi, uint64_t lo, int64_t b)
+{
+    uint64_t h = hi < 0 ? ~(uint64_t)hi + (lo == 0) : (uint64_t)hi, q = division_larga_u64(h, hi < 0 ? 0 - lo : lo, b < 0 ? 0 - (uint64_t)b : (uint64_t)b);
+    return (int64_t)((hi < 0) != (b < 0) ? 0 - q : q);
+}
+static inline int64_t resto_larga_i64(int64_t hi, uint64_t lo, int64_t b) { return (int64_t)(lo - (uint64_t)division_larga_i64(hi, lo, b) * (uint64_t)b); }
+#endif
 
 /* Como MINSD y MAXSD: si un operando no es un número, el resultado es el segundo. */
 #define fp_min(a, b) ({ __auto_type a_ = (a); __auto_type b_ = (b); a_ < b_ ? a_ : b_; })
