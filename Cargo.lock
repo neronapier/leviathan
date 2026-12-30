@@ -2492,6 +2492,8 @@ dependencies = [
  "texture2ddecoder",
  "ttf-parser",
  "wuff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

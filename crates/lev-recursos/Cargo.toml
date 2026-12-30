@@ -15,3 +15,6 @@ serde_json = "1.0.157"
 texture2ddecoder = "0.1.2"
 ttf-parser = "0.25.1"
 wuff = "0.2.10"
+# Las mismas que ya usa `image`: hacen falta los cuatro canales de los BLP sin convertir.
+zune-core = "0.5"
+zune-jpeg = "0.5.19"
