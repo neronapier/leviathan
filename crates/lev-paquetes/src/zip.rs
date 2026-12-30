@@ -1,6 +1,7 @@
 //! ZIP y derivados. Se guía por el directorio central, como hacen Java y Android: las cabeceras
 //! locales pueden mentir.
-use crate::util::*;
+use crate::{Clave, util::*};
+use std::io::Read;
 
 pub fn es(b: &[u8]) -> bool {
     b.starts_with(b"PK\x03\x04") || b.starts_with(b"PK\x05\x06")
@@ -24,6 +25,8 @@ struct Ent {
     largo: usize,
     crc: u32,
     pos: usize,
+    /// Su ficha en el directorio central.
+    ficha: (usize, usize),
 }
 
 fn directorio(b: &[u8]) -> Res<Vec<Ent>> {
@@ -75,16 +78,56 @@ fn directorio(b: &[u8]) -> Res<Vec<Ent>> {
             largo: us(largo)?,
             crc: le32(b, i + 16)?,
             pos: suma(base, us(p)?)?,
+            ficha: (i, 46 + ln + le),
         });
         i += 46 + ln + le + lc;
     }
     Ok(v)
 }
 
-fn extraer(b: &[u8], e: &Ent, queda: usize) -> Res<Vec<u8>> {
-    if e.cifrado {
-        return Err("está cifrado con contraseña".into());
+/// Un archivo cifrado, con la biblioteca `zip`: se le da un ZIP con solo ese archivo, para que el resto, sea como sea, no
+/// influya.
+fn descifrar(b: &[u8], e: &Ent, queda: usize, clave: Option<&Clave>) -> Res<Vec<u8>> {
+    use zip::result::ZipError;
+    let mut ficha = tramo(b, e.ficha.0, e.ficha.1)?.to_vec();
+    if le16(&ficha, 8)? & 0x40 != 0 {
+        return Err("va cifrado con el sistema propio de PKWARE, que no se abre".into());
     }
+    let clave = clave.ok_or(crate::clave::FALTA)?;
+    if e.largo > queda || e.comp > queda {
+        return Err(TOPE.into());
+    }
+    if tramo(b, e.pos, 4)? != b"PK\x03\x04" {
+        return Err("cabecera local dañada".into());
+    }
+    let cab = 30 + le16(b, e.pos + 26)? as usize + le16(b, e.pos + 28)? as usize;
+    let mut uno = tramo(b, e.pos, suma(cab, e.comp)?)?.to_vec();
+    let inicio = u32::try_from(uno.len()).map_err(|_| "un archivo cifrado de más de 4 GB no se abre")?;
+    ficha[32..34].fill(0);
+    ficha[42..46].fill(0);
+    let largo = ficha.len() as u32;
+    uno.extend(ficha);
+    uno.extend(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+    uno.extend(largo.to_le_bytes());
+    uno.extend(inicio.to_le_bytes());
+    uno.extend([0, 0]);
+    let aes = e.metodo == 99;
+    protegido(|| {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(uno)).map_err(|e| e.to_string())?;
+        let mut f = z.by_index_decrypt(0, clave.bytes()).map_err(|e| match e {
+            ZipError::InvalidPassword => crate::clave::NO_ES.to_string(),
+            ZipError::UnsupportedArchive(_) => "su compresión no se admite dentro de un cifrado".into(),
+            e => e.to_string(),
+        })?;
+        let mut v = vec![];
+        // ZipCrypto solo comprueba un byte de la clave: una de cada 256 malas llega hasta aquí.
+        let mal = || if aes { "está dañado: no coincide su comprobación".to_string() } else { crate::clave::NO_SE_SABE.into() };
+        std::io::Read::take(&mut f, e.largo as u64 + 1).read_to_end(&mut v).map_err(|_| mal())?;
+        exacto(v, e.largo).map_err(|_| mal())
+    })
+}
+
+fn extraer(b: &[u8], e: &Ent, queda: usize) -> Res<Vec<u8>> {
     if e.largo > queda {
         return Err(TOPE.into());
     }
@@ -131,7 +174,9 @@ pub fn abrir(b: &[u8], s: &mut Salida) -> Res<()> {
             s.especiales += 1;
             continue;
         }
-        s.intentar(&e.nombre, extraer(b, &e, s.queda()))?;
+        let r = if e.cifrado { descifrar(b, &e, s.queda(), s.clave.as_ref()) } else { extraer(b, &e, s.queda()) };
+        s.clave_buena |= e.cifrado && r.is_ok();
+        s.intentar(&e.nombre, r)?;
     }
     Ok(())
 }

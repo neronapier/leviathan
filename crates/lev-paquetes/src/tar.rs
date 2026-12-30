@@ -255,9 +255,9 @@ pub fn abrir_deb(b: &[u8], s: &mut Salida) -> Res<()> {
             if n.starts_with("data") {
                 abrir(&t, s)?;
             } else {
-                let mut c = Salida::nueva(crate::Limites { bytes: s.queda() as u64, entradas: 1000 });
+                let mut c = Salida::nueva(crate::Limites { bytes: s.queda() as u64, entradas: 1000 }, s.clave.clone());
                 abrir(&t, &mut c)?;
-                let (e, avisos) = c.terminar();
+                let (e, avisos, _) = c.terminar();
                 for e in e {
                     s.poner(&format!("DEBIAN/{}", e.ruta), e.datos)?;
                 }

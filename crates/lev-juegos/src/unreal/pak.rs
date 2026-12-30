@@ -1,15 +1,34 @@
-//! Archivos .pak de Unreal: índice y contenido sin cifrar.
+//! Archivos .pak de Unreal: índice y contenido. Lo cifrado, solo con la clave que dé el usuario.
 use crate::deteccion::parte;
 use super::iostore::{expande, texto};
 use crate::Arbol;
 use crate::util::*;
+use lev_paquetes::clave::{Aes, FALTA, MAL_ESCRITA, NO_ES, NO_SE_SABE, aes_ecb};
 
 pub const MARCA: u32 = 0x5a6f_12e1;
 pub struct Pie {
     pub version: u32,
     pub cifrado: bool,
     indice: (u64, u64),
+    /// SHA-1 del índice, ya descifrado.
+    suma: [u8; 20],
     metodos: Vec<String>,
+}
+/// La clave del usuario, como la usa Unreal.
+pub fn llave(a: &dyn Arbol) -> Res<Aes> {
+    a.clave().ok_or(FALTA)?.aes256().ok_or(MAL_ESCRITA.into())
+}
+/// Un tramo del archivo. Lo cifrado ocupa bloques enteros de 16 bytes.
+pub fn descifrada(a: &dyn Arbol, r: &str, pos: u64, largo: u64, k: Option<&Aes>) -> Res<Vec<u8>> {
+    let Some(k) = k else { return parte(a, r, pos, largo) };
+    let mut d = parte(a, r, pos, largo.checked_next_multiple_of(16).ok_or("tamaño imposible")?)?;
+    aes_ecb(k, &mut d);
+    d.truncate(largo as usize);
+    Ok(d)
+}
+/// ¿Empieza por la carpeta de montaje? Con otra clave no saldría un texto.
+pub fn montado(b: &[u8]) -> bool {
+    texto(&mut Lector::nuevo(b, false)).is_ok_and(|t| !t.is_empty() && t.len() < 1024 && t.chars().all(|c| !c.is_control() && c != char::REPLACEMENT_CHARACTER))
 }
 #[derive(Clone, Default)]
 pub struct Entrada {
@@ -36,7 +55,7 @@ pub fn pie(a: &dyn Arbol, r: &str) -> Option<Pie> {
     if indice.0.checked_add(indice.1).is_none_or(|f| f > n) {
         return None;
     }
-    l.bytes(20).ok()?;
+    let suma = *l.bytes(20).ok()?.first_chunk()?;
     let cifrado = version >= 4 && i > 0 && c[i - 1] == 1;
     if version == 9 {
         l.u8().ok()?;
@@ -47,7 +66,7 @@ pub fn pie(a: &dyn Arbol, r: &str) -> Option<Pie> {
             metodos.push(String::from_utf8_lossy(b).trim_end_matches('\0').to_string());
         }
     }
-    Some(Pie { version, cifrado, indice, metodos })
+    Some(Pie { version, cifrado, indice, suma, metodos })
 }
 impl Pie {
     fn corta(&self) -> bool {
@@ -117,7 +136,11 @@ impl Pie {
         Ok(v)
     }
     fn fichas(&self, a: &dyn Arbol, r: &str) -> Res<Vec<Entrada>> {
-        let b = parte(a, r, self.indice.0, self.indice.1)?;
+        let k = if self.cifrado { Some(llave(a)?) } else { None };
+        let b = descifrada(a, r, self.indice.0, self.indice.1, k.as_ref())?;
+        if k.is_some() && <sha1::Sha1 as sha1::Digest>::digest(&b)[..] != self.suma {
+            return Err(if montado(&b) { "el índice está dañado: no coincide su suma" } else { NO_ES }.into());
+        }
         let mut l = Lector::nuevo(&b, false);
         let monte = texto(&mut l)?;
         let monte = monte.trim_start_matches("../").trim_start_matches('/').to_string();
@@ -141,7 +164,7 @@ impl Pie {
         l.bytes(20)?;
         let breves = l.bloque()?;
         let sueltas = (0..l.cuenta(53)?).map(|_| self.ficha(&mut l)).collect::<Res<Vec<_>>>()?;
-        let d = parte(a, r, pos, largo)?;
+        let d = descifrada(a, r, pos, largo, k.as_ref())?;
         let mut l = Lector::nuevo(&d, false);
         for _ in 0..l.cuenta(8)? {
             let carpeta = texto(&mut l)?;
@@ -170,10 +193,28 @@ impl Pie {
             _ => "Oodle o propio",
         }
     }
+    /// Si la clave abre los archivos cifrados. El índice sin cifrar no lo dice: se prueba con unos pocos, y `false` es que
+    /// ninguno permite comprobarlo.
+    pub fn comprueba(&self, a: &dyn Arbol, r: &str, v: &[Entrada]) -> Res<bool> {
+        llave(a)?;
+        if self.cifrado { return Ok(true) }
+        let mut v: Vec<&Entrada> = v.iter().filter(|e| e.cifrada && e.largo > 0).collect();
+        v.sort_by_key(|e| (e.metodo == 0, e.largo));
+        let mut mal = false;
+        for e in v.iter().take(12).chain(v.iter().filter(|e| super::es_paquete(&e.ruta)).take(4)) {
+            let d = self.contenido(a, r, e);
+            if e.metodo != 0 && !matches!(&d, Err(x) if x == super::iostore::SIN_OODLE) || super::es_paquete(&e.ruta) {
+                if d.is_ok_and(|d| !super::es_paquete(&e.ruta) || d.starts_with(&[0xc1, 0x83, 0x2a, 0x9e])) { return Ok(true) }
+                mal = true;
+            } else if d.is_ok_and(|d| lev_recursos::reconocer(&d).is_some()) { return Ok(true) }
+        }
+        if mal { Err(NO_SE_SABE.into()) } else { Ok(false) }
+    }
     pub fn contenido(&self, a: &dyn Arbol, r: &str, e: &Entrada) -> Res<Vec<u8>> {
+        let k = if e.cifrada { Some(llave(a)?) } else { None };
         if e.metodo == 0 {
             let i = e.pos.checked_add(self.cabecera(0, 0)).ok_or("posición imposible")?;
-            return parte(a, r, i, e.largo);
+            return descifrada(a, r, i, e.largo, k.as_ref());
         }
         let m = self.metodo(e.metodo).to_string();
         if e.largo > TOPE as u64 {
@@ -183,7 +224,7 @@ impl Pie {
         for (i, f) in &e.bloques {
             // Hasta la versión 4 las posiciones cuentan desde el principio del pak.
             let i2 = if self.version >= 5 { e.pos.checked_add(*i) } else { Some(*i) }.ok_or("posición imposible")?;
-            let d = parte(a, r, i2, f.checked_sub(*i).ok_or("bloque imposible")?)?;
+            let d = descifrada(a, r, i2, f.checked_sub(*i).ok_or("bloque imposible")?, k.as_ref())?;
             let n = (e.largo as usize).saturating_sub(v.len()).min(if e.bloque == 0 { usize::MAX } else { e.bloque as usize });
             v.extend(expande(&m, &d, n)?);
         }

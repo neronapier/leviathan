@@ -1,5 +1,6 @@
 //! Ventana de Leviathan. Distribución de un desensamblador clásico: programa y símbolos a la
 //! izquierda, desensamblado al centro, código decompilado a la derecha y detalle abajo.
+mod clave;
 mod codigo;
 mod correcciones;
 pub mod datos;
@@ -10,7 +11,7 @@ pub mod tema;
 pub use codigo::reservada;
 
 use crate::bruto::{Bruto, Maquina};
-use crate::analisis::{sha256, Contenido, Control};
+use crate::analisis::{Cerrado, sha256, Contenido, Control};
 use crate::persistencia::{self, Abierto};
 use crate::verificar::Opciones;
 use anyhow::Result;
@@ -64,10 +65,12 @@ enum Dialogo {
     Bruto { ruta: PathBuf, maquina: Maquina, base: String, error: Option<String> },
     /// Quién lleva el modelo de la IA.
     Ia { con: crate::ia::proceso::Con, error: Option<String> },
+    Clave(clave::Pedida),
     Atajos,
 }
 enum Aviso {
     Abrir(PathBuf),
+    AbrirConClave(PathBuf),
     AbrirBruto(PathBuf),
     /// Qué documento, por su carpeta, y adónde: mientras se elegía el sitio se pudo pasar a otro.
     Exportar(PathBuf, PathBuf),
@@ -83,6 +86,7 @@ struct Tarea {
     nombre: String,
     /// Función en la que se corrigió algo, si se repite por eso.
     correccion: Option<u64>,
+    con_clave: bool,
 }
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -129,7 +133,7 @@ pub struct App {
     tarea: Option<Tarea>,
     error: Option<String>,
     /// Programas a la espera de que termine el análisis actual.
-    cola: Vec<(PathBuf, Option<Bruto>, Option<u64>)>,
+    cola: Vec<(PathBuf, Option<Bruto>, Option<u64>, Option<lev_paquetes::Clave>)>,
     /// Los nombres que se están poniendo en programas que no son nativos.
     puestos: Vec<correcciones::Puesto>,
     elegir_ruta: ElegirRuta,
@@ -146,7 +150,7 @@ pub struct App {
 
 /// Una ruta que hay que preguntar. Las que se escriben llevan el nombre propuesto.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Pedido { Abrir, AbrirBruto, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String), Modelo, Servidor }
+pub enum Pedido { Abrir, AbrirBruto, AbrirConClave, AbrirCarpeta, CarpetaDestino, Programa(String), Grafo(String), Modelo, Servidor }
 type ElegirRuta = std::sync::Arc<dyn Fn(Pedido) -> Option<PathBuf> + Send + Sync>;
 /// El diálogo del sistema.
 fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
@@ -154,6 +158,7 @@ fn dialogo_del_sistema(p: Pedido) -> Option<PathBuf> {
     match p {
         Pedido::Abrir => d("Abrir programa").pick_file(),
         Pedido::AbrirBruto => d("Abrir código máquina sin formato").pick_file(),
+        Pedido::AbrirConClave => d("Abrir un archivo cifrado").pick_file(),
         Pedido::AbrirCarpeta => d("Abrir la carpeta de un programa o un juego").pick_folder(),
         Pedido::CarpetaDestino => d("Carpeta donde exportar el código").pick_folder(),
         Pedido::Modelo => d("Elegir un modelo GGUF").add_filter("Modelo GGUF", &["gguf"]).pick_file(),
@@ -278,20 +283,20 @@ impl App {
     }
     /// Con `bruto`, el archivo es código máquina sin formato.
     pub fn analizar_como(&mut self, ruta: PathBuf, bruto: Option<Bruto>, ctx: &egui::Context) {
-        self.repetir(ruta, bruto, None, ctx);
+        self.repetir(ruta, bruto, None, None, ctx);
     }
     /// Con `correccion`, ya está abierto y se vuelve a la misma función.
-    fn repetir(&mut self, ruta: PathBuf, bruto: Option<Bruto>, correccion: Option<u64>, ctx: &egui::Context) {
+    fn repetir(&mut self, ruta: PathBuf, bruto: Option<Bruto>, correccion: Option<u64>, clave: Option<lev_paquetes::Clave>, ctx: &egui::Context) {
         if self.tarea.is_some() {
             // Una sola repetición recoge todas las correcciones que haya.
             self.cola.retain(|x| correccion.is_none() || x.2.is_none() || (&x.0, x.1) != (&ruta, bruto));
-            self.cola.push((ruta, bruto, correccion));
+            self.cola.push((ruta, bruto, correccion, clave));
             return;
         }
         self.error = None;
         let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let ctl = Arc::new(Control::default());
-        self.tarea = Some(Tarea { ctl: ctl.clone(), inicio: Instant::now(), nombre: nombre.clone(), correccion });
+        self.tarea = Some(Tarea { ctl: ctl.clone(), inicio: Instant::now(), nombre: nombre.clone(), correccion, con_clave: clave.is_some() });
         if correccion.is_none() {
             self.consola.push((false, format!("Analizando {}", ruta.display())));
         }
@@ -308,10 +313,10 @@ impl App {
                 let limpio: String = nombre.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(60).collect();
                 salida = base.join(format!("{limpio}-{}{}", &h[..12], bruto.map_or(String::new(), |x| format!("-{}-{:x}", x.maquina.nombre(), x.base))));
                 // Un fallo interno con un archivo raro se informa, no deja la ventana esperando.
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| persistencia::abrir(&ruta, &salida, &Opciones { bruto, ..Default::default() }, false, &ctl)))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| persistencia::abrir(&ruta, &salida, &Opciones { bruto, clave, ..Default::default() }, false, &ctl)))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("fallo interno al analizar {}", ruta.display())))
             });
-            let _ = tx.send(Aviso::Listo(correcciones::Origen { ruta, bruto, salida }, r));
+            let _ = tx.send(Aviso::Listo(correcciones::Origen { ruta, bruto, salida, cerrado: matches!(&r, Ok(a) if a.pega.is_some()) }, r));
             ctx.request_repaint();
         });
     }
@@ -320,6 +325,7 @@ impl App {
         while let Ok(a) = self.rx.try_recv() {
             match a {
                 Aviso::Abrir(p) => self.analizar(p, ctx),
+                Aviso::AbrirConClave(ruta) => self.preguntar_clave(ruta),
                 Aviso::AbrirBruto(ruta) => self.preguntar_bruto(ruta),
                 Aviso::Exportar(de, p) => {
                     let r = self.de_carpeta(&de).and_then(|v| persistencia::escribir_entero(&p, v.exportar_como(p.extension().and_then(|e| e.to_str()).unwrap_or("c")).as_bytes()).map_err(|e| format!("{e:#}")));
@@ -339,7 +345,7 @@ impl App {
                     let Some(tarea) = self.tarea.take() else { continue };
                     let (t, cancelado) = (tarea.inicio.elapsed().as_secs_f32(), tarea.ctl.cancelar.load(Relaxed));
                     match r {
-                        Ok(Abierto { docs, guardado, calculadas, avisos, .. }) => {
+                        Ok(Abierto { docs, guardado, calculadas, avisos, pega, .. }) => {
                             self.consola.push((false, match (tarea.correccion, guardado) {
                                 (Some(_), _) if !docs.iter().any(|d| matches!(d.contenido, Contenido::Nativo { .. })) => format!("Programa vuelto a escribir en {t:.1} s"),
                                 (Some(_), _) => format!("Corrección aplicada en {t:.1} s: {calculadas} funciones calculadas de nuevo"),
@@ -379,11 +385,17 @@ impl App {
                             } else if let Some(i) = primero {
                                 self.elegir_doc(i);
                             }
+                            if let Some(p) = pega {
+                                let c = Cerrado { pega: p, texto: format!("{} tiene partes cifradas sin abrir. Para abrirlas, usa Archivo > Dar la clave.", tarea.nombre) };
+                                if tarea.con_clave || !guardado { self.pedir_clave_de(&origen, None, &c, tarea.con_clave); }
+                                self.consola.push((true, c.texto));
+                            }
                         }
                         Err(_) if cancelado => {
                             if tarea.correccion.is_some() { self.quitar_puestos() }
                             self.consola.push((false, format!("Análisis de {} cancelado", tarea.nombre)));
                         }
+                        Err(e) if e.downcast_ref::<Cerrado>().is_some_and(|c| self.pedir_clave_de(&origen, tarea.correccion, c, tarea.con_clave)) => self.consola.push((true, format!("{e:#}"))),
                         Err(e) => {
                             if tarea.correccion.is_some() { self.quitar_puestos() }
                             let e = format!("{e:#}");
@@ -395,7 +407,7 @@ impl App {
                     if !self.cola.is_empty() {
                         let sig = self.cola.remove(0);
                         let error = self.error.take();
-                        self.repetir(sig.0, sig.1, sig.2, ctx);
+                        self.repetir(sig.0, sig.1, sig.2, sig.3, ctx);
                         self.error = error;
                     }
                 }
@@ -613,6 +625,28 @@ impl App {
     }
     fn pedir_bruto(&self, ctx: &egui::Context) {
         self.pedir_ruta(ctx, Pedido::AbrirBruto, Aviso::AbrirBruto);
+    }
+    /// Abre el diálogo de la clave si no hay otro delante.
+    fn pedir_clave_de(&mut self, o: &correcciones::Origen, correccion: Option<u64>, c: &Cerrado, dada: bool) -> bool {
+        if self.dialogo.is_some() { return false }
+        // Una sola repetición recoge todas las correcciones que haya.
+        if correccion.is_some() { self.cola.retain(|x| x.2.is_none() || (&x.0, x.1) != (&o.ruta, o.bruto)) }
+        let a_medias = correccion.is_none() && self.origenes.values().any(|x| x.salida == o.salida);
+        let mut p = clave::Pedida::nueva(o.ruta.clone(), o.bruto, correccion).tras(c, dada);
+        p.a_medias = a_medias;
+        self.preguntar(Dialogo::Clave(p));
+        true
+    }
+    /// El programa que se ve, si le quedan partes cifradas.
+    fn cerrado(&self) -> Option<&correcciones::Origen> {
+        self.origenes.get(&self.vista()?.doc.dir).filter(|o| o.cerrado)
+    }
+    fn dar_clave(&mut self) {
+        let Some(o) = self.cerrado().cloned() else { return };
+        self.pedir_clave_de(&o, None, &Cerrado { pega: lev_paquetes::Pega::Falta, texto: String::new() }, false);
+    }
+    fn pedir_con_clave(&self, ctx: &egui::Context) {
+        self.pedir_ruta(ctx, Pedido::AbrirConClave, Aviso::AbrirConClave);
     }
     fn pedir_carpeta(&self, ctx: &egui::Context) {
         self.pedir_ruta(ctx, Pedido::AbrirCarpeta, Aviso::Abrir);

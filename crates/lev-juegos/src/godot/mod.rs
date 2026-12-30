@@ -4,6 +4,7 @@ pub mod guion;
 mod variante;
 
 use crate::util::*;
+use lev_paquetes::clave::{Aes, FALTA, MAL_ESCRITA, NO_SE_SABE, aes_cfb, aes_ecb};
 use crate::{Arbol, Extraido, Informe};
 use lev_recursos::textura::{Canal, Pixel, RGB565, RGBA8, decodificar};
 use rayon::prelude::*;
@@ -25,8 +26,36 @@ pub struct Paquete {
 }
 const MARCA: &[u8] = b"GDPC";
 
-/// Lee el índice. `leer` da `n` bytes desde una posición; `inicio` es dónde empieza el paquete.
-pub fn indice(leer: &dyn Fn(u64, usize) -> Vec<u8>, inicio: u64, total: u64) -> Res<Paquete> {
+fn le64(b: &[u8], i: usize) -> Res<u64> {
+    Lector::nuevo(tramo(b, i, 8)?, false).u64()
+}
+type Leer<'a> = &'a dyn Fn(u64, usize) -> Vec<u8>;
+/// Un tramo cifrado por Godot 4 (`FileAccessEncrypted`): MD5 de lo original, largo, vector de inicio y datos en CFB.
+fn cuatro(leer: Leer, pos: u64, total: u64, k: &Aes) -> Res<Vec<u8>> {
+    let c = leer(pos, 40);
+    let largo = le64(&c, 16)?;
+    let n = largo.checked_next_multiple_of(16).filter(|n| pos.checked_add(40).and_then(|p| p.checked_add(*n)).is_some_and(|f| f <= total) && *n <= TOPE as u64).ok_or("un archivo cifrado se sale del paquete")?;
+    let mut d = leer(pos + 40, n as usize);
+    if d.len() as u64 != n { return Err("un archivo cifrado está cortado".into()) }
+    aes_cfb(k, c[24..].first_chunk().ok_or("cabecera cortada")?, &mut d);
+    entero(d, largo, &c[..16])
+}
+/// Un guion cifrado por Godot 3 (`.gde`): marca, modo, MD5, largo y datos en ECB.
+fn tres(b: &[u8], k: &Aes) -> Res<Vec<u8>> {
+    let largo = le64(b, 24)?;
+    let n = largo.checked_next_multiple_of(16).and_then(|n| usize::try_from(n).ok()).ok_or("largo imposible")?;
+    let mut d: Vec<u8> = b.get(32..).and_then(|b| b.get(..n)).ok_or("un guion cifrado está cortado")?.to_vec();
+    aes_ecb(k, &mut d);
+    entero(d, largo, &b[8..24])
+}
+fn entero(mut d: Vec<u8>, largo: u64, suma: &[u8]) -> Res<Vec<u8>> {
+    d.truncate(largo as usize);
+    if <md5::Md5 as md5::Digest>::digest(&d)[..] == *suma { Ok(d) } else { Err(NO_SE_SABE.into()) }
+}
+const GDE: &[u8] = b"GDEC";
+
+/// Lee el índice; si va cifrado, con `clave`. `leer` da `n` bytes desde una posición; `inicio` es dónde empieza el paquete.
+pub fn indice(leer: Leer, inicio: u64, total: u64, clave: Option<&Aes>) -> Res<Paquete> {
     let c = leer(inicio, 112);
     let mut l = Lector::nuevo(&c, false);
     if l.bytes(4)? != MARCA {
@@ -50,12 +79,16 @@ pub fn indice(leer: &dyn Fn(u64, usize) -> Vec<u8>, inicio: u64, total: u64) -> 
         }
     }
     let mut p = Paquete { formato, version, entradas: vec![], cifrado: marcas & 1 != 0 };
-    if p.cifrado {
+    if p.cifrado && clave.is_none() {
         return Ok(p);
     }
     let resto = total.checked_sub(dir).ok_or("índice fuera del archivo")?;
     // El índice de un juego grande ocupa unos pocos MiB.
-    let d = leer(dir, resto.min(256 << 20) as usize);
+    let d = match clave.filter(|_| p.cifrado) {
+        // Solo la cuenta va sin cifrar.
+        Some(k) => [leer(dir, 4), cuatro(leer, dir + 4, total, k)?].concat(),
+        None => leer(dir, resto.min(256 << 20) as usize),
+    };
     let mut l = Lector::nuevo(&d, false);
     for _ in 0..l.cuenta(36)? {
         let ruta = l.texto()?.trim_end_matches('\0').to_string();
@@ -96,7 +129,7 @@ fn limpia(r: &str) -> String {
 pub fn extraer(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
     for r in a.rutas() {
         if let Some(i) = localizar(a, r) && let Err(e) = paquete(a, r, i, inf, salida) {
-            inf.nota(format!("{r}: {e}"));
+            inf.falla(r, &e);
         }
     }
     // Sin empaquetar, como en los APK: la carpeta del proyecto es la que tiene `project.binary`.
@@ -115,19 +148,39 @@ struct Archivo<'a> {
     leer: Box<dyn Fn() -> Option<Vec<u8>> + Sync + Send + 'a>,
 }
 fn paquete(a: &dyn Arbol, r: &str, inicio: u64, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) -> Res<()> {
-    let p = indice(&|i, n| a.trozo(r, i, n), inicio, a.largo(r))?;
-    if p.cifrado {
-        return Err("el índice del paquete está cifrado: no se abre".into());
+    let total = a.largo(r);
+    let leer = |i, n| a.trozo(r, i, n);
+    let clave = a.clave().map(|c| c.aes256().ok_or(MAL_ESCRITA.to_string()));
+    let mal = || match &clave { None => Some(FALTA.to_string()), Some(Err(e)) => Some(e.clone()), Some(Ok(_)) => None };
+    let k = clave.as_ref().and_then(|c| c.as_ref().ok());
+    let p = indice(&leer, inicio, total, k)?;
+    if p.cifrado && let Some(e) = mal() { return Err(e) }
+    // Los guiones de Godot 3 se cifran por su cuenta, sin que lo diga el índice.
+    let gde = |e: &Entrada| p.formato == 1 && e.ruta.ends_with(".gde") && a.trozo(r, e.pos, 4) == GDE;
+    let abre = |e: &Entrada, k: &Aes| if e.cifrada { cuatro(&leer, e.pos, total, k) } else { tres(&leer(e.pos, usize::try_from(e.largo).map_err(|_| "demasiado grande")?.min(TOPE)), k) };
+    let mut cifradas: Vec<&Entrada> = p.entradas.iter().filter(|e| e.cifrada || gde(e)).collect();
+    let mut cerrados = HashSet::new();
+    if !cifradas.is_empty() {
+        cifradas.sort_by_key(|e| e.largo);
+        // Cada archivo lleva su suma: basta que uno cuadre para saber que la clave es esa.
+        let buena = k.is_some_and(|k| p.cifrado || cifradas.iter().take(8).any(|e| abre(e, k).is_ok()));
+        if buena {
+            let k = k.ok_or(FALTA)?;
+            let danados: Vec<&&Entrada> = cifradas.par_iter().filter(|e| abre(e, k).is_err()).collect();
+            danados.iter().take(20).for_each(|e| inf.nota(format!("{r}: {}: está dañado: la clave sí abre lo demás", e.ruta)));
+            cerrados.extend(danados.iter().map(|e| e.pos));
+        } else {
+            let e = mal().unwrap_or(NO_SE_SABE.into());
+            inf.cifrados(r, cifradas.len(), &e);
+            cerrados.extend(cifradas.iter().map(|e| e.pos));
+        }
     }
-    let cifradas = p.entradas.iter().filter(|e| e.cifrada).count();
-    if cifradas > 0 {
-        inf.nota(format!("{r}: {cifradas} archivos cifrados, que no se abren"));
-    }
+    let (abre, gde, cerrados) = (&abre, &gde, &cerrados);
     let v: Vec<Archivo> = p.entradas.iter().map(|e| Archivo {
-        ruta: limpia(&e.ruta),
+        ruta: if gde(e) && !cerrados.contains(&e.pos) { limpia(e.ruta.trim_end_matches(".gde")) + ".gdc" } else { limpia(&e.ruta) },
         largo: e.largo,
-        cifrado: e.cifrada,
-        leer: Box::new(move || Some(a.trozo(r, e.pos, usize::try_from(e.largo).ok().filter(|n| *n <= TOPE)?)).filter(|v| v.len() as u64 == e.largo)),
+        cifrado: cerrados.contains(&e.pos),
+        leer: Box::new(move || if e.cifrada || gde(e) { abre(e, k?).ok() } else { Some(a.trozo(r, e.pos, usize::try_from(e.largo).ok().filter(|n| *n <= TOPE)?)).filter(|v| v.len() as u64 == e.largo) }),
     }).collect();
     proyecto(&v, &format!("{}/", ruta_segura(r)), p.version.0 >= 4, true, inf, salida);
     Ok(())

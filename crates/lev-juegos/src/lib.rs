@@ -1,5 +1,6 @@
 //! Reconoce el motor de un juego por lo que contienen sus archivos y abre sus contenedores.
-//! No ejecuta nada, no sortea cifrado ni protección y trata todos los archivos como hostiles.
+//! No ejecuta nada, no sortea cifrado ni protección y trata todos los archivos como hostiles. Lo que Unreal, Godot y
+//! Cocos cifran solo se abre con la clave que dé el usuario.
 #![forbid(unsafe_code)]
 
 mod arbol;
@@ -21,7 +22,8 @@ pub mod unity;
 pub mod unreal;
 mod util;
 
-pub use arbol::{Arbol, Carpeta, Memoria, Suelto};
+pub use arbol::{Arbol, Carpeta, ConClave, Memoria, Suelto};
+use lev_paquetes::Pega;
 pub use deteccion::{Deteccion, Motor, detectar};
 pub use junto::junto;
 
@@ -35,8 +37,21 @@ pub struct Extraido {
 pub struct Informe {
     /// Lo que no se pudo recuperar, dicho con claridad.
     pub notas: Vec<String>,
+    /// Queda algo cifrado que se abriría con una clave, y qué pasa con la que se ha dado.
+    pub clave: Option<Pega>,
 }
 impl Informe {
+    /// Por qué no se abre algo de `r`; si es por la clave, también para quien la pide.
+    fn falla(&mut self, r: &str, e: &str) {
+        self.pega(Pega::de(e));
+        self.nota(format!("{r}: {}{e}", if e.starts_with("está cifrado") { "el índice " } else { "" }));
+    }
+    /// Lo mismo, para varios archivos de `r`.
+    fn cifrados(&mut self, r: &str, n: usize, e: &str) {
+        self.pega(Pega::de(e));
+        self.nota(format!("{r}: {n} archivos cifrados, sin abrir: {}", e.strip_prefix("está cifrado: ").unwrap_or(e)));
+    }
+    fn pega(&mut self, p: Option<Pega>) { self.clave = self.clave.max(p) }
     fn nota(&mut self, t: impl Into<String>) {
         let t = t.into();
         if !self.notas.contains(&t) {

@@ -7,6 +7,7 @@
 
 mod apfs;
 mod cab;
+pub mod clave;
 mod dmg;
 mod envoltorios;
 mod hfs;
@@ -21,6 +22,7 @@ mod upx;
 mod util;
 mod zip;
 
+pub use clave::{Clave, Pega};
 pub use mpq::NOMBRES as NOMBRES_MPQ;
 use util::Salida;
 
@@ -49,6 +51,14 @@ pub struct Abierto {
     pub entradas: Vec<Entrada>,
     /// Lo que no se pudo extraer o se cambió: el resultado puede ser parcial.
     pub avisos: Vec<String>,
+    /// Hay partes cifradas que no se abrieron, y por qué.
+    pub clave: Option<Pega>,
+}
+/// Por qué no se abrió. `clave` distingue que falte, o no sea esa, de lo demás.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fallo { pub texto: String, pub clave: Option<Pega> }
+impl std::fmt::Display for Fallo {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&self.texto) }
 }
 
 type Reconoce = fn(&[u8]) -> bool;
@@ -74,6 +84,7 @@ const FORMATOS: &[(&str, Reconoce, Abre)] = &[
     ("XZ", tar::es_xz, tar::abrir_xz),
     ("Zstandard", tar::es_zst, tar::abrir_zst),
     ("BZIP2", tar::es_bz2, tar::abrir_bz2),
+    ("Cifrado con OpenSSL (enc)", clave::es_openssl, clave::abrir_openssl),
     ("Electron (asar)", envoltorios::es_asar, envoltorios::abrir_asar),
     ("Biblioteca estática (ar)", tar::es_ar, tar::abrir_ar),
     ("CPIO", tar::es_cpio, tar::abrir_cpio),
@@ -98,12 +109,17 @@ pub fn abrir(bytes: &[u8]) -> Result<Vec<Entrada>, String> {
 
 /// Como [`abrir`], con límites propios y con los avisos.
 pub fn abrir_con(bytes: &[u8], limites: Limites) -> Result<Abierto, String> {
-    let (formato, _, f) = FORMATOS.iter().find(|f| f.1(bytes)).ok_or("no es un paquete reconocido")?;
-    let mut s = Salida::nueva(limites);
-    util::protegido(|| f(bytes, &mut s)).map_err(|e| format!("{formato}: {e}"))?;
-    let (entradas, avisos) = s.terminar();
+    abrir_con_clave(bytes, limites, None).map_err(|e| e.texto)
+}
+
+/// Como [`abrir_con`], con la clave que haya dado el usuario para lo que esté cifrado.
+pub fn abrir_con_clave(bytes: &[u8], limites: Limites, clave: Option<&Clave>) -> Result<Abierto, Fallo> {
+    let (formato, _, f) = FORMATOS.iter().find(|f| f.1(bytes)).ok_or(Fallo { texto: "no es un paquete reconocido".into(), clave: None })?;
+    let mut s = Salida::nueva(limites, clave.cloned());
+    util::protegido(|| f(bytes, &mut s)).map_err(|e| Fallo { texto: format!("{formato}: {e}"), clave: Pega::de(&e) })?;
+    let (entradas, avisos, clave) = s.terminar();
     if entradas.is_empty() && !avisos.is_empty() {
-        return Err(format!("{formato}: {}", avisos.join("; ")));
+        return Err(Fallo { texto: format!("{formato}: {}", avisos.join("; ")), clave });
     }
-    Ok(Abierto { formato, entradas, avisos })
+    Ok(Abierto { formato, entradas, avisos, clave })
 }

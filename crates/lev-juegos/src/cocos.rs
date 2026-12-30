@@ -1,4 +1,6 @@
 //! Cocos2d-x, Cocos2d-js y Cocos Creator: guiones de Lua y JavaScript, texturas y hojas de sprites.
+use lev_paquetes::clave::{FALTA, NO_SE_SABE, Pega, xxtea};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::util::*;
 use crate::{Arbol, Extraido, Informe, catalogo, guiones};
 use lev_recursos::textura::{BGRA8, Canal, Pixel, RGB565, RGBA8, decodificar};
@@ -281,6 +283,13 @@ fn firma(b: &[u8]) -> String {
     if t.len() >= 4 { t } else { String::new() }
 }
 
+/// Un guion cifrado con XXTEA, con la clave del usuario. Delante lleva la marca del juego, que no se sabe dónde acaba: el
+/// largo que va dentro dice si se ha acertado.
+fn descifra(clave: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let d = std::iter::once(firma(b).len()).chain(0..=32).filter_map(|i| b.get(i..)).find_map(|b| xxtea(clave, b))?;
+    // Cocos Creator los comprime antes.
+    if d.starts_with(&[0x1f, 0x8b]) { leer_max(flate2::read::GzDecoder::new(&d[..]), TOPE).ok() } else { Some(d) }
+}
 /// Los módulos de un paquete de Cocos Creator, ya con sangría: cada uno es `nombre: [function(…) { … }, {…}]`.
 fn separa(t: &str) -> Vec<(String, String)> {
     if !t.starts_with("window.__require = function") {
@@ -348,6 +357,7 @@ pub fn extraer(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido
     let mios: Vec<&String> = a.rutas().iter().filter(|r| !r.starts_with("META-INF/") && !r.starts_with("res/") && !r.starts_with("lib/") && !matches!(&*ext(r), "dex" | "so" | "arsc" | "dll" | "exe") && *r != "AndroidManifest.xml").collect();
     let (mut cifrados, mut maquina, mut motor) = (BTreeMap::<String, Vec<String>>::new(), vec![], 0);
     let mut resto = vec![];
+    let abiertos = AtomicUsize::new(0);
     for g in mios.chunks(64) {
         let h: Vec<_> = g.par_iter().map(|r| {
             let mut i = Informe::default();
@@ -359,7 +369,16 @@ pub fn extraer(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido
             if !codigo {
                 return (Err(false), i);
             }
-            let x = a.leer(r).map_or(Guion::Nada, |b| protegido(|| Ok(guion(r, &b, &mut i))).unwrap_or(Guion::Nada));
+            let mut x = a.leer(r).map_or(Guion::Nada, |b| protegido(|| Ok(guion(r, &b, &mut i))).unwrap_or(Guion::Nada));
+            if let (Guion::Cifrado(_), Some(k)) = (&x, a.clave()) && let Some(d) = a.leer(r).and_then(|b| descifra(k.bytes(), &b)) {
+                // Lo que Creator guarda como .jsc cifrado es JavaScript.
+                let r = match r.strip_suffix(".jsc") { Some(t) if std::str::from_utf8(&d).is_ok() => format!("{t}.js"), _ => r.to_string() };
+                x = match protegido(|| Ok(guion(&r, &d, &mut i))).unwrap_or(Guion::Nada) {
+                    Guion::Nada | Guion::Cifrado(_) => Guion::Hecho(vec![Extraido { ruta: ruta_segura(&r), datos: d }]),
+                    x => x,
+                };
+                abiertos.fetch_add(1, Ordering::Relaxed);
+            }
             (Ok(x), i)
         }).collect();
         for (r, (x, i)) in g.iter().zip(h) {
@@ -376,7 +395,13 @@ pub fn extraer(a: &dyn Arbol, inf: &mut Informe, salida: &mut dyn FnMut(Extraido
     }
     for (f, v) in &cifrados {
         let marca = if f.is_empty() { String::new() } else { format!(", con la firma «{f}»") };
-        inf.nota(format!("{} guiones cifrados con la clave del juego (normalmente XXTEA){marca}: no se abren; por ejemplo, {}", v.len(), v[0]));
+        let e = match (a.clave(), abiertos.load(Ordering::Relaxed)) {
+            (None, _) => FALTA,
+            (_, 0) => NO_SE_SABE,
+            _ => "no se abren con la clave que sí abre los demás: están dañados o llevan otra",
+        };
+        inf.pega(Pega::de(e));
+        inf.nota(format!("{} guiones cifrados con la clave del juego (normalmente XXTEA){marca}: {e}; por ejemplo, {}", v.len(), v[0]));
     }
     if let Some(r) = maquina.first() {
         inf.nota(format!("{} guiones .jsc compilados para el motor de JavaScript del juego, sin decompilador: por ejemplo, {r}", maquina.len()));

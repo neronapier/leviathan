@@ -247,21 +247,25 @@ impl SinOodle {
 fn paks(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMut(Extraido)) {
     for r in a.rutas().iter().filter(|r| r.to_lowercase().ends_with(".pak")) {
         let Some(p) = pak::pie(a, r) else { continue };
-        if p.cifrado {
-            inf.nota(format!("{r}: el índice está cifrado: no se abre"));
-            continue;
-        }
         let v = match p.indice(a, r) {
             Ok(v) => v,
             Err(e) => {
-                inf.nota(format!("{r}: {e}"));
+                inf.falla(r, &e);
                 continue;
             }
         };
         let cifradas = v.iter().filter(|e| e.cifrada).count();
+        let mut abre = false;
         if cifradas > 0 {
-            inf.nota(format!("{r}: {cifradas} archivos cifrados, que no se abren"));
+            match p.comprueba(a, r, &v) {
+                Ok(segura) => {
+                    abre = true;
+                    if !segura { inf.nota(format!("{r}: {cifradas} archivos descifrados sin poder comprobar que la clave sea esa: si no se entienden, no lo es")) }
+                }
+                Err(e) => inf.cifrados(r, cifradas, &e),
+            }
         }
+        let cerrada = |e: &pak::Entrada| e.cifrada && !abre;
         let base = format!("{}/", ruta_segura(r));
         let mut t = String::from("ruta,bytes,compresion,cifrado\n");
         for e in &v {
@@ -275,7 +279,7 @@ fn paks(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMut(Ext
         }
         let mut oodle = SinOodle::default();
         for t in lotes(&v, |e| e.largo) {
-            let h: Vec<_> = t.par_iter().filter(|e| !e.cifrada).map(|e| (&e.ruta, protegido(|| p.contenido(a, r, e)))).collect();
+            let h: Vec<_> = t.par_iter().filter(|e| !cerrada(e)).map(|e| (&e.ruta, protegido(|| p.contenido(a, r, e)))).collect();
             for (n, d) in h {
                 match d {
                     Ok(datos) => {
@@ -291,8 +295,8 @@ fn paks(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMut(Ext
             }
         }
         oodle.cierra(r, inf);
-        let en: HashMap<&str, usize> = v.iter().enumerate().filter(|e| !e.1.cifrada).map(|(i, e)| (&*e.ruta, i)).collect();
-        let rutas: Vec<String> = v.iter().filter(|e| !e.cifrada && es_paquete(&e.ruta)).map(|e| e.ruta.clone()).collect();
+        let en: HashMap<&str, usize> = v.iter().enumerate().filter(|e| !cerrada(e.1)).map(|(i, e)| (&*e.ruta, i)).collect();
+        let rutas: Vec<String> = v.iter().filter(|e| !cerrada(e) && es_paquete(&e.ruta)).map(|e| e.ruta.clone()).collect();
         clasicos(&rutas, &|n| en.get(n).map(|i| protegido(|| p.contenido(a, r, &v[*i]))), &base, inf, salida);
     }
 }
@@ -306,7 +310,11 @@ fn almacenes(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMu
     let mut v = vec![];
     for r in a.rutas().iter().filter(|r| r.to_lowercase().ends_with(".utoc") && iostore::es(&a.trozo(r, 0, 16))) {
         match protegido(|| Almacen::abrir(a, r)) {
-            Ok(x) if x.cifrado => inf.nota(format!("{r}: el contenedor está cifrado: no se abre")),
+            Ok(Almacen { cerrado: Some(e), .. }) => inf.falla(r, &e),
+            Ok(x) if x.cifrado && !x.segura => {
+                inf.nota(format!("{r}: descifrado sin poder comprobar que la clave sea esa: si no se entiende, no lo es"));
+                v.push((r, x));
+            }
             Ok(x) => v.push((r, x)),
             Err(e) => inf.nota(format!("{r}: {e}")),
         }
@@ -315,7 +323,7 @@ fn almacenes(a: &dyn Arbol, pasa: Pasa, inf: &mut Informe, salida: &mut dyn FnMu
     let mut cerca = vec![];
     if !v.is_empty() {
         for r in a.vecinos().iter().filter(|r| r.to_lowercase().ends_with(".utoc") && iostore::es(&a.trozo(r, 0, 16))) {
-            if let Ok(x) = protegido(|| Almacen::abrir(a, r)) && !x.cifrado { cerca.push((r, x)) }
+            if let Ok(x) = protegido(|| Almacen::abrir(a, r)) && x.cerrado.is_none() { cerca.push((r, x)) }
         }
     }
     // Primero los nombres del motor y qué importa cada paquete; después, qué ofrece cada uno.

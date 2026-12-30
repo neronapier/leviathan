@@ -114,7 +114,7 @@ fn iostore_cifrado() {
     assert_eq!((&*d.version, d.cifrado.len()), ("5", 1));
     let (s, i) = abre(vec![("j.utoc", t), ("j.ucas", c)]);
     assert!(s.is_empty());
-    assert!(i.notas.iter().any(|n| n.contains("cifrado: no se abre")));
+    assert!(i.notas.iter().any(|n| n.contains("está cifrado: hace falta su clave")));
 }
 #[test]
 fn rutas_hostiles() {

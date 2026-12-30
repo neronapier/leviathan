@@ -40,6 +40,8 @@ impl Firma {
     fn es(&self, b: &[u8]) -> bool { en(b, self.desde, self.bytes) && self.prueba.is_none_or(|p| p(b)) }
     /// ¿Se extrae con lo que ya hay?
     pub fn se_extrae(&self) -> bool { self.que_hacer == ABRE }
+    /// ¿Es un paquete de los que todavía no se abren?
+    pub fn no_se_extrae(&self) -> bool { self.que_hacer == NO_ABRE }
 }
 const fn f(desde: usize, bytes: &'static [u8], nombre: &'static str, grupo: Grupo, que_hacer: &'static str, fuente: &'static str) -> Firma {
     Firma { desde, bytes, nombre, grupo, que_hacer, fuente, prueba: None }
@@ -62,6 +64,7 @@ const MEDIO: &str = "no es código compilado";
 const JUEGO: &str = "son recursos de un juego: abre la carpeta entera del juego para sacar lo que se pueda";
 const CONSOLA: &str = "es un programa para una consola de juegos, y no se decompila";
 const CLAVE: &str = "está cifrado: hace falta su clave o su contraseña, y todavía no se abre con ella";
+const CON_CLAVE: &str = "está cifrado: se abre si das su clave";
 const AJENO: &str = "está protegido por quien lo hizo: se identifica y no se abre";
 const LLAVE: &str = "es una clave o un almacén de claves, no un programa";
 const PROGRAMA: &str = "es un programa";
@@ -73,7 +76,8 @@ use Grupo::*;
 #[rustfmt::skip]
 pub static FIRMAS: &[Firma] = &[
     // Cifrados y claves.
-    f(0, b"Salted__", "Cifrado con OpenSSL (enc)", Cifrado, CLAVE, "openssl-enc(1), apps/enc.c"),
+    f(0, b"Salted__", "Cifrado con OpenSSL (enc)", Cifrado, CON_CLAVE, "openssl-enc(1), apps/enc.c"),
+    f(0, b"U2FsdGVkX1", "Cifrado con OpenSSL (enc), en Base64", Cifrado, CON_CLAVE, "openssl-enc(1), opción -a"),
     f(0, b"age-encryption.org/v", "Cifrado con age", Cifrado, CLAVE, "age-encryption.org/v1"),
     f(0, b"-----BEGIN AGE ENCRYPTED FILE-----", "Cifrado con age, en texto", Cifrado, CLAVE, "age-encryption.org/v1"),
     f(0, b"-----BEGIN PGP MESSAGE-----", "Mensaje de PGP, en texto", Cifrado, CLAVE, "RFC 9580, 6.2"),
@@ -123,8 +127,10 @@ pub static FIRMAS: &[Firma] = &[
     f(0, b"StuffIt (c)1997-", "StuffIt", Comprimido, NO_ABRE, FILE),
     f(0, b"MSWIM\0\0\0", "Imagen de Windows (WIM)", Comprimido, NO_ABRE, FILE),
     f(0, b"\xef\xbe\xad\xdeNullsoftInst", "Datos de un instalador de NSIS", Comprimido, NO_ABRE, "NSIS, fileform.h (FH_SIG)"),
-    f(0, b"HM3W", "Mapa de Warcraft III", Juego, ABRE, "StormLib, SFileOpenArchive.cpp"),
-    f(0, b"MPQ\x1a", "MPQ", Juego, ABRE, "StormLib, StormLib.h (ID_MPQ)"),
+    f(0, b"Inno Setup Setup Data (", "Datos de un instalador de Inno Setup", Comprimido, NO_ABRE, "Inno Setup, Shared.Struct.pas (SetupID)"),
+    f(0, b"~Module signature appended~\n", "Firma de un módulo de Linux", Programa, PROGRAMA, "Linux, include/linux/module_signature.h"),
+    p(|b| en(b, 512, b"MPQ\x1a") || en(b, 512, b"MPQ\x1b"), f(0, b"HM3W", "Mapa de Warcraft III", Juego, ABRE, "StormLib, SFileOpenArchive.cpp")),
+    p(|b| le32(b, 4).is_some_and(|n| (32..=1024).contains(&n)), f(0, b"MPQ\x1a", "MPQ", Juego, ABRE, "StormLib, StormLib.h (ID_MPQ)")),
     f(0, b"MPQ\x1b", "MPQ", Juego, ABRE, "StormLib, StormLib.h (ID_MPQ_USERDATA)"),
     f(0, b"070701", "CPIO", Comprimido, ABRE, "cpio(5), New ASCII"),
     f(0, b"070702", "CPIO", Comprimido, ABRE, "cpio(5), New CRC"),
@@ -291,7 +297,7 @@ fn valor(b: &[u8], clave: &str) -> Option<String> {
 }
 pub fn cifrado(b: &[u8]) -> Option<Cifra> {
     let desde = |i: usize, n: usize| b.get(i..i + n).unwrap_or_default();
-    if b.starts_with(b"Salted__") { return cifra("la cabecera no dice con qué: solo trae la sal", "la contraseña, y saber con qué cifrado y qué derivación de clave se hizo (las opciones que se dieron a «openssl enc»)") }
+    if b.starts_with(b"Salted__") || b.starts_with(b"U2FsdGVkX1") { return cifra("la cabecera no dice con qué: solo trae la sal", "la contraseña, y saber con qué cifrado y qué derivación de clave se hizo (las opciones que se dieron a «openssl enc»)") }
     if b.starts_with(b"LUKS\xba\xbe") {
         if be16(b, 6) == Some(1) { return cifra(format!("LUKS 1: {}-{}, clave de {} bits, con {}", texto(desde(8, 32)), texto(desde(40, 32)), be32(b, 108)?.checked_mul(8)?, texto(desde(72, 32))), "la contraseña o el archivo de clave") }
         let j = &b[..b.len().min(1 << 20)];
