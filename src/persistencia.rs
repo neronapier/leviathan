@@ -299,10 +299,15 @@ pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Con
     let mut avisos: Vec<String> = aviso.into_iter().collect();
     let hc = huella_correcciones(&cor);
     let viejo = salida.join(ANALISIS);
-    let guardado = leer(&viejo, Some(&clave), de_postcard::<Guardado>);
+    // Si lo guardado salió de una clave que quizá no era, con una clave se repite: puede que ahora sea la buena.
+    let mut dudoso = false;
+    let guardado = leer(&viejo, Some(&clave), |b| {
+        dudoso = op.clave.is_some() && memchr::memmem::find(b, lev_paquetes::clave::DUDOSO.as_bytes()).is_some();
+        de_postcard::<Guardado>(b)
+    });
     let era = guardado.as_ref().map(|g| g.cifrado).unwrap_or_default();
     // Con una clave nueva se repite solo si quedaba algo por abrir.
-    if !repetir && !(op.clave.is_some() && era.queda) && let Some(mut g) = guardado.filter(|g| g.correcciones.contains(&hc) && intactos(&g.de.archivos, salida))
+    if !repetir && !(op.clave.is_some() && era.queda) && !dudoso && let Some(mut g) = guardado.filter(|g| g.correcciones.contains(&hc) && intactos(&g.de.archivos, salida))
         && g.docs.iter_mut().all(|d| if let Contenido::Proyecto { grafo, .. } = &mut d.contenido { grafo.indexar() } else { true }) {
         ctl.comprobar()?;
         mudar(&mut g, ruta, salida);

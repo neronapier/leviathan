@@ -57,6 +57,8 @@ pub const FALTA: &str = "está cifrado: hace falta su clave";
 pub const NO_ES: &str = "la clave no es esa";
 pub const MAL_ESCRITA: &str = "la clave tiene que ser de AES de 256 bits: 64 cifras hexadecimales, 44 letras en Base64 o 32 letras";
 pub const NO_SE_SABE: &str = "la clave no es esa o el archivo está dañado; este cifrado no permite distinguirlo";
+/// Lo que se dice cuando algo se descifra sin poder saber si ha salido bien.
+pub const DUDOSO: &str = "puede que la clave o las opciones no sean esas";
 pub const NO_OPENSSL: &str = "la clave no es esa, se cifró con otras opciones o está dañado; este cifrado no permite distinguirlo";
 impl Pega {
     pub fn de(texto: &str) -> Option<Self> {
@@ -233,7 +235,7 @@ pub fn abrir_openssl(b: &[u8], s: &mut crate::util::Salida) -> Result<(), String
         if dudoso.is_none() { dudoso = Some((o, v, false)) }
     }
     let Some((o, v, seguro)) = dudoso else { return s.intentar("descifrado", Err(NO_OPENSSL.into())) };
-    s.aviso(format!("descifrado con {o}{}", if seguro { "" } else { "; este cifrado no lleva comprobación y el resultado no se reconoce: puede que la clave o las opciones no sean esas" }));
+    s.aviso(format!("descifrado con {o}{}{}", if seguro { "" } else { "; este cifrado no lleva comprobación y el resultado no se reconoce: " }, if seguro { "" } else { DUDOSO }));
     s.poner("descifrado", v)
 }
 

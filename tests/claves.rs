@@ -1,5 +1,6 @@
 //! Archivos cifrados con la aplicación entera: se abren con la clave del usuario, y la clave no aparece en nada de lo que se escribe.
 //! Los archivos se hacen aquí, con 7z y openssl.
+use lev_paquetes::clave::DUDOSO;
 use base64::Engine;
 use eframe::egui::{Event, Key, accesskit::Role};
 use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
@@ -102,8 +103,12 @@ fn consola_con_clave() {
         assert_eq!(o.status.code(), Some(1), "{n}: {}", texto(&o));
         assert!(texto(&o).contains("hace falta su clave") && texto(&o).contains("--clave"), "{n}: {}", texto(&o));
         let o = con(n, &["--clave"], Some(MALA), None);
-        assert_eq!(o.status.code(), Some(1), "{n}: {}", texto(&o));
-        assert!(texto(&o).contains("la clave no es esa"), "{n}: {}", texto(&o));
+        // `openssl enc` no lleva comprobación: una de cada treinta claves malas da algo, y entonces se avisa.
+        if n == "suelto.enc" && o.status.success() { assert!(texto(&o).contains(DUDOSO), "{n}: {}", texto(&o)) }
+        else {
+            assert_eq!(o.status.code(), Some(1), "{n}: {}", texto(&o));
+            assert!(texto(&o).contains("la clave no es esa"), "{n}: {}", texto(&o));
+        }
         let o = con(n, &["--clave"], Some(&linea), None);
         assert!(o.status.success(), "{n}: {}", texto(&o));
         assert!(texto(&o).contains("sin cifrar en"), "{n}: {}", texto(&o));
@@ -131,6 +136,18 @@ fn consola_con_clave() {
     let (n, dentro) = registrar(&salida);
     println!("{n} archivos registrados, {dentro} también por dentro");
     assert!(n > 30 && dentro >= 6, "{n} {dentro}");
+}
+
+/// Una clave mala que da algo por azar no deja guardado un resultado que tape el de la buena.
+#[test]
+fn una_clave_mala_que_cuela_no_tapa_la_buena() {
+    let d = carpeta();
+    let (f, s) = (d.path().join("suelto.enc").display().to_string(), d.path().join("cuela").display().to_string());
+    let con = |clave: &str| lev(&["decompilar", &f, "-o", &s, "--entradas", "20", "--sin-demostrar", "--clave"], Some(&format!("{clave}\n")), None);
+    let colada = (0..2000).map(|i| con(&format!("equivocada{i}"))).find(|o| o.status.success()).expect("ninguna ha colado");
+    assert!(texto(&colada).contains(DUDOSO), "{}", texto(&colada));
+    let o = con(CLAVE);
+    assert!(o.status.success() && !texto(&o).contains(DUDOSO) && texto(&o).contains("funciones |"), "{}", texto(&o));
 }
 
 fn ventana(base: PathBuf, tam: [f32; 2], claro: bool) -> Harness<'static, App> {
