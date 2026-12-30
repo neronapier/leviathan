@@ -132,3 +132,34 @@ fn extendido_vale_entero() {
         assert!(!f.firma("f".into()).sucia && !contradice(&r), "{:?}\n{t}", r.dudas);
     }
 }
+/// `mov al, 1; ret`: lo que haya encima del byte es de quien llama, no parte del resultado.
+#[test]
+fn un_bool_se_devuelve_con_su_ancho() {
+    let (f, r, t) = monta(false, |a| {
+        a.cmp(dword_ptr(rdi), 5).unwrap();
+        a.sete(al).unwrap();
+        a.ret().unwrap();
+    });
+    assert_eq!(f.ret, Ret::Entero(8), "{t}");
+    assert!(f.firma("f".into()).sucia && r.sin_valor.is_empty(), "{:?}\n{t}", r.sin_valor);
+    // Con un `short` en un camino y un byte en otro, solo se puede contar con el byte.
+    let (f, _, t) = monta(false, |a| {
+        let mut otro = a.create_label();
+        a.test(rsi, rsi).unwrap();
+        a.je(otro).unwrap();
+        a.mov(ax, word_ptr(rdi)).unwrap();
+        a.ret().unwrap();
+        a.set_label(&mut otro).unwrap();
+        a.mov(al, byte_ptr(rdi + 8)).unwrap();
+        a.ret().unwrap();
+    });
+    assert_eq!(f.ret, Ret::Entero(8), "{t}");
+    // Con el registro entero puesto, no se recorta.
+    let (f, _, t) = monta(false, |a| {
+        a.xor(eax, eax).unwrap();
+        a.cmp(dword_ptr(rdi), 5).unwrap();
+        a.sete(al).unwrap();
+        a.ret().unwrap();
+    });
+    assert_eq!(f.ret, Ret::Entero(32), "{t}");
+}

@@ -4,7 +4,7 @@
 //! más significativa, y los elementos se numeran desde ella. `Reg` no tiene sitio para tantos registros de 1
 //! bit: parte de los de CR van en números más anchos, extendidos con ceros. Por eso se accede con `cr`, `vsr`…
 //!
-//! Supuestos: FPSCR al más cercano y sin excepciones (leerlo o cambiarlo: `ir::estado_fp`), LR y CTR múltiplos de 4 al saltar,
+//! Supuestos: FPSCR al más cercano, con la mitad alta a cero y sin excepciones (leerlo o cambiarlo: `ir::estado_fp`), LR y CTR múltiplos de 4 al saltar,
 //! un solo hilo, reales representables en simple donde el manual lo exige, y sin fijar la carga útil ni el
 //! signo de los NaN que da la aritmética. Lo que el manual deja sin definir es `Indef` o se rechaza.
 use crate::arm64::{NoSoportada, Redondeo, T};
