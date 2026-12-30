@@ -60,6 +60,16 @@ fn sonido() -> (Vec<u8>, Vec<u8>) {
     let fuera = B::default().c(b"SEEK").c(&[0; 7]).n(&[1]).h(&[n]).c(&[0x99; 2]).h(&[n]).c(&d).c(&[0x99; 2]).h(&[0xffff, n, 540]).c(&d).0;
     (uno("SoundWave", propio), fuera)
 }
+/// La edición libre deja el original y lo dice, una sola vez.
+#[cfg(feature = "libre")]
+#[test]
+fn bink_libre() {
+    let (p, u) = sonido();
+    let (s, i) = abre(vec![("a.uasset".into(), p.clone()), ("a.ubulk".into(), u.clone()), ("b.uasset".into(), p.clone()), ("b.ubulk".into(), u)]);
+    assert!(!s.iter().any(|e| e.ruta.ends_with(".wav")));
+    assert_eq!(i.notas.iter().filter(|n| n.contains("Bink Audio, que la edición libre de Leviathan no convierte") && n.contains("queda el original")).count(), 1, "{:?}", i.notas);
+}
+#[cfg(not(feature = "libre"))]
 #[test]
 fn bink() {
     let (p, u) = sonido();
@@ -115,7 +125,8 @@ fn parte(b: B, material: u16, indices: [u32; 2], base: u32, huesos: &[u16], vert
     b.c(&[5, 1]).h(&[material]).n(&indices).n(&[0]).c(&[3]).n(&[1, 1, base, 0, huesos.len() as u32]).h(huesos).n(&[vertices, 1]).h(&[0xffff]).c(&[0; 16]).n(&[u32::MAX, 0])
 }
 fn con_esqueleto() -> Vec<u8> {
-    let b = B::default().c(&[1, 2, 3]).n(&[2, -5i32 as u32, 10, 0, 1, 1]).f(&[1.0; 4]).n(&[-3i32 as u32, 8, 0, 1, 1]).f(&[1.0; 4]).c(&[0; 9]);
+    // Los ceros con que acaba cada ficha de material no son una ranura vacía.
+    let b = B::default().c(&[1, 2, 3]).n(&[2, -5i32 as u32, 10, 0, 1, 1]).f(&[1.0, 1.0]).n(&[0; 4]).n(&[-3i32 as u32, 8, 0, 1, 1]).f(&[1.0, 1.0]).n(&[0; 4]).c(&[0; 9]);
     let b = b.n(&[2, 12, 0, u32::MAX, 13, 0, 0, 2]);
     // El brazo, girado un cuarto de vuelta sobre la vertical y a tres metros de altura.
     let g = std::f64::consts::FRAC_1_SQRT_2;

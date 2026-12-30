@@ -557,7 +557,7 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     use Arquitectura::*;
     enum Que {
         Relativa,
-        Simbolo { con_sumando: bool },
+        Simbolo { con_sumando: bool, ranura: bool },
         Copia,
         Resolutor,
         Tls,
@@ -570,28 +570,28 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
     let que = match (m, tipo) {
         (_, 0) => return,
         (Sparc32 | Sparc64 | M68k, 22) => Relativa,
-        (Sparc32, 3 | 23) | (Sparc64, 32 | 54) | (M68k, 1) => Simbolo { con_sumando: true },
-        (Sparc32 | Sparc64, 20) | (M68k, 20 | 21) => Simbolo { con_sumando: false },
+        (Sparc32, 3 | 23) | (Sparc64, 32 | 54) | (M68k, 1) => Simbolo { con_sumando: true, ranura: false },
+        (Sparc32 | Sparc64, 20) | (M68k, 20 | 21) => Simbolo { con_sumando: false, ranura: true },
         (Sparc32 | Sparc64 | M68k, 19) => Copia,
         (Sparc32 | Sparc64, 249) => Resolutor,
         (Sparc32 | Sparc64, 74..=79) | (M68k, 40..=42) => Tls,
         (X86_64 | X86, 8) | (Arm64, 1027) | (Riscv64 | Riscv32, 3) | (Arm32, 23) | (Ppc32 | Ppc64, 22) => Relativa,
-        (Mips32 | Mips64, 3) => if s.is_some() { Simbolo { con_sumando: true } } else { Relativa },
-        (Mips32 | Mips64, 51 | 127) => Simbolo { con_sumando: false },
+        (Mips32 | Mips64, 3) => if s.is_some() { Simbolo { con_sumando: true, ranura: false } } else { Relativa },
+        (Mips32 | Mips64, 51 | 127) => Simbolo { con_sumando: false, ranura: true },
         (Mips32 | Mips64, 126) => Copia,
         (Mips32 | Mips64, 128) => Resolutor,
         (Mips32 | Mips64, 38..=50) => Tls,
-        (X86_64, 1) | (Ppc32, 1) | (Ppc64, 38) => Simbolo { con_sumando: true },
-        (Ppc32 | Ppc64, 20 | 21) => Simbolo { con_sumando: false },
+        (X86_64, 1) | (Ppc32, 1) | (Ppc64, 38) => Simbolo { con_sumando: true, ranura: false },
+        (Ppc32 | Ppc64, 20 | 21) => Simbolo { con_sumando: false, ranura: true },
         (Ppc32 | Ppc64, 19) => Copia,
         (Ppc32 | Ppc64, 248) => Resolutor,
         (Ppc32 | Ppc64, 67..=94) => Tls,
-        (X86, 1) | (Arm32, 2) => Simbolo { con_sumando: true },
-        (Arm64, 257) => Simbolo { con_sumando: true },
-        (Riscv64, 2) | (Riscv32, 1) => Simbolo { con_sumando: true },
-        (Riscv64 | Riscv32, 5) => Simbolo { con_sumando: true },
-        (X86_64 | X86, 6 | 7) => Simbolo { con_sumando: false },
-        (Arm64, 1025 | 1026) | (Arm32, 21 | 22) => Simbolo { con_sumando: false },
+        (X86, 1) | (Arm32, 2) => Simbolo { con_sumando: true, ranura: false },
+        (Arm64, 257) => Simbolo { con_sumando: true, ranura: false },
+        (Riscv64, 2) | (Riscv32, 1) => Simbolo { con_sumando: true, ranura: false },
+        (Riscv64 | Riscv32, 5) => Simbolo { con_sumando: true, ranura: true },
+        (X86_64 | X86, 6 | 7) => Simbolo { con_sumando: false, ranura: true },
+        (Arm64, 1025 | 1026) | (Arm32, 21 | 22) => Simbolo { con_sumando: false, ranura: true },
         (X86_64 | X86, 5) | (Arm64, 1024) | (Riscv64 | Riscv32, 4) | (Arm32, 20) => Copia,
         (X86_64, 37) | (X86, 42) | (Arm64, 1032) | (Riscv64 | Riscv32, 58) | (Arm32, 160) => Resolutor,
         (X86_64, 16..=18 | 36) | (X86, 14 | 35..=37 | 41) | (Arm64, 1028..=1031) | (Riscv64 | Riscv32, 6..=12) | (Arm32, 13 | 17..=19) => Tls,
@@ -609,7 +609,7 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
             c.elegidas.push((dir, a));
             c.semilla(a, None, Origen::Inicializador);
         }
-        Simbolo { con_sumando } => {
+        Simbolo { con_sumando, ranura } => {
             let Some(s) = s else { return };
             let a = if con_sumando { a } else { 0 };
             if s.seccion != 0 {
@@ -622,6 +622,7 @@ fn aplicar(c: &mut Carga, m: Arquitectura, dir: u64, tipo: u32, s: Option<&Sim>,
                 let v = s.valor.wrapping_add(a);
                 c.escribir_puntero(dir, v);
                 c.punteros.push(v);
+                if ranura { c.enlazadas.insert(dir, v); }
             } else {
                 c.escribir_puntero(dir, 0);
                 let b = biblioteca(s);
@@ -649,6 +650,9 @@ fn plt_sparc(c: &mut Carga, dir: u64, s: Option<&Sim>, biblioteca: &dyn Fn(&Sim)
     if let Ok(v) = u32::try_from(s.valor) {
         for (k, w) in [0x0300_0000 | v >> 10, 0x81c0_6000 | v & 0x3ff, 0x0100_0000].into_iter().enumerate() {
             c.escribir(dir.wrapping_add(4 * k as u64), &w.to_be_bytes());
+        }
+        if s.info & 15 != 10 {
+            c.bin.enlaces.push((dir, s.valor));
         }
     }
 }

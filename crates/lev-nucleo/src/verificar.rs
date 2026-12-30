@@ -1545,10 +1545,13 @@ impl<'c, 'a> Original<'c, 'a> {
             }
             // Se saca y se devuelve para poder usar el resto de `self` mientras tanto.
             let mut sacada = self.ins.get_mut(&d.0).map(|i| i.take());
-            if self.pasos > 0 && d.0 != dir && d.1 == 0 && !matches!(&sacada, Some(Some(i)) if i.propia) && !self.cx.f.instrucciones.contains_key(&d.0) {
+            // Un salto por puntero que es una llamada final lo es también cuando lleva a la propia función.
+            // Solo a su entrada: un salto calculado que cae a mitad de la función (divisiones desenrolladas) es un salto.
+            let final_ = calculado && self.cx.finales.contains(&antes);
+            if final_ && d.0 == dir && d.1 == 0 || self.pasos > 0 && d.0 != dir && d.1 == 0 && !matches!(&sacada, Some(Some(i)) if i.propia) && !self.cx.f.instrucciones.contains_key(&d.0) {
                 if let Some(i) = sacada { self.ins.insert(d.0, i); }
                 // Fuera de la tabla no hay nada que ejecutar: el programa real se detendría. Si es código, se compara.
-                if calculado && !self.cx.finales.contains(&antes) && self.cx.p.codigo(d.0).is_none() {
+                if calculado && !final_ && self.cx.p.codigo(d.0).is_none() {
                     break Fin1::SinCodigo;
                 }
                 // Llamada final.
@@ -1739,6 +1742,7 @@ impl<'c, 'a> Original<'c, 'a> {
         }
         // Por puntero no se sabe a quién se llama: vale lo que permite el convenio.
         let suya = cx.firma(a);
+        let a = cx.p.destino(a);
         let firma = suya.as_ref().filter(|_| directa);
         let importada = cx.importada(mapa.ranura(a));
         let cambia = firma.and_then(|f| f.modifica);
@@ -1932,7 +1936,7 @@ impl Copia<'_, '_, '_> {
         f.or_else(|| cx.importada(self.m.cx.mapa.ranura(d))).is_some_and(|f| f.no_vuelve)
     }
     fn compara(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Result<(), String> {
-        let k = self.k;
+        let (k, d) = (self.k, self.m.cx.p.destino(d));
         let r = self.contra.get(k).ok_or_else(|| format!("llamada de más a 0x{d:x}"))?;
         if r.d != d {
             return Err(format!("llamada {k}: a 0x{d:x} en vez de 0x{:x}", r.d));
@@ -2050,7 +2054,7 @@ impl Mundo for Copia<'_, '_, '_> {
     }
     fn llamar(&mut self, a: &Dest, libre: bool, d: u64, args: &[(u64, Ty)]) -> Option<Option<(u64, u64, u64)>> {
         if let Some(t) = &mut self.traza {
-            t.push((Suceso::Llama(d), 0));
+            t.push((Suceso::Llama(self.m.cx.p.destino(d)), 0));
         }
         if let Err(e) = self.compara(a, libre, d, args) {
             self.mal = Some(e);

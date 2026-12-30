@@ -252,3 +252,110 @@ fn mismo_resultado_siempre() {
         assert!(v() == v(), "{}", p.display());
     }
 }
+
+// ------------------------------------------------------------------ Warcraft III
+
+fn numeros(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|x| x.to_le_bytes()).collect()
+}
+/// Cabecera de BLP1 con un solo nivel, que empieza en `pos`.
+fn blp1(clase: u32, bits: u32, a: u32, h: u32, pos: u32, n: u32) -> Vec<u8> {
+    let mut b = [&b"BLP1"[..], &numeros(&[clase, bits, a, h, 4, 1, pos])].concat();
+    b.resize(92, 0);
+    b.extend(numeros(&[n]));
+    b.resize(156, 0);
+    b
+}
+fn puntos(r: &Recurso) -> Vec<[u8; 4]> {
+    image::load_from_memory(&derivado(r, "imagen.png")).unwrap().to_rgba8().pixels().map(|p| p.0).collect()
+}
+#[test]
+fn blp_con_paleta() {
+    let paleta: Vec<u8> = (0..=255u8).flat_map(|i| [i, 2 * (i % 100), 255 - i, 0]).collect();
+    for (bits, cola, opaco) in [(0, vec![], [255; 6]), (8, vec![0, 50, 100, 150, 200, 250], [0, 50, 100, 150, 200, 250]), (4, vec![0xF0, 0x21, 0x43], [0, 255, 17, 34, 51, 68]), (1, vec![0b101001], [255, 0, 0, 255, 0, 255])] {
+        let b = [blp1(1, bits, 3, 2, 1180, 6), paleta.clone(), vec![0, 1, 2, 3, 4, 255], cola].concat();
+        let r = interpretar(&b).unwrap();
+        assert_eq!((r.formato, r.dato("ancho"), r.dato("contenido")), ("BLP1", Some("3"), Some("paleta de 256 colores")));
+        let p = puntos(&r);
+        assert_eq!((p[1], p[5]), ([254, 2, 1, opaco[1]], [0, 110, 255, opaco[5]]));
+        assert_eq!(p.iter().map(|p| p[3]).collect::<Vec<_>>(), opaco);
+        assert!(interpretar(&b[..b.len() - 1]).is_err());
+    }
+}
+/// Un JPEG de cuatro canales de 8×8 de un solo color: solo el coeficiente continuo de cada uno.
+#[test]
+fn blp_con_jpeg() {
+    let mut j = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
+    j.extend([8; 64]);
+    j.extend([0xff, 0xc0, 0, 20, 8, 0, 8, 0, 8, 4, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0]);
+    // Continua: tres bits por categoría (0, 5, 6 y 7). Alterna: un solo código, el de final.
+    j.extend([0xff, 0xc4, 0, 23, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 6, 7]);
+    j.extend([0xff, 0xc4, 0, 20, 0x10, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    j.extend([0xff, 0xda, 0, 14, 4, 1, 0, 2, 0, 3, 0, 4, 0, 0, 63, 0]);
+    // Valores 100, -100, 0 y 50 sobre 128, con el paso 8/8 de una imagen lisa.
+    let bits = ["011", "1100100", "0", "011", "0011011", "0", "000", "0", "010", "110010", "0"].concat();
+    let bits = format!("{bits}{}", "1".repeat(bits.len().next_multiple_of(8) - bits.len()));
+    let datos: Vec<u8> = bits.as_bytes().chunks(8).map(|c| c.iter().fold(0, |a, x| a << 1 | (x - b'0'))).collect();
+    let cola = [datos, vec![0xff, 0xd9]].concat();
+    for (bits, opaco) in [(8, 178), (0, 255)] {
+        let pos = 160 + j.len() as u32;
+        let b = [blp1(0, bits, 8, 8, pos, cola.len() as u32), numeros(&[j.len() as u32]), j.clone(), cola.clone()].concat();
+        // Azul 228, verde 28, rojo 128.
+        assert!(puntos(&interpretar(&b).unwrap()).iter().all(|p| *p == [128, 28, 228, opaco]), "{:?}", puntos(&interpretar(&b).unwrap())[0]);
+        for i in 0..b.len() {
+            let _ = interpretar(&b[..i]);
+            for x in [0, 0x55, 0xff] {
+                let mut d = b.clone();
+                d[i] = x;
+                let _ = interpretar(&d);
+            }
+        }
+    }
+}
+#[test]
+fn blp2_y_blp0() {
+    let b2 = |c: [u8; 4], d: &[u8]| {
+        let mut b = [&b"BLP2\x01\0\0\0"[..], &c, &numeros(&[4, 4, 148])].concat();
+        b.resize(84, 0);
+        b.extend(numeros(&[d.len() as u32]));
+        b.resize(148, 0);
+        [&b[..], d].concat()
+    };
+    // Bloque de un solo color: rojo puro en 565.
+    let bc1 = [0, 0xf8, 0, 0xf8, 0, 0, 0, 0];
+    assert_eq!(puntos(&interpretar(&b2([2, 0, 0, 0], &bc1)).unwrap())[5], [255, 0, 0, 255]);
+    let bc3 = [&[100u8, 100, 0, 0, 0, 0, 0, 0][..], &bc1].concat();
+    assert_eq!(puntos(&interpretar(&b2([2, 8, 7, 0], &bc3)).unwrap())[5], [255, 0, 0, 100]);
+    assert_eq!(puntos(&interpretar(&b2([3, 8, 0, 0], &[1, 2, 3, 4].repeat(16))).unwrap())[5], [3, 2, 1, 4]);
+    let r = interpretar(&[&b"BLP0"[..], &numeros(&[0, 0, 8, 8, 5, 1])].concat()).unwrap();
+    assert!(r.abiertos.is_empty() && r.notas[0].contains(".b00"));
+}
+#[test]
+fn mdx_descrito() {
+    let bloque = |m: &[u8], d: Vec<u8>| [m, &numeros(&[d.len() as u32]), &d].concat();
+    let fijo = |t: &str, n: usize| { let mut v = t.as_bytes().to_vec(); v.resize(n, 0); v };
+    let geometria = [&b"VRTX"[..], &numeros(&[3]), &[0; 36], b"NRMS", &numeros(&[3]), &[0; 36], b"PTYP", &numeros(&[1, 4]), b"PCNT", &numeros(&[1, 3]), b"PVTX", &numeros(&[3]), &[0; 6]].concat();
+    let geometria = [numeros(&[geometria.len() as u32 + 4]), geometria].concat();
+    let hueso = [numeros(&[96]), fijo("Hueso", 92), vec![0; 8]].concat();
+    let b = [
+        b"MDLX".to_vec(),
+        bloque(b"VERS", numeros(&[800])),
+        bloque(b"MODL", fijo("Torre", 372)),
+        bloque(b"SEQS", [fijo("Caminar", 80), numeros(&[100, 1600]), vec![0; 44]].concat()),
+        bloque(b"TEXS", [numeros(&[0]), fijo("Texturas\\piedra.blp", 264), numeros(&[1]), vec![0; 264]].concat()),
+        bloque(b"GEOS", [geometria.clone(), geometria].concat()),
+        bloque(b"BONE", [hueso.clone(), hueso].concat()),
+    ].concat();
+    let r = interpretar(&b).unwrap();
+    assert_eq!((r.formato, r.clase), ("Modelo MDX de Warcraft III", Clase::Malla));
+    for (k, v) in [("versión", "800"), ("nombre", "Torre"), ("animaciones", "1: Caminar (0:00:01.500)"), ("texturas", "Texturas\\piedra.blp, la que ponga el juego (1)"), ("partes", "2"), ("vértices", "6"), ("triángulos", "2"), ("huesos", "2")] {
+        assert_eq!(r.dato(k), Some(v), "{k}");
+    }
+    assert!(r.notas[0].contains("solo se describe"));
+    for i in 0..b.len() {
+        let _ = interpretar(&b[..i]);
+        let mut d = b.clone();
+        d[i] = 0xff;
+        let _ = interpretar(&d);
+    }
+}

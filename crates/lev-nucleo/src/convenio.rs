@@ -444,9 +444,18 @@ impl Convenio {
     pub fn segundo(&self, ret: Ret) -> Reg {
         match (ret, self.flot, self.flotantes) {
             (Ret::ParFlot, Some(_), _) if matches!(self.arq, Arq::Mips(_)) => Reg::v(2, false),
-            (Ret::ParFlot, Some(f), [a, b, ..]) if f == *a && !self.comunes => *b,
+            // En SPARC V9 las posiciones son comunes solo para los argumentos: así vuelven también las mitades de un `long double`.
+            (Ret::ParFlot, Some(f), [a, b, ..]) if f == *a && (!self.comunes || matches!(self.arq, Arq::Sparc(_))) => *b,
             _ => self.seg,
         }
+    }
+    /// El registro del segundo real que se devuelve, si no hace a la vez de segundo entero.
+    pub fn segundo_real(&self) -> Option<Reg> {
+        Some(self.segundo(Ret::ParFlot)).filter(|r| *r != self.seg && self.go.is_none())
+    }
+    /// El del tercero, donde una estructura de tres o cuatro reales también vuelve en registros.
+    pub fn tercero_real(&self) -> Option<Reg> {
+        self.flotantes.get(2).copied().filter(|_| self.go.is_none() && matches!(self.arq, Arq::Arm64 | Arq::Sparc(crate::sparc::Modo { x64: true, .. })))
     }
     /// Dónde puede haber ya parámetros en la pila. En ELFv2 una función local puede recibirlos en la zona que el convenio
     /// guarda para los registros: LLVM no la reserva si no hace falta.

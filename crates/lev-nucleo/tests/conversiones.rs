@@ -224,3 +224,16 @@ fn un_bit_del_resultado_no_es_si_es_distinto_de_cero() {
     });
     assert!(n2(&p, &f, &c), "{:?}\n{}", comparar(&p, BASE, &f, &c, 400).dif, c.escribir());
 }
+/// `(c ? 65 : 67) << 56` desplaza un `int`, y eso no está definido: hay que poner delante el tipo de 64 bits.
+#[test]
+fn se_desplaza_lo_elegido_entre_dos_constantes_con_su_ancho() {
+    let (p, f, c) = monta(vec![], |a| {
+        a.mov(eax, 65).unwrap();
+        a.mov(ecx, 67).unwrap();
+        a.cmp(rdi, 66).unwrap();
+        a.cmovg(rax, rcx).unwrap();
+        a.shl(rax, 56).unwrap();
+        a.ret().unwrap();
+    });
+    assert!(n2(&p, &f, &c), "{:?}\n{}", comparar(&p, BASE, &f, &c, 400).dif, c.escribir());
+}

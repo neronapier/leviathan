@@ -100,6 +100,8 @@ impl V<'_> {
                 let (b, v) = (self.opk(B::And, b, m), self.opk(B::And, v, !m & 0xffff_ffff));
                 self.op(B::Or, b, v)
             }
+            // La mitad alta (el redondeo decimal) se supone a cero, y así la da `mffs`: ponerla a cero no cambia nada.
+            134 if self.ra() == 1 && self.c(15, 11) == 0 && self.rt() & 3 == 0 => return Ok(()),
             134 => {
                 self.exige(self.ra() == 0 && !self.b(11) && self.rt() & 3 == 0, "campo reservado o mitad alta del FPSCR")?;
                 let n = 28 - self.rt();

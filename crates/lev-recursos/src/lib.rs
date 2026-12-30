@@ -13,6 +13,7 @@ mod sombra;
 mod sqlite;
 pub mod textura;
 mod util;
+mod warcraft;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Clase {
@@ -70,7 +71,7 @@ type Formato = (&'static str, Clase, Abre);
 
 fn formato(b: &[u8]) -> Option<Formato> {
     // Las firmas más largas y específicas, primero.
-    [sombra::formato, sqlite::formato, bases::formato, textura::formato, fuente::formato, malla::formato, imagen::formato, medios::formato, pe::formato]
+    [sombra::formato, sqlite::formato, bases::formato, textura::formato, warcraft::formato, fuente::formato, malla::formato, imagen::formato, medios::formato, pe::formato]
         .iter()
         .find_map(|f| f(b))
 }

@@ -41,6 +41,8 @@ pub struct Carga<'a> {
     pub resolutores: Vec<(u64, String)>,
     /// Ranuras que se rellenan con lo que elige un resolutor, y ese resolutor.
     pub elegidas: Vec<(u64, u64)>,
+    /// Ranuras de la PLT que el cargador rellena con una función del propio programa.
+    pub enlazadas: FxHashMap<u64, u64>,
     /// MIPS sin `abicalls`: `gp` vale lo mismo en todo el programa, aunque haya una GOT.
     pub gp_fijo: bool,
     /// Inicios de función de ARM que no dicen si son de A32 o de Thumb.

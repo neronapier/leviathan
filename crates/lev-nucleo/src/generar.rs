@@ -660,12 +660,15 @@ impl Gen<'_> {
                 }
                 if matches!(op, B::Shl | B::Shr | B::Sar) {
                     let k = self.a(b, Ty::N(wa));
-                    let e = cortar(E::Bin(op, t, bx(self.a(a, t)), bx(k.clone())), w);
+                    // `(c ? 65 : 67) << 56` desplaza un `int`: lo que se elige entre constantes lleva delante su tipo.
+                    let x = self.a(a, t);
+                    let x = if matches!(x, E::Si(..)) && crate::maquina::tipo_de(&x, &|_| None).bits() < wa { E::Cast(t, bx(x)) } else { x };
+                    let e = cortar(E::Bin(op, t, bx(x.clone()), bx(k.clone())), w);
                     if cabe(g, b, wa) {
                         return e;
                     }
                     let fuera = if op == B::Sar {
-                        cortar(E::Bin(op, t, bx(self.a(a, t)), bx(E::Num(wa as u64 - 1, Ty::N(wa)))), w)
+                        cortar(E::Bin(op, t, bx(x), bx(E::Num(wa as u64 - 1, Ty::N(wa)))), w)
                     } else {
                         E::Num(0, tipo(&e))
                     };

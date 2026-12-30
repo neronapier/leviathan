@@ -594,5 +594,9 @@ fn estado_de_coma_flotante() {
             let r = registros(p, m, mez(i ^ 0x55));
             assert_eq!(compara(&mut o, p, &r), None, "{p:08x} {m:?} estado {:x}", r[ESTADO]);
         }
+        // `mtfsfi 7, 0, 1`: la mitad alta ya está a cero. Con otro valor cambiaría el redondeo decimal, que no se sigue.
+        let cero = 0xff81_010c;
+        assert_eq!(compara(&mut o, cero, &registros(cero, m, 7)), None, "{m:?}");
+        assert!(ppc::traducir(&mut Grafo::default(), IP, 0xff81_110c, m).is_err(), "{m:?}");
     }
 }
