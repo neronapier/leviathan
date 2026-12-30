@@ -1,5 +1,6 @@
 //! Escribe glTF 2.0 binario (.glb): una malla con sus partes, su esqueleto y sus materiales. Las imágenes van en su propio archivo.
 use crate::unreal::malla::{Hueso, Malla};
+use crate::unreal::superficie::Superficie;
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Default)]
@@ -8,6 +9,8 @@ pub struct Material {
     /// Dirección de la imagen desde el .glb.
     pub imagen: Option<String>,
     pub color: Option<[f32; 4]>,
+    /// Sin ella se ve por las dos caras y opaca, que no esconde nada.
+    pub superficie: Option<Superficie>,
 }
 type Matriz = [[f64; 4]; 3];
 
@@ -59,6 +62,15 @@ impl Datos {
         self.lecturas.len() - 1
     }
 }
+/// ¿Mira el triángulo al lado contrario que sus tres normales? En los datos, la cara es la de los índices tal como van.
+fn contrario(m: &Malla, t: &[u32]) -> bool {
+    let p = |i: usize| m.puntos.get(t[i] as usize);
+    let (Some(a), Some(b), Some(c)) = (p(0), p(1), p(2)) else { return false };
+    let (u, v): ([f32; 3], [f32; 3]) = (std::array::from_fn(|k| b[k] - a[k]), std::array::from_fn(|k| c[k] - a[k]));
+    // Al cambiar de mano, el producto cambia de signo.
+    let g = [v[1] * u[2] - v[2] * u[1], v[2] * u[0] - v[0] * u[2], v[0] * u[1] - v[1] * u[0]];
+    t.iter().all(|i| m.normales.get(*i as usize).is_some_and(|n| (0..3).map(|k| n[k] * g[k]).sum::<f32>() < 0.0))
+}
 /// Una dirección admite pocos caracteres; los demás van por su número.
 pub fn direccion(t: &str) -> String {
     t.bytes().map(|c| if c.is_ascii_alphanumeric() || b"-_.~/".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect()
@@ -91,10 +103,17 @@ pub fn glb(nombre: &str, m: &Malla, huesos: &[Hueso], materiales: &[Material], n
     }
     let corto = n < 65535;
     let partes: Vec<Value> = m.partes.iter().filter_map(|p| {
-        let v = m.indices.get(p.indices.0..p.indices.0 + p.indices.1)?;
+        let mut v = m.indices.get(p.indices.0..p.indices.0 + p.indices.1)?.to_vec();
+        // Por la otra cara, glTF invierte la normal. Un triángulo contrario a sus tres normales saldría negro desde los dos lados;
+        // si su material se ve por ambas caras, darle la vuelta no cambia nada más.
+        let mut girados = 0;
+        if materiales.get(p.material).and_then(|m| m.superficie?.dos_caras) == Some(true) {
+            for t in v.chunks_exact_mut(3).filter(|t| contrario(m, t)) { t.swap(1, 2); girados += 1 }
+        }
         let i = if corto { d.mete(v.iter().flat_map(|x| (*x as u16).to_le_bytes()), v.len(), 5123, "SCALAR", Value::Null) } else { d.mete(v.iter().flat_map(|x| x.to_le_bytes()), v.len(), 5125, "SCALAR", Value::Null) };
         let mut o = json!({ "attributes": atributos, "indices": i });
         if p.material < materiales.len() { o["material"] = p.material.into() }
+        if girados > 0 { o["extras"] = json!({ "triangulos_girados_hacia_su_normal": girados }) }
         Some(o)
     }).collect();
     let mut o = json!({
@@ -137,7 +156,18 @@ pub fn glb(nombre: &str, m: &Malla, huesos: &[Hueso], materiales: &[Material], n
                 let k = imagenes.iter().position(|x| *x == i).unwrap_or_else(|| { imagenes.push(i); imagenes.len() - 1 });
                 p["baseColorTexture"] = json!({ "index": k });
             }
-            json!({ "name": m.nombre, "pbrMetallicRoughness": p, "doubleSided": true })
+            let s = m.superficie.unwrap_or_default();
+            let mut o = json!({ "name": m.nombre, "pbrMetallicRoughness": p, "doubleSided": s.dos_caras.unwrap_or(true) });
+            match s.mezcla.unwrap_or(0) {
+                0 => {}
+                1 => (o["alphaMode"], o["alphaCutoff"]) = ("MASK".into(), json!(s.corte.unwrap_or(0.5).max(0.0))),
+                k => {
+                    o["alphaMode"] = "BLEND".into();
+                    // glTF solo tiene una forma de mezclar: se dice cuál era.
+                    if k > 2 { o["extras"] = json!({ "mezcla": (["aditiva", "multiplicada", "alfa ya compuesto", "alfa que recorta el fondo"][k as usize - 3]) }) }
+                }
+            }
+            o
         }).collect();
         o["materials"] = v.into();
         if !imagenes.is_empty() {
