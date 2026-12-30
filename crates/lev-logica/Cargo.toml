@@ -2,6 +2,8 @@
 name = "lev-logica"
 version = "0.1.0"
 edition = "2024"
+authors = ["Jordan Borda"]
+license = "Apache-2.0"
 
 [dependencies]
 lev-nucleo = { path = "../lev-nucleo" }

@@ -2,6 +2,8 @@
 name = "lev-js"
 version = "0.1.0"
 edition = "2024"
+authors = ["Jordan Borda"]
+license = "Apache-2.0"
 description = "Recupera JavaScript legible de código minificado, empaquetado o con mapa de fuentes"
 
 [dependencies]

@@ -1,0 +1,13 @@
+Leviathan
+Copyright 2026 Jordan Borda
+
+Este producto incluye software creado por Jordan Borda.
+This product includes software developed by Jordan Borda.
+
+Quien redistribuya Leviathan, o una obra derivada, debe conservar este aviso de autoría, como exige el apartado 4 de la
+licencia Apache 2.0.
+
+La licencia Apache 2.0 cubre el trabajo propio de Leviathan. Los datos, bibliotecas y tipos de letra de terceros conservan
+la suya: están en xtask/datos/LICENCIAS.txt, LICENCIAS-normal.txt y xtask/datos/licencias/. Hay partes cuyo origen o
+licencia no está claro, y no se afirma que esta licencia baste para ellas; se enumeran en LICENCIAS-normal.txt, apartado
+«Lo que está en duda». La edición libre (--features libre) se compila sin ellas.

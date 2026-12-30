@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "Si usas Leviathan, cita a su autor."
+title: "Leviathan"
+type: software
+abstract: "Decompilador multiplataforma escrito en Rust, con evidencia graduada de equivalencia."
+authors:
+  - family-names: "Borda"
+    given-names: "Jordan"
+version: 0.1.0
+license: Apache-2.0

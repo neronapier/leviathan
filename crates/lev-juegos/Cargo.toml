@@ -2,6 +2,8 @@
 name = "lev-juegos"
 version = "0.1.0"
 edition = "2024"
+authors = ["Jordan Borda"]
+license = "Apache-2.0"
 description = "Reconoce el motor de un juego, abre sus contenedores y recupera su código"
 
 [features]

@@ -2,6 +2,8 @@
 name = "lev-saturacion"
 version = "0.1.0"
 edition = "2024"
+authors = ["Jordan Borda"]
+license = "Apache-2.0"
 
 [features]
 # Fma y reales de 80 bits del núcleo: aquí son valores opacos.

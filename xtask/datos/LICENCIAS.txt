@@ -1,6 +1,7 @@
 Leviathan @VERSION@@EDICION@, commit @COMMIT@
 
-Leviathan no tiene todavía una licencia declarada por su autor. Lo que sigue es lo ajeno que lleva dentro.
+Copyright 2026 Jordan Borda. Leviathan se distribuye con la licencia Apache 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+Al redistribuirlo hay que conservar este aviso de autoría. Lo que sigue es lo ajeno que lleva dentro.
 
 == Lo que no viene de crates.io ==
 

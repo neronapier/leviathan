@@ -2,6 +2,8 @@
 name = "lev-dotnet"
 version = "0.1.0"
 edition = "2024"
+authors = ["Jordan Borda"]
+license = "Apache-2.0"
 description = "Decompilador propio de .NET (PE/CLI) a C# moderno"
 
 [dependencies]

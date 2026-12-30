@@ -2,6 +2,8 @@
 name = "leviathan"
 version = "0.1.0"
 edition = "2024"
+authors = ["Jordan Borda"]
+license = "Apache-2.0"
 
 [features]
 # Edición libre: solo con datos y código de licencia permisiva y origen claro. Cambia las firmas de C y de Windows, lee la
