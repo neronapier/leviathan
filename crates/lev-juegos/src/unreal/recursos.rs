@@ -62,13 +62,23 @@ fn masivo<'a>(l: &mut Lector<'a>, p: &Paquete, ficha: bool) -> Res<Masivo<'a>> {
 }
 /// Imagen del nivel más grande que esté al alcance.
 pub fn textura(p: &Paquete, e: &Exporta, vecino: Vecino) -> Res<Vec<u8>> {
+    let (x, y, v) = pixeles(p, e, vecino, false)?;
+    png(x, y, &v)
+}
+/// ¿Es transparente del todo? Basta mirar un nivel pequeño, que va dentro del paquete.
+pub fn alfa_vacio(p: &Paquete) -> Option<bool> {
+    let e = p.exporta.iter().find(|e| p.nombre_de(e.clase).ends_with("Texture2D"))?;
+    Some(pixeles(p, e, &|_| None, true).ok()?.2.chunks_exact(4).all(|c| c[3] <= 4))
+}
+type Imagen = (usize, usize, Vec<u8>);
+fn pixeles(p: &Paquete, e: &Exporta, vecino: Vecino, chica: bool) -> Res<Imagen> {
     let b = p.datos(e);
     let mut fallo = String::from("no se reconoce la textura");
     for i in memchr::memmem::find_iter(b, b"PF_").take(8) {
         let Some(ini) = i.checked_sub(16) else { continue };
         // Las versiones varían en si los datos van por ficha, si cada nivel dice que está preparado y si lleva fondo.
         for k in (0..8).filter(|k| k & 1 != 0 || !p.masivos.is_empty()) {
-            match una(p, b, ini, (k & 1 == 0, k & 2 == 0, k & 4 == 0), vecino) {
+            match una(p, b, ini, (k & 1 == 0, k & 2 == 0, k & 4 == 0), vecino, chica) {
                 Ok(v) => return Ok(v),
                 Err(Falla::Otra) => {}
                 Err(Falla::Dicha(e)) => fallo = e,
@@ -92,7 +102,7 @@ impl From<&str> for Falla {
         Falla::Otra
     }
 }
-fn una(p: &Paquete, b: &[u8], i: usize, (ficha, cocida, fondo): (bool, bool, bool), vecino: Vecino) -> Result<Vec<u8>, Falla> {
+fn una(p: &Paquete, b: &[u8], i: usize, (ficha, cocida, fondo): (bool, bool, bool), vecino: Vecino, chica: bool) -> Result<Imagen, Falla> {
     let mut l = Lector::nuevo(b, false);
     l.i = i;
     let (ancho, alto, junto) = (l.u32()? as usize, l.u32()? as usize, l.u32()?);
@@ -130,6 +140,7 @@ fn una(p: &Paquete, b: &[u8], i: usize, (ficha, cocida, fondo): (bool, bool, boo
         niveles.push((m, x, y));
     }
     let f = pixel(formato).ok_or_else(|| Falla::Dicha(format!("formato de textura {formato} sin conversión")))?;
+    if chica && let Some(k) = niveles.iter().rposition(|(m, x, y)| m.aqui.is_some() && *x.max(y) >= 16) { niveles.drain(..k); }
     for (m, x, y) in &niveles {
         let t = f.tamano(*x, *y)?;
         let propio;
@@ -149,7 +160,7 @@ fn una(p: &Paquete, b: &[u8], i: usize, (ficha, cocida, fondo): (bool, bool, boo
         let mut v = decodificar(f, *x, *y, &d[..t]).map_err(Falla::Dicha)?;
         // Unreal solo usa este formato en los mapas de normales, y guarda dos de sus tres componentes.
         if formato == "BC5" { normales(&mut v) }
-        return png(*x, *y, &v).map_err(Falla::Dicha);
+        return Ok((*x, *y, v));
     }
     Err(Falla::Dicha("los píxeles no están en el juego o van en otro contenedor".into()))
 }

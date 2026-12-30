@@ -2,6 +2,7 @@
 //! van sin el nombre de sus campos, pero todos tienen la misma forma: nombre, dos marcas fijas y valor.
 use super::paquete::Paquete;
 use super::propiedades::{cita, exportacion};
+use super::superficie::{self, Superficie};
 use serde_json::Value;
 use crate::util::*;
 
@@ -12,6 +13,8 @@ pub struct Material {
     /// Nombre del parámetro, si se sabe, y paquete de la textura.
     pub texturas: Vec<(String, String)>,
     pub colores: Vec<(String, [f32; 4])>,
+    /// Transparencia y caras que cambia. `None` si no se sabe.
+    pub superficie: Option<Superficie>,
 }
 /// «Todos los niveles» y «sin número de capa»: van entre el nombre de un parámetro y su valor.
 const MARCAS: [u8; 5] = [2, 0xff, 0xff, 0xff, 0xff];
@@ -19,7 +22,8 @@ const MARCAS: [u8; 5] = [2, 0xff, 0xff, 0xff, 0xff];
 pub fn es(clase: &str) -> bool {
     matches!(clase, "Material" | "MaterialInstanceConstant")
 }
-pub fn leer(p: &Paquete) -> Option<Material> {
+/// `conocida`: es de una versión cuyas propiedades numeradas se conocen.
+pub fn leer(p: &Paquete, conocida: bool) -> Option<Material> {
     let e = p.exporta.iter().find(|e| es(p.nombre_de(e.clase)))?;
     let b = p.datos(e);
     let paquete = |r: i32| {
@@ -31,12 +35,14 @@ pub fn leer(p: &Paquete) -> Option<Material> {
     if p.nombre_de(e.clase) == "MaterialInstanceConstant" {
         m.padre = (1..=p.importa.len() as i32).filter_map(|i| paquete(-i)).find(|x| es(x.1)).map(|x| x.0);
     }
+    if p.sin_esquema && conocida { m.superficie = superficie::numerada(p, e) }
     if !p.sin_esquema && let Ok(v) = exportacion(p, e) {
         // Con nombres no hay nada que adivinar.
         let lista = |k: &str| v[k].as_array().cloned().unwrap_or_default().into_iter().map(|x| (x["ParameterInfo"]["Name"].as_str().or(x["ParameterName"].as_str()).unwrap_or("").to_string(), x["ParameterValue"].clone()));
         m.texturas = lista("TextureParameterValues").filter_map(|(n, v)| Some((n, cita(&v)?.1))).collect();
         let numero = |v: &Value, k: &str| v[k].as_f64().map(|x| x as f32);
         m.colores = lista("VectorParameterValues").filter_map(|(n, v)| Some((n, [numero(&v, "R")?, numero(&v, "G")?, numero(&v, "B")?, numero(&v, "A")?]))).filter(|x| x.0.to_lowercase().contains("color")).collect();
+        m.superficie = superficie::nombrada(&v, p.nombre_de(e.clase) == "Material");
         m.padre = cita(&v["Parent"]).map(|x| x.1).or(m.padre);
     }
     let adivina = m.texturas.is_empty() && m.colores.is_empty();

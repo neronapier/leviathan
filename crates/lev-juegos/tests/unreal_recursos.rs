@@ -212,6 +212,80 @@ fn malla_estatica() {
     let j: Value = serde_json::from_str(&texto(&s, "J/Content/Casa/Base.uasset.material.json")).unwrap();
     assert!(j["principal"].is_null() && j["texturas"][0]["textura"] == "/Game/Pinturas/Mar_N");
 }
+/// Material con las propiedades numeradas, como los de un juego terminado. `padre` es el paquete del que hereda.
+fn numerado(padre: Option<&str>, datos: B) -> Vec<u8> {
+    let clase = if padre.is_some() { "MaterialInstanceConstant" } else { "Material" };
+    let n = ["None", "/Game/Casa/X", "X", clase, "Class", "Package", padre.unwrap_or("/Game/Nada"), "P", "Material"];
+    let mut p = paquete(&n, &[(4, 0, 3), (5, 0, 6), (8, -2, 7)][..if padre.is_some() { 3 } else { 1 }], &[Exporta { nombre: 2, clase: -1, padre: 0, fuera: 0, datos: datos.0 }]);
+    p[38] |= 0x20;
+    p
+}
+fn transparentes(motor: &str) -> Vec<(String, Vec<u8>)> {
+    // El último triángulo mira al lado contrario que sus normales.
+    let mut muro = estatica(false);
+    let i = muro.windows(6).position(|v| v == [4, 0, 6, 0, 5, 0]).unwrap();
+    (muro[i + 2], muro[i + 4]) = (5, 6);
+    // Recortado con umbral 0,5 y una sola cara: 12, 18 (cero), 20 (una estructura) y 21.
+    let base = B::default().h(&[0x020c, 0x0285, 0x0401, 0x0300 | 10]).c(&[1, 1]).h(&[0x0300, 1]).f(&[0.5]).c(&[0; 9]);
+    // Hereda de él y solo cambia las caras, tras un número y una textura cambiados: 10, 23, 26, 34 y 45.
+    let rojo = B::default().h(&[0x020a, 0x020c, 0x0202, 0x0207, 0x030a]).n(&[-3i32 as u32, 2]);
+    let rojo = rojo.h(&[0x0700, 0x0700]).n(&[7, 0]).c(&[2, 255, 255, 255, 255]).f(&[0.5]).c(&[8; 16]);
+    let rojo = rojo.h(&[0x0780]).c(&[6]).h(&[0x0700]).n(&[7, 0]).c(&[2, 255, 255, 255, 255]);
+    let rojo = rojo.n(&[1]).h(&[0x0700, 0x0700]).n(&[7, 0]).c(&[2, 255, 255, 255, 255]).n(&[-3i32 as u32]).c(&[8; 16]);
+    let rojo = rojo.h(&[0x0205, 0x020a, 0x028a, 0x0303]).c(&[1, 1, 1]).n(&[0x4001]).c(&[0; 9]);
+    // Translúcido y con dos caras: 12, 18 (cero), 20 y 26.
+    let azul = B::default().h(&[0x020c, 0x0285, 0x0201, 0x0305]).c(&[1, 2]).h(&[0x0300, 1]).c(&[1]).c(&[0; 9]);
+    vec![
+        ("J/J.uproject".into(), format!(r#"{{ "EngineAssociation": "{motor}" }}"#).into_bytes()),
+        ("J/Content/Casa/Muro.uasset".into(), muro),
+        ("J/Content/Casa/Rojo.uasset".into(), numerado(Some("/Game/Casa/Base"), rojo)),
+        ("J/Content/Casa/Azul Mar.uasset".into(), numerado(None, azul)),
+        ("J/Content/Casa/Base.uasset".into(), numerado(None, base)),
+    ]
+}
+#[test]
+fn transparencia_y_caras() {
+    let de = |motor| { let (s, i) = abre(transparentes(motor)); (Glb::nuevo(dato(&s, "J/Content/Casa/Muro.uasset.glb")), i) };
+    let ultimo = |g: &Glb| g.lee(&g.parte(1)["indices"]).concat();
+    let (g, i) = de("5.9");
+    assert!(!dice(&i, "transparencia"), "{:?}", i.notas);
+    let m = |k: usize| &g.j["materials"][g.parte(k)["material"].as_u64().unwrap() as usize];
+    assert_eq!((&m(0)["alphaMode"], &m(0)["alphaCutoff"], &m(0)["doubleSided"]), (&"MASK".into(), &0.5.into(), &true.into()));
+    assert_eq!((&m(1)["alphaMode"], &m(1)["alphaCutoff"], &m(1)["doubleSided"]), (&"BLEND".into(), &Value::Null, &true.into()));
+    assert_eq!((ultimo(&g), &g.parte(1)["extras"]["triangulos_girados_hacia_su_normal"], &g.parte(0)["extras"]), (vec![4.0, 6.0, 5.0], &1.into(), &Value::Null));
+    // Con otra versión, o si algo no cuadra, no se adivina.
+    let (g, i) = de("5.8");
+    assert!(dice(&i, "cuya transparencia y caras no se saben"), "{:?}", i.notas);
+    assert!(g.j["materials"].as_array().unwrap().iter().all(|m| m["alphaMode"].is_null() && m["doubleSided"] == true));
+    assert_eq!(ultimo(&g), [4.0, 5.0, 6.0]);
+    // Quien hereda sin cambiar nada es como su padre: con una sola cara no se gira ningún triángulo.
+    let mut v = transparentes("5.9");
+    v[3].1 = numerado(Some("/Game/Casa/Base"), B::default().h(&[0x030a]).n(&[-3i32 as u32]).c(&[0; 9]));
+    let g = Glb::nuevo(dato(&abre(v.clone()).0, "J/Content/Casa/Muro.uasset.glb"));
+    let m = &g.j["materials"][g.parte(1)["material"].as_u64().unwrap() as usize];
+    assert_eq!((&m["alphaMode"], &m["alphaCutoff"], &m["doubleSided"], ultimo(&g)), (&"MASK".into(), &0.5.into(), &false.into(), vec![4.0, 5.0, 6.0]));
+    // Una textura con el alfa vacío no puede ser la que da la transparencia: el material sale opaco y se dice.
+    let imagen = |alfa: u8| {
+        let mut v = transparentes("5.9");
+        // 10, 26 y 34, que no cambia nada: ni la mezcla ni las caras.
+        let azul = B::default().h(&[0x020a, 0x020f, 0x0307]).n(&[-3i32 as u32, 1]).h(&[0x0700, 0x0700]).n(&[12, 0]).c(&[2, 255, 255, 255, 255]).n(&[-5i32 as u32]).c(&[8; 16]);
+        let azul = azul.h(&[0x0303]).c(&[1]).c(&[0; 9]).0;
+        let n = ["None", "/Game/Casa/X", "X", "MaterialInstanceConstant", "Class", "Package", "/Game/Casa/Base", "P", "Material", "/Game/T", "T", "Texture2D", "ColorBase"];
+        let mut p = paquete(&n, &[(4, 0, 3), (5, 0, 6), (8, -2, 7), (5, 0, 9), (11, -4, 10)], &[Exporta { nombre: 2, clase: -1, padre: 0, fuera: 0, datos: azul }]);
+        p[38] |= 0x20;
+        v[3].1 = p;
+        let d = [9, 9, 9, alfa].repeat(16);
+        let t = B::default().n(&[4, 4, 1, 12]).c(b"PF_B8G8R8A8\0").n(&[0, 1, 1, 0x40, 64, 64]).c(&[0; 8]).c(&d).n(&[4, 4, 1]).c(&[0; 8]).0;
+        v.push(("J/Content/T.uasset".into(), uno("Texture2D", t)));
+        let (s, i) = abre(v);
+        let g = Glb::nuevo(dato(&s, "J/Content/Casa/Muro.uasset.glb"));
+        let m = g.j["materials"][g.parte(1)["material"].as_u64().unwrap() as usize].clone();
+        assert!(!m["pbrMetallicRoughness"]["baseColorTexture"].is_null());
+        (m["alphaMode"].clone(), m["doubleSided"].clone(), dice(&i, "el alfa de su textura está vacío"))
+    };
+    assert_eq!((imagen(200), imagen(0)), (("MASK".into(), false.into(), false), (Value::Null, false.into(), true)));
+    for k in 2..5 { let (n, d) = v[k].clone(); machaca_con(&n, &d, &v, 300); }
+}
 #[test]
 fn malla_de_reserva() {
     let (s, i) = abre(casa(estatica(true)));
