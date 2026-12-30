@@ -406,3 +406,74 @@ fn la_tabla_empieza_donde_dice_su_base() {
     assert!((5..9).all(|k| c.contains(&format!("case {k}"))) && c.matches("case ").count() == 4, "{c}");
     assert!(f.dudas.contains(TABLA_ABIERTA), "{:?}", f.dudas);
 }
+/// La base de la tabla está en la pila y en cada vuelta se vuelve a guardar lo que se acaba de leer: sigue siendo la misma.
+/// Si por algún camino se guarda otra cosa, no.
+#[test]
+fn base_que_se_vuelve_a_guardar_en_la_pila() {
+    // `main` alinea la pila, y sus variables cuentan desde ahí.
+    for (otra, alinea) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut a = CodeAssembler::new(64).unwrap();
+        let (mut t, mut sigue, mut fuera, mut salta) = (a.create_label(), a.create_label(), a.create_label(), a.create_label());
+        let mut l = [0; 4].map(|_| CodeLabel::default());
+        l.iter_mut().for_each(|x| *x = a.create_label());
+        a.push(rbp).unwrap();
+        a.mov(rbp, rsp).unwrap();
+        if alinea { a.and(rsp, -32).unwrap() }
+        a.sub(rsp, 0x40).unwrap();
+        let marco = |d: i32| if alinea { rsp + (0x40 - d) } else { rbp - d };
+        a.lea(rcx, ptr(t)).unwrap();
+        a.mov(qword_ptr(marco(0x10)), rcx).unwrap();
+        // La dirección de otro objeto sale de la función: las variables se quedan en la pila.
+        a.lea(rax, ptr(marco(0x30))).unwrap();
+        a.mov(qword_ptr(rdi), rax).unwrap();
+        a.set_label(&mut sigue).unwrap();
+        a.mov(rcx, qword_ptr(marco(0x10))).unwrap();
+        if otra { a.add(rcx, 1).unwrap() }
+        a.mov(qword_ptr(marco(0x10)), rcx).unwrap();
+        a.dec(edx).unwrap();
+        a.test(edx, 0xff).unwrap();
+        a.jne(sigue).unwrap();
+        a.cmp(esi, 3).unwrap();
+        a.jbe(salta).unwrap();
+        a.jmp(fuera).unwrap();
+        a.set_label(&mut salta).unwrap();
+        a.mov(esi, esi).unwrap();
+        a.mov(rcx, qword_ptr(marco(0x10))).unwrap();
+        a.movsxd(rax, dword_ptr(rcx + rsi * 4)).unwrap();
+        a.add(rax, rcx).unwrap();
+        a.jmp(rax).unwrap();
+        casos(&mut a, &mut l);
+        a.set_label(&mut fuera).unwrap();
+        a.xor(eax, eax).unwrap();
+        a.leave().unwrap();
+        a.ret().unwrap();
+        let p = Prog { cod: con_tabla(a, &mut t, &l), otras: vec![], conv: &SYSV };
+        let f = construir(&p, BASE).unwrap();
+        let c = generar(&f, &p).unwrap();
+        let t = c.escribir();
+        assert_eq!(f.dudas.contains(SALTO_ABIERTO), otra, "{:?}\n{t}", f.dudas);
+        if !otra {
+            let r = comparar(&p, BASE, &f, &c, 200);
+            assert!(r.dif.is_none() && t.matches("case ").count() == 4, "{:?}\n{t}", r.dif);
+        }
+    }
+}
+/// Una llamada final por puntero que resulta llevar a la propia función: el C se llama a sí mismo, y es lo mismo.
+#[test]
+fn llamada_final_por_puntero_a_si_misma() {
+    let mut a = CodeAssembler::new(64).unwrap();
+    let mut fin = a.create_label();
+    a.and(esi, 7).unwrap();
+    a.sub(esi, 1).unwrap();
+    a.js(fin).unwrap();
+    a.mov(rax, qword_ptr(rdi + 8)).unwrap();
+    a.mov(ecx, BASE as i32).unwrap();
+    a.test(byte_ptr(rdi), 1).unwrap();
+    a.cmovne(rax, rcx).unwrap();
+    a.jmp(rax).unwrap();
+    a.set_label(&mut fin).unwrap();
+    a.xor(eax, eax).unwrap();
+    a.ret().unwrap();
+    let (_, t) = igual(&Prog { cod: a.assemble(BASE).unwrap(), otras: vec![], conv: &SYSV });
+    assert!(t.contains("(funcion"), "{t}");
+}

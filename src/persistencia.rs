@@ -10,7 +10,8 @@
 //! siguen intactos. Si no, se repite: entero, o con lo que recuerde la memoria. Los dos `.lev` empiezan por una cabecera de
 //! tamaño fijo con la versión del formato, esa clave y la huella de lo que sigue, así que un archivo cortado, dañado o de
 //! otra versión se descarta antes de interpretarlo.
-use crate::analisis::{analizar, Contenido, Control, Documento, Sesion};
+use lev_paquetes::Pega;
+use crate::analisis::{analizar, Contenido, Control, Documento, Sesion, Cerrado};
 use crate::correcciones::Correcciones;
 use crate::memoria::{DePrograma, Memoria, Paso};
 use crate::verificar::Opciones;
@@ -165,7 +166,7 @@ fn campo(h: &mut Sha256, b: &[u8]) {
 pub fn clave(ruta: &Path, op: &Opciones) -> Result<Clave> {
     let mut h = Sha256::new();
     campo(&mut h, MOTOR.as_bytes());
-    let Opciones { entradas, min_validas, min_cobertura, saturar, demostrar, bruto } = op;
+    let Opciones { entradas, min_validas, min_cobertura, saturar, demostrar, bruto, clave: _ } = op;
     campo(&mut h, format!("{entradas} {min_validas} {:x} {saturar} {demostrar} {:?}", min_cobertura.to_bits(), bruto).as_bytes());
     #[cfg(feature = "libre")]
     campo(&mut h, lev_jvm::jdk::este().map_or("", |j| &j.clave).as_bytes());
@@ -187,14 +188,19 @@ struct PorGuardar<'a> {
     de: Lugar,
     /// Tal como se pidieron, y sin lo que no se pudo poner.
     correcciones: [Clave; 2],
+    cifrado: Cifrado,
     docs: &'a [Documento],
 }
 #[derive(Deserialize)]
 struct Guardado {
     de: Lugar,
     correcciones: [Clave; 2],
+    cifrado: Cifrado,
     docs: Vec<Documento>,
 }
+/// Lo único que se guarda de una clave: si hizo falta y si queda algo sin abrir. Nunca ella, ni nada que salga de ella.
+#[derive(Serialize, Deserialize, Clone, Copy, Default)]
+struct Cifrado { con_clave: bool, queda: bool }
 /// Dónde estaba todo: se puede haber movido.
 #[derive(Serialize, Deserialize)]
 struct Lugar {
@@ -273,6 +279,8 @@ pub struct Abierto {
     /// Funciones que se han vuelto a mirar para deducir las firmas.
     pub miradas: usize,
     pub avisos: Vec<String>,
+    /// Queda algo cifrado, y por qué no se ha abierto.
+    pub pega: Option<Pega>,
 }
 
 impl Abierto {
@@ -291,21 +299,30 @@ pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Con
     let mut avisos: Vec<String> = aviso.into_iter().collect();
     let hc = huella_correcciones(&cor);
     let viejo = salida.join(ANALISIS);
-    if !repetir && let Some(mut g) = leer(&viejo, Some(&clave), de_postcard::<Guardado>).filter(|g| g.correcciones.contains(&hc) && intactos(&g.de.archivos, salida))
+    let guardado = leer(&viejo, Some(&clave), de_postcard::<Guardado>);
+    let era = guardado.as_ref().map(|g| g.cifrado).unwrap_or_default();
+    // Con una clave nueva se repite solo si quedaba algo por abrir.
+    if !repetir && !(op.clave.is_some() && era.queda) && let Some(mut g) = guardado.filter(|g| g.correcciones.contains(&hc) && intactos(&g.de.archivos, salida))
         && g.docs.iter_mut().all(|d| if let Contenido::Proyecto { grafo, .. } = &mut d.contenido { grafo.indexar() } else { true }) {
         ctl.comprobar()?;
         mudar(&mut g, ruta, salida);
-        return Ok(Abierto { docs: g.docs, guardado: true, calculadas: 0, miradas: 0, avisos });
+        return Ok(Abierto { docs: g.docs, guardado: true, calculadas: 0, miradas: 0, avisos, pega: era.queda.then_some(Pega::Falta) });
+    }
+    if era.con_clave && op.clave.is_none() {
+        return Err(Cerrado { pega: Pega::Falta, texto: format!("{}: para volver a analizarlo hace falta otra vez su clave, que no se guarda", ruta.file_name().unwrap_or_default().to_string_lossy()) }.into());
     }
     let memoria = (!repetir).then(|| leer(&salida.join(MEMORIA), Some(&clave), leer_memoria)).flatten().unwrap_or_default();
     ctl.poner_sesion(Sesion { memoria, correcciones: cor });
     let docs = analizar(ruta, salida, op, ctl)?;
+    let pega = ctl.pega();
+    let cifrado = Cifrado { con_clave: op.clave.is_some(), queda: pega.is_some() };
+    if cifrado.con_clave { avisos.push(format!("lo descifrado queda sin cifrar en {}: borra esa carpeta cuando no te haga falta", salida.display())) }
     let antes = leer(&viejo, None, |b| Some(postcard::take_from_bytes::<Lugar>(b).ok()?.0)).map_or(vec![], |x| x.archivos);
     let archivos = entregados(&docs, salida);
     quitar_viejos(&antes, &archivos, salida);
     // Sin poder guardar, el análisis sigue valiendo.
     ctl.fijar("Guardando el análisis", 0)?;
-    let por = PorGuardar { de: Lugar { ruta: ruta.into(), salida: salida.into(), archivos }, correcciones: [hc, huella_correcciones(&sin_rechazos(ctl.sesion().correcciones.clone(), &docs))], docs: &docs };
+    let por = PorGuardar { de: Lugar { ruta: ruta.into(), salida: salida.into(), archivos }, correcciones: [hc, huella_correcciones(&sin_rechazos(ctl.sesion().correcciones.clone(), &docs))], cifrado, docs: &docs };
     let r = postcard::to_allocvec(&por).map_err(anyhow::Error::from).and_then(|b| escribir_entero(&viejo, &empaquetar(&clave, &b)))
         .and_then(|_| guardar_memoria(&ctl.sesion().memoria)).and_then(|b| escribir_entero(&salida.join(MEMORIA), &empaquetar(&clave, &b)));
     avisos.extend(r.err().map(|e| format!("el análisis no se ha podido guardar y habrá que repetirlo: {e:#}")));
@@ -316,7 +333,7 @@ pub fn abrir(ruta: &Path, salida: &Path, op: &Opciones, repetir: bool, ctl: &Con
             if p == Paso::Resumen { &mut miradas } else { &mut hechas }.insert((h.clone(), d));
         }
     }
-    Ok(Abierto { docs, guardado: false, calculadas: hechas.len(), miradas: miradas.len(), avisos })
+    Ok(Abierto { docs, guardado: false, calculadas: hechas.len(), miradas: miradas.len(), avisos, pega })
 }
 fn guardar_memoria(m: &Memoria) -> Result<Vec<u8>> {
     let t: BTreeMap<String, Vec<u8>> = m.0.read().unwrap_or_else(|e| e.into_inner()).iter().map(|(h, m)| Ok((h.clone(), m.guardar()?))).collect::<Result<_, postcard::Error>>()?;

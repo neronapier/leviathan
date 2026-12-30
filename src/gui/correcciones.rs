@@ -17,6 +17,8 @@ pub struct Origen {
     pub bruto: Option<Bruto>,
     /// Carpeta del análisis entero, con todos sus programas.
     pub salida: PathBuf,
+    /// Tiene partes cifradas que no se han abierto.
+    pub cerrado: bool,
 }
 /// Dónde estaba el analista cuando se cambian los documentos por otros nuevos.
 pub(super) struct Sitio {
@@ -95,7 +97,7 @@ impl App {
             c.nombrar_gestionado(&huella, id, nuevo)
         })?;
         self.puestos.push(Puesto { salida: o.salida, huella, id: id.into(), que: que.into(), antes, nuevo: nuevo.into(), fuera: false });
-        self.repetir(o.ruta, o.bruto, Some(0), ctx);
+        self.repetir(o.ruta, o.bruto, Some(0), None, ctx);
         Ok(())
     }
     /// Ya se ha vuelto a escribir el programa: se dice qué nombre no se ha podido poner, y se deja como estaba.
@@ -120,7 +122,7 @@ impl App {
         }
         if let Some(o) = otra {
             let e = self.error.take();
-            self.repetir(o.ruta, o.bruto, Some(0), ctx);
+            self.repetir(o.ruta, o.bruto, Some(0), None, ctx);
             self.error = e;
         }
     }
@@ -150,7 +152,7 @@ impl App {
         let o = self.origen().ok_or("Este programa no tiene un análisis guardado: vuelve a abrirlo.")?;
         let p = self.vista().and_then(|v| v.programa()).ok_or("Esto no es un programa nativo.")?;
         persistencia::corregir(&o.salida, |c| cambia(c, p))?;
-        self.repetir(o.ruta, o.bruto, Some(de), ctx);
+        self.repetir(o.ruta, o.bruto, Some(de), None, ctx);
         Ok(())
     }
     pub(super) fn renombrar(&mut self, o: &Objetivo, nuevo: &str, ctx: &egui::Context) -> Result<(), String> {

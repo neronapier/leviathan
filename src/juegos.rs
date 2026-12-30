@@ -144,6 +144,7 @@ pub fn extraer(a: &dyn Arbol, ds: &[Deteccion], destino: &Path, ctl: &Control) -
         return Err(e);
     }
     let lenguaje = ds.first().map_or("", |d| lenguaje(d.motor));
+    ctl.poner_pega(inf.clave);
     let mut notas = inf.notas;
     for d in ds {
         notas.extend(d.cifrado.iter().map(|c| format!("{}: {c}", nombre(d.motor))));

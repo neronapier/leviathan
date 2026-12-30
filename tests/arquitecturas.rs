@@ -116,3 +116,24 @@ fn ppc32() { comprueba(Maquina::Ppc32, &[&["--target=powerpc-linux-gnu"], &TABLA
 fn ppc64() { comprueba(Maquina::Ppc64, &[&["--target=powerpc64-linux-musl", "-mabi=elfv2"], &TABLAS[..]].concat()) }
 #[test]
 fn ppc64le() { comprueba(Maquina::Ppc64le, &[&["--target=powerpc64le-linux-gnu", "-fno-unroll-loops"], &TABLAS[..]].concat()) }
+/// Los reales de 128 bits se operan llamando a la biblioteca: con la firma de esas funciones, quien las usa llega a N2.
+#[test]
+fn reales_de_128_bits() {
+    const C: &str = "long double suma(long double a, long double b) { return a + b; }\nint menor(long double a, long double b) { return a < b; }\nlong entera(long double a) { return a; }\ndouble corta(const long double *p) { return *p; }\n";
+    for destino in [&["--target=sparcv9-linux-gnu"][..], &["--target=riscv64-linux-gnu", "-march=rv64gc", "-mabi=lp64d"]] {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("p.c"), C).unwrap();
+        let r = std::process::Command::new("clang").current_dir(d.path()).args(destino).args(["-O2", "-nostdlib", "-fPIC", "-shared", "-fuse-ld=lld", "-o", "p", "p.c"]).output().expect("hace falta clang");
+        assert!(r.status.success(), "{destino:?}: {}", String::from_utf8_lossy(&r.stderr));
+        let mut b = std::fs::read(d.path().join("p")).unwrap();
+        if destino.len() == 1 {
+            // En SPARC V9 lo que se reubica es la propia entrada de la PLT, tras cuatro reservadas; `lld` pone una ranura de la GOT.
+            let n = |i: usize| u64::from_be_bytes(b[i..i + 8].try_into().unwrap());
+            let sec = |tipo: u32, escribe: bool| (0..15).map(|k| n(40) as usize + 64 * k).find(|i| b[i + 4..i + 8] == tipo.to_be_bytes() && (n(i + 8) == 7) == escribe).unwrap();
+            let (rel, plt) = (n(sec(9, false) + 24) as usize, n(sec(1, true) + 16));
+            for k in 0..4 { b[rel + 16 * k..][..8].copy_from_slice(&(plt + 32 * (4 + k as u64)).to_be_bytes()) }
+        }
+        let (nombres, faltan) = contar(destino[0], &b);
+        assert!(["suma", "menor", "entera", "corta"].iter().all(|n| nombres.iter().any(|x| x == n) && !faltan.iter().any(|x| x == n)), "{destino:?}: {nombres:?}, faltan {faltan:?}");
+    }
+}

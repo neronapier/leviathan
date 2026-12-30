@@ -44,7 +44,10 @@ pub fn buscar(c: &mut Carga, exhaustivo: bool) {
     let datos_citados = if exhaustivo { vec![] } else { crate::analisis::datos_citados(&c.bin, c.got) };
     let mut m = Motor { c, f: FxHashMap::default(), ranuras, no_retornan: externas, vuelven: FxHashSet::default(), orden: vec![], aterrizajes, vetados: FxHashSet::default(), datos_citados };
     m.sembrar();
+    // Las ranuras propias solo cuentan para reconocer las entradas de la PLT.
+    m.ranuras.extend(m.c.enlazadas.keys().map(|r| (*r, false)));
     let hallados = m.trampolines();
+    m.ranuras.retain(|r, _| !m.c.enlazadas.contains_key(r));
     let sin_vuelta: Vec<u64> = hallados.iter().filter(|(_, r)| m.ranuras.get(r) == Some(&true)).map(|t| t.0).collect();
     m.no_retornan.extend(sin_vuelta);
     m.elegir_modo();
@@ -73,6 +76,9 @@ pub fn buscar(c: &mut Carga, exhaustivo: bool) {
     c.bin.funciones = funciones;
     c.bin.fragmentos = fragmentos;
     // Primero la PLT y después los trampolines sueltos.
+    c.bin.enlaces.extend(hallados.iter().filter_map(|(d, r)| Some((*d, *c.enlazadas.get(r)?))));
+    c.bin.enlaces.sort_unstable();
+    c.bin.enlaces.dedup_by_key(|e| e.0);
     let mut por_ranura: FxHashMap<u64, u64> = FxHashMap::default();
     for (dir, r) in hallados.into_iter().chain(thunks) {
         por_ranura.entry(r).or_insert(dir);

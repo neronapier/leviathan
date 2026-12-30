@@ -1,6 +1,8 @@
 //! Las órdenes de consola: todo lo que hace la ventana, para usarlo desde un terminal o desde otro programa.
 //!
 //! Con `--json`, por la salida estándar va un solo valor JSON y nada más; los avisos van siempre por la de errores.
+use lev_paquetes::{Clave, Pega, clave::OpenSsl};
+use std::io::IsTerminal;
 use crate::analisis::*;
 use crate::correcciones::{self, Correcciones};
 use crate::gui::datos::{clave, leer_texto, Objetivo, Vista};
@@ -290,17 +292,68 @@ pub struct Que {
     /// Dirección donde empieza la ejecución; si falta, la del primer byte.
     #[arg(long, value_parser = bruto::direccion, requires = "bruto")]
     entrada: Option<u64>,
+    /// Dar la clave de lo que esté cifrado (ZIP, 7-Zip, openssl enc, Unreal, Godot, Cocos): se pide sin mostrarla o, si la
+    /// entrada no es un terminal, se lee su primera línea. También vale la variable LEVIATHAN_CLAVE. No se guarda.
+    #[arg(long)]
+    clave: bool,
+    /// Con qué se cifró con «openssl enc», si no fue con lo habitual: p. ej. "aes-256-ctr -pbkdf2 -iter 20000 -md sha512".
+    #[arg(long, value_name = "OPCIONES", allow_hyphen_values = true)]
+    openssl: Option<OpenSsl>,
     /// Salida en JSON.
     #[arg(long)]
     json: bool,
+    /// La entrada solo se puede leer una vez, y una orden puede abrir el programa varias.
+    #[arg(skip)]
+    leida: std::cell::OnceCell<Option<Clave>>,
+}
+const COMO: &str = "La clave se da con «--clave», que la pide sin mostrarla, o en la variable LEVIATHAN_CLAVE";
+const VARIABLE: &str = "LEVIATHAN_CLAVE";
+/// La clave, sin eco. `None` si no se escribe nada.
+fn pedir_clave(que: &str) -> Result<Option<Clave>, Fin> {
+    use std::io::{BufRead, IsTerminal, Read};
+    let t = if std::io::stdin().is_terminal() {
+        rpassword::prompt_password(format!("{que} (no se ve al escribirla ni se guarda): ")).map_err(|e| Fin { codigo: 1, mensaje: format!("no se pudo pedir la clave: {e}") })?
+    } else {
+        // Con sitio de sobra, para que al crecer no deje copias.
+        let mut b = zeroize::Zeroizing::new(Vec::with_capacity(1 << 16));
+        std::io::stdin().lock().take(1 << 16).read_until(b'\n', &mut b)?;
+        while b.last().is_some_and(|c| matches!(c, b'\n' | b'\r')) { b.pop(); }
+        String::from_utf8(std::mem::take(&mut *b)).map_err(|e| { drop(zeroize::Zeroizing::new(e.into_bytes())); Fin { codigo: 2, mensaje: "la clave de la entrada estándar tiene que ser texto en UTF-8".into() } })?
+    };
+    Ok(Clave::nueva(t))
 }
 impl Que {
+    fn clave(&self) -> Result<Option<Clave>, Fin> {
+        if let Some(c) = self.leida.get() { return Ok(c.clone()) }
+        let c = match std::env::var(VARIABLE).ok().and_then(Clave::nueva) {
+            Some(c) => Some(c),
+            None if self.clave => Some(pedir_clave("Clave")?.ok_or(Fin { codigo: 2, mensaje: "no se ha dado ninguna clave".into() })?),
+            None => None,
+        };
+        Ok(self.leida.get_or_init(|| c.map(|c| c.con_openssl(self.openssl))).clone())
+    }
     fn opciones(&self) -> Opciones {
         Opciones { entradas: self.entradas, saturar: self.modismos, demostrar: !self.sin_demostrar, bruto: self.bruto.map(|maquina| bruto::Bruto { maquina, base: self.base, entrada: self.entrada.unwrap_or(self.base) }), ..Default::default() }
     }
     fn abrir(&self, repetir: bool) -> Result<persistencia::Abierto, Fin> {
         let ini = std::time::Instant::now();
-        let a = persistencia::abrir(&self.archivo, &self.salida, &self.opciones(), repetir, &Control::default())?;
+        let con = |clave: Option<Clave>| persistencia::abrir(&self.archivo, &self.salida, &Opciones { clave, ..self.opciones() }, repetir, &Control::default());
+        let clave = self.clave()?;
+        let falta = |e: &anyhow::Error| e.downcast_ref::<Cerrado>().is_some_and(|c| c.pega == Pega::Falta);
+        let a = match con(clave) {
+            // Quien está delante la puede escribir en el momento.
+            Err(e) if falta(&e) && !self.json && std::io::stdin().is_terminal() && std::io::stderr().is_terminal() => {
+                eprintln!("{}", limpio(&format!("{e:#}")));
+                match pedir_clave("Clave, o Intro para dejarlo")? { Some(c) => con(Some(c.con_openssl(self.openssl)))?, None => return Err(e.into()) }
+            }
+            Err(e) if e.is::<Cerrado>() => return Err(Fin { codigo: 1, mensaje: format!("{e:#}. {COMO}") }),
+            r => r?,
+        };
+        match a.pega {
+            Some(Pega::Falta) => eprintln!("aviso: hay partes cifradas sin abrir. {COMO}"),
+            Some(_) => eprintln!("aviso: con esa clave quedan partes cifradas sin abrir"),
+            None => {}
+        }
         a.avisos.iter().for_each(|x| eprintln!("aviso: {}", limpio(x)));
         let t = ini.elapsed().as_secs_f32();
         if a.guardado { eprintln!("Análisis guardado, reabierto en {t:.2} s") } else { eprintln!("Análisis terminado en {t:.2} s: {} funciones calculadas", a.calculadas) }

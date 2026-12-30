@@ -183,6 +183,13 @@ impl App {
                     if op(ui, "Abrir carpeta…", "", true) {
                         self.pedir_carpeta(&ctx);
                     }
+                    if op(ui, "Abrir con clave…", "", true) {
+                        self.pedir_con_clave(&ctx);
+                    }
+                    let cerrado = self.cerrado().is_some();
+                    if op(ui, "Dar la clave…", "", cerrado) {
+                        self.dar_clave();
+                    }
                     if op(ui, "Abrir código sin formato…", "", true) {
                         self.pedir_bruto(&ctx);
                     }
@@ -1179,6 +1186,10 @@ impl App {
                         if ui.button("Cancelar").clicked() { seguir = false }
                     });
                 }
+                Dialogo::Clave(p) => {
+                    titulo(ui, "Archivo cifrado");
+                    seguir = self.dialogo_clave(ui, p, std::mem::take(&mut enfocar), ctx);
+                }
                 Dialogo::Bruto { ruta, maquina, base, error } => {
                     titulo(ui, "Código sin formato");
                     ui.add(egui::Label::new(ruta.file_name().unwrap_or_default().to_string_lossy()).truncate());
@@ -1279,6 +1290,8 @@ impl App {
         });
         if seguir && !m.should_close() {
             self.dialogo = Some(d);
+        } else if let Dialogo::Clave(super::clave::Pedida { correccion: Some(_), .. }) = d {
+            self.quitar_puestos();
         }
     }
 }

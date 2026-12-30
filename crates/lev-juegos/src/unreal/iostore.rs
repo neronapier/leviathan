@@ -1,7 +1,8 @@
 //! Contenedores IoStore (.utoc con el índice y .ucas con los datos), usados desde Unreal 4.25.
-use crate::deteccion::parte;
+use super::pak::{descifrada, llave, montado};
 use crate::util::*;
 use crate::Arbol;
+use lev_paquetes::clave::{Aes, NO_ES, NO_SE_SABE, aes_ecb};
 use std::collections::HashMap;
 
 pub const MARCA: &[u8; 16] = b"-==--==--==--==-";
@@ -27,6 +28,11 @@ pub struct Almacen {
     ruta: String,
     pub version: u8,
     pub cifrado: bool,
+    /// Por qué no se puede leer: falta la clave o no es esa.
+    pub cerrado: Option<String>,
+    /// La clave se ha comprobado.
+    pub segura: bool,
+    clave: Option<Aes>,
     bloque: usize,
     parte: u64,
     bloques: Vec<[u8; 12]>,
@@ -110,15 +116,33 @@ impl Almacen {
             return Err("los trozos ocupan más que sus bloques".into());
         }
         let cifrado = marcas & 2 != 0;
-        if marcas & 8 != 0 && indice > 0 && !cifrado {
-            for (i, r) in rutas(l.bytes(indice)?)? {
+        let (clave, mut cerrado) = if !cifrado { (None, None) } else { match llave(a) { Ok(k) => (Some(k), None), Err(e) => (None, Some(e)) } };
+        let mut segura = false;
+        if marcas & 8 != 0 && indice > 0 && cerrado.is_none() {
+            let mut d = l.bytes(indice)?.to_vec();
+            if let Some(k) = &clave {
+                aes_ecb(k, &mut d);
+                segura = montado(&d);
+                if !segura { cerrado = Some(NO_ES.into()) }
+            }
+            for (i, r) in if cerrado.is_none() { rutas(&d)? } else { vec![] } {
                 if let Some(t) = trozos.get_mut(i as usize) {
                     t.ruta = r;
                 }
             }
         }
         let ruta = r.rsplit_once('.').map_or(r, |x| x.0).to_string();
-        Ok(Almacen { ruta, version, cifrado, bloque, parte: if parte == 0 { u64::MAX } else { parte }, bloques, metodos, trozos })
+        let mut x = Almacen { ruta, version, cifrado, cerrado, segura, clave, bloque, parte: if parte == 0 { u64::MAX } else { parte }, bloques, metodos, trozos };
+        // Sin lista de nombres, la clave se comprueba con algo que vaya comprimido.
+        if x.clave.is_some() && x.cerrado.is_none() && !x.segura {
+            let v: Vec<bool> = x.trozos.iter().filter(|t| t.largo > 0 && x.comprimido(t)).take(3).map(|t| protegido(|| x.leer(a, t)).map_or_else(|e| e == SIN_OODLE, |_| true)).collect();
+            x.segura = !cfg!(feature = "libre") && v.contains(&true);
+            if !v.is_empty() && !v.contains(&true) { x.cerrado = Some(NO_SE_SABE.into()) }
+        }
+        Ok(x)
+    }
+    fn comprimido(&self, t: &Trozo) -> bool {
+        self.bloques.get((t.pos / self.bloque as u64) as usize).is_some_and(|b| b[11] != 0)
     }
     /// Bytes que ocupan los bloques en una de las partes de los datos.
     pub fn ocupa(&self, parte: u64) -> u64 {
@@ -141,7 +165,7 @@ impl Almacen {
             }
             let (p, k) = (pos / self.parte, pos % self.parte);
             let ruta = if p == 0 { format!("{}.ucas", self.ruta) } else { format!("{}_s{p}.ucas", self.ruta) };
-            let d = parte(a, &ruta, k, if b[11] == 0 { libre as u64 } else { comp })?;
+            let d = descifrada(a, &ruta, k, if b[11] == 0 { libre as u64 } else { comp }, self.clave.as_ref())?;
             let d = if b[11] == 0 { d } else { expande(self.metodos.get(b[11] as usize - 1).map_or("?", |m| m), &d, libre)? };
             let f = libre.min(salta + largo - o.len());
             o.extend(tramo(&d, salta, f - salta)?);

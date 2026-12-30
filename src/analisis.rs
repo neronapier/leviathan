@@ -7,7 +7,8 @@ use crate::modelo::Programa;
 use crate::juegos;
 use crate::motores::{self, Salida};
 use crate::pegados;
-use lev_juegos::{Arbol, Carpeta, Memoria, Suelto};
+use lev_juegos::{Arbol, Carpeta, ConClave, Memoria, Suelto};
+use lev_paquetes::{Clave, Pega};
 use crate::verificar::{Informe, Opciones};
 use anyhow::{anyhow, bail, Context, Result};
 use lev_comun::grafo::{Grafo, Obra};
@@ -34,8 +35,22 @@ pub struct Control {
     pub total: AtomicUsize,
     sesion: RwLock<Arc<Sesion>>,
     etapa: Mutex<String>,
+    pega: Mutex<Option<Pega>>,
 }
+/// No se abre porque está cifrado y falta la clave, o la que se ha dado no sirve.
+#[derive(Debug)]
+pub struct Cerrado { pub pega: Pega, pub texto: String }
+impl std::fmt::Display for Cerrado {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&self.texto) }
+}
+impl std::error::Error for Cerrado {}
 impl Control {
+    /// Lo que se queda cifrado, si hay algo.
+    pub fn pega(&self) -> Option<Pega> { *self.pega.lock().unwrap_or_else(|e| e.into_inner()) }
+    pub fn poner_pega(&self, p: Option<Pega>) {
+        let mut g = self.pega.lock().unwrap_or_else(|e| e.into_inner());
+        *g = (*g).max(p);
+    }
     pub fn etapa(&self) -> String {
         self.etapa.lock().map(|e| e.clone()).unwrap_or_default()
     }
@@ -103,22 +118,23 @@ const NIVELES: u32 = 4;
 
 /// Los archivos de datos de un juego se entregan enteros: en ellos importa también lo que no es programa ni recurso conocido.
 fn de_datos(formato: &str) -> bool {
-    matches!(formato, "MPQ" | "Mapa de Warcraft III")
+    matches!(formato, "MPQ" | "Mapa de Warcraft III" | "Cifrado con OpenSSL (enc)")
 }
 fn sin_formato(b: &[u8]) -> bool {
     identificar_bytes(b).clase == Clase::Desconocido && lev_paquetes::reconocer(b).is_none() && lev_recursos::reconocer(b).is_none()
 }
 
 /// Abre paquetes hasta encontrar programas. Lo ilegible se anota y no detiene el resto.
-fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>, rs: &mut Vec<Bruto>, avisos: &mut Vec<String>, ctl: &Control) -> Result<()> {
+fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>, rs: &mut Vec<Bruto>, avisos: &mut Vec<String>, clave: Option<&Clave>, ctl: &Control) -> Result<()> {
     ctl.comprobar()?;
     let t = identificar_bytes(&datos);
     // Un APK o un JAR también son paquetes, pero su motor los entiende enteros.
     let abre = t.clase != Clase::Bytecode && nivel < NIVELES;
     if let Some(f) = lev_paquetes::reconocer(&datos).filter(|_| abre) {
         ctl.fijar(format!("Extrayendo {ruta} ({f})"), 0)?;
-        match lev_paquetes::abrir_con(&datos, lev_paquetes::Limites::default()) {
+        match lev_paquetes::abrir_con_clave(&datos, lev_paquetes::Limites::default(), clave) {
             Ok(a) => {
+                ctl.poner_pega(a.clave);
                 avisos.extend(a.avisos.into_iter().map(|x| format!("{ruta}: {x}")));
                 // Un ejecutable comprimido también puede llevar algo detrás.
                 if a.formato == "UPX" && let Some(p) = pegados::buscar(&datos) { avisos.push(format!("{ruta}: {}", p.describir(datos.len()))) }
@@ -128,19 +144,22 @@ fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>,
                         rs.push(Bruto { ruta: format!("{ruta}/{}", e.ruta), datos: e.datos });
                         continue;
                     }
-                    desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, nivel + 1, us, rs, avisos, ctl)?;
+                    desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, nivel + 1, us, rs, avisos, clave, ctl)?;
                 }
                 return Ok(());
             }
             // Un ejecutable con un añadido ilegible sigue siendo un ejecutable.
-            Err(e) => avisos.push(format!("{ruta}: {e}")),
+            Err(e) => {
+                ctl.poner_pega(e.clave);
+                avisos.push(format!("{ruta}: {e}"));
+            }
         }
     }
     // En el primer nivel ya lo ha hecho quien llama.
     if t.clase == Clase::Bytecode && (1..NIVELES).contains(&nivel) && lev_paquetes::reconocer(&datos).is_some() {
         match lev_paquetes::abrir_con(&datos, lev_paquetes::Limites::default()) {
             Ok(a) => for e in a.entradas.into_iter().filter(|e| motores::ajeno(&e.ruta, &e.datos)) {
-                desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, NIVELES, us, rs, avisos, ctl)?;
+                desempaquetar(format!("{ruta}/{}", e.ruta), e.datos, NIVELES, us, rs, avisos, clave, ctl)?;
             },
             Err(e) => avisos.push(format!("{ruta}: {e}")),
         }
@@ -149,7 +168,7 @@ fn desempaquetar(ruta: String, datos: Vec<u8>, nivel: u32, us: &mut Vec<Unidad>,
         if let Some(p) = pegados::buscar(&datos) {
             avisos.push(format!("{ruta}: {}", p.describir(datos.len())));
             if let Some(i) = p.abre.filter(|_| nivel < NIVELES) {
-                desempaquetar(format!("{ruta}.pegado"), datos[i..p.desde + p.largo].to_vec(), nivel + 1, us, rs, avisos, ctl)?;
+                desempaquetar(format!("{ruta}.pegado"), datos[i..p.desde + p.largo].to_vec(), nivel + 1, us, rs, avisos, clave, ctl)?;
             }
         }
         us.push(Unidad { ruta, datos, formato: t.formato, motor: t.motor });
@@ -226,16 +245,18 @@ fn reconstruir(nombre: &str, docs: &mut [Documento], salida: &Path, ctl: &Contro
 /// Como `analizar`, con las conclusiones sobre el proyecto entero.
 pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Control) -> Result<(Vec<Documento>, Option<Reconstruido>)> {
     prioridad_baja();
+    let clave = op.clave.as_ref();
     // Lista de nombres para los MPQ que no llevan la suya.
     if let Some(l) = std::env::var_os("LEVIATHAN_NOMBRES").and_then(|n| std::fs::read(n).ok()) { let _ = lev_paquetes::NOMBRES_MPQ.set(l); }
     let nombre = ruta.file_name().unwrap_or_default().to_string_lossy().into_owned();
     ctl.fijar(format!("Identificando {nombre}"), 0)?;
     let (mut us, mut rs, mut avisos, mut juego, mut ms) = (vec![], vec![], vec![], None, vec![]);
     let mut porque_no = None;
+    let (mut visto, mut paquete) = (String::new(), None);
     if ruta.is_dir() {
         std::fs::create_dir_all(salida)?;
         let a = Carpeta::abrir(ruta).map_err(|e| anyhow!("{nombre}: {e}"))?;
-        juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
+        juego = abrir_juego(&a, ruta, salida, clave, ctl, &mut ms)?;
         let mut nativos = 0;
         for r in a.rutas() {
             ctl.comprobar()?;
@@ -256,7 +277,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                 }
             }
             match a.leer(r) {
-                Some(b) => desempaquetar(format!("{nombre}/{r}"), std::sync::Arc::unwrap_or_clone(b), 1, &mut us, &mut rs, &mut avisos, ctl)?,
+                Some(b) => desempaquetar(format!("{nombre}/{r}"), std::sync::Arc::unwrap_or_clone(b), 1, &mut us, &mut rs, &mut avisos, clave, ctl)?,
                 None => avisos.push(format!("{r}: no se pudo leer o es demasiado grande")),
             }
         }
@@ -267,33 +288,39 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
         // Pueden ocupar más que la memoria: se leen del disco según hacen falta.
         let entrada = c.entrada.map_err(|e| anyhow!("{nombre}: {e}"))?;
         std::fs::create_dir_all(salida)?;
-        juego = abrir_juego(&Suelto::en_disco(&entrada), ruta, salida, ctl, &mut ms)?;
+        juego = abrir_juego(&Suelto::en_disco(&entrada), ruta, salida, clave, ctl, &mut ms)?;
     } else {
         let b = std::fs::read(ruta).with_context(|| format!("no se pudo leer {}", ruta.display()))?;
         let raro = if op.bruto.is_none() && identificar_bytes(&b).clase == Clase::Desconocido { crate::identificar::parece(&b) } else { None };
         // De un programa roto no se sacan recursos sueltos como si fuera uno entero.
         if let Some((_, porque, true)) = raro && !juegos::contenedor(&b) { bail!("{nombre}: {porque}") }
         porque_no = raro.map(|x| x.1);
+        paquete = lev_paquetes::reconocer(&b);
+        if raro.is_none() && op.bruto.is_none() && identificar_bytes(&b).clase == Clase::Desconocido {
+            let v = crate::firmas::mirar(&b);
+            visto = format!(": {}. El archivo {}", v.conclusion, v.pistas.join("; "));
+        }
         std::fs::create_dir_all(salida)?;
         if let Some(x) = op.bruto {
             us.push(Unidad { ruta: nombre.clone(), datos: crate::bruto::envolver(&b, x)?, formato: ficha::BRUTO.into(), motor: None });
         } else if lev_paquetes::reconocer(&b).is_some() && identificar_bytes(&b).clase != Clase::Nativo {
             ctl.fijar(format!("Extrayendo {nombre}"), 0)?;
-            match lev_paquetes::abrir_con(&b, lev_paquetes::Limites::default()) {
+            match lev_paquetes::abrir_con_clave(&b, lev_paquetes::Limites::default(), clave) {
                 Ok(p) => {
+                    ctl.poner_pega(p.clave);
                     avisos.extend(p.avisos.into_iter().map(|x| format!("{nombre}: {x}")));
                     let todo = de_datos(p.formato);
                     let a = Memoria::nueva(p.entradas.into_iter().map(|e| (e.ruta, e.datos)));
-                    juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
+                    juego = abrir_juego(&a, ruta, salida, clave, ctl, &mut ms)?;
                     // Un APK o un JAR también son paquetes, pero su motor los entiende enteros.
                     if identificar_bytes(&b).clase == Clase::Bytecode {
-                        desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
+                        desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, clave, ctl)?;
                         // Unity con Mono lleva sus ensamblados de .NET dentro del APK.
                         let mut nativos = HashSet::new();
                         for (r, d) in a.soltar() {
                             if juego.is_none() {
                                 if motores::ajeno(&r, &d) {
-                                    desempaquetar(format!("{nombre}/{r}"), d, NIVELES, &mut us, &mut rs, &mut avisos, ctl)?;
+                                    desempaquetar(format!("{nombre}/{r}"), d, NIVELES, &mut us, &mut rs, &mut avisos, clave, ctl)?;
                                 }
                                 continue;
                             }
@@ -306,7 +333,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                                 } else if d.len() as u64 > juegos::MAX_NATIVO {
                                     avisos.push(grande(&r, d.len() as u64));
                                 } else {
-                                    desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                                    desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, clave, ctl)?;
                                 }
                                 continue;
                             }
@@ -314,7 +341,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                                 continue;
                             }
                             if identificar_bytes(&d).clase == Clase::Bytecode {
-                                desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                                desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, clave, ctl)?;
                             }
                         }
                     } else {
@@ -338,7 +365,7 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                                 rs.push(Bruto { ruta: format!("{nombre}/{r}"), datos: d });
                                 continue;
                             }
-                            desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, ctl)?;
+                            desempaquetar(format!("{nombre}/{r}"), d, 1, &mut us, &mut rs, &mut avisos, clave, ctl)?;
                         }
                         if nativos > 0 {
                             avisos.push(format!("{nativos} programas nativos del paquete no se decompilan porque suelen ser el motor del juego; se pueden abrir sueltos"));
@@ -346,20 +373,21 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
                     }
                 }
                 Err(e) => {
+                    ctl.poner_pega(e.clave);
                     avisos.push(format!("{nombre}: {e}"));
-                    desempaquetar(nombre.clone(), b, NIVELES, &mut us, &mut rs, &mut avisos, ctl)?;
+                    desempaquetar(nombre.clone(), b, NIVELES, &mut us, &mut rs, &mut avisos, clave, ctl)?;
                 }
             }
         } else if juegos::contenedor(&b) {
             let a = Suelto::nuevo(ruta, b);
-            juego = abrir_juego(&a, ruta, salida, ctl, &mut ms)?;
+            juego = abrir_juego(&a, ruta, salida, clave, ctl, &mut ms)?;
             if juego.is_none() {
                 avisos.extend(juegos::aviso_de_carpeta(ruta));
-                desempaquetar(nombre.clone(), a.soltar().1, 0, &mut us, &mut rs, &mut avisos, ctl)?;
+                desempaquetar(nombre.clone(), a.soltar().1, 0, &mut us, &mut rs, &mut avisos, clave, ctl)?;
             }
         } else {
             if matches!(identificar_bytes(&b).clase, Clase::Nativo | Clase::Bytecode) { avisos.extend(juegos::aviso_de_carpeta(ruta)) }
-            desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, ctl)?;
+            desempaquetar(nombre.clone(), b, 0, &mut us, &mut rs, &mut avisos, clave, ctl)?;
         }
     }
     let incrustados: Vec<_> = us.par_iter().filter_map(|u| recursos::de_ejecutable(&u.ruta, &u.datos)).collect();
@@ -367,10 +395,12 @@ pub fn analizar_con_proyecto(ruta: &Path, salida: &Path, op: &Opciones, ctl: &Co
         let porque = match porque_no {
             Some(p) if avisos.is_empty() => p.to_string(),
             _ if ruta.is_dir() && avisos.is_empty() => "en la carpeta no hay ningún programa reconocido".into(),
-            _ if avisos.is_empty() => "el contenido no corresponde a ningún formato de programa reconocido. Si es código máquina suelto, ábrelo como código sin formato: en la ventana, desde el menú Archivo; en la consola, con «--bruto»".into(),
+            _ if avisos.is_empty() && paquete.is_some() => format!("se ha abierto ({}), pero dentro no hay ningún programa reconocido", paquete.unwrap_or_default()),
+            _ if avisos.is_empty() => format!("el contenido no corresponde a ningún formato de programa conocido{visto}. Si es código máquina suelto, ábrelo como código sin formato: en la ventana, desde el menú Archivo; en la consola, con «--bruto»"),
             _ => avisos.iter().map(|a| a.strip_prefix(&format!("{nombre}: ")).unwrap_or(a)).collect::<Vec<_>>().join("; "),
         };
-        bail!("{nombre}: {porque}");
+        let texto = format!("{nombre}: {porque}");
+        return Err(match ctl.pega() { Some(pega) => Cerrado { pega, texto }.into(), None => anyhow!(texto) });
     }
     // Las clases y los .pyc sueltos de un mismo paquete forman un solo programa.
     let mut grupos: Vec<Vec<Unidad>> = vec![];
@@ -423,14 +453,14 @@ fn grande(r: &str, n: u64) -> String {
     format!("{r}: contiene código propio del juego, pero ocupa {} MB; no se decompila con el resto porque tardaría mucho: ábrelo suelto", n >> 20)
 }
 /// `None` si ningún motor de juegos reconoce el conjunto.
-fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, ctl: &Control, vistos: &mut Vec<lev_juegos::Deteccion>) -> Result<Option<Documento>> {
+fn abrir_juego(a: &dyn Arbol, ruta: &Path, salida: &Path, clave: Option<&Clave>, ctl: &Control, vistos: &mut Vec<lev_juegos::Deteccion>) -> Result<Option<Documento>> {
     ctl.fijar("Buscando un motor de juegos", 0)?;
     let ds = lev_juegos::detectar(a);
     let Some(d) = ds.first() else { return Ok(None) };
     vistos.extend(ds.iter().cloned());
     ctl.fijar(format!("Extrayendo el juego de {}", juegos::nombre(d.motor)), 0)?;
     let dir = salida.join("juego");
-    let contenido = juegos::extraer(a, &ds, &dir.join("fuentes"), ctl).map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Fuentes);
+    let contenido = juegos::extraer(&ConClave(a, clave.cloned()), &ds, &dir.join("fuentes"), ctl).map_or_else(|e| Contenido::Fallo(format!("{e:#}")), Contenido::Fuentes);
     ctl.comprobar()?;
     Ok(Some(Documento { nombre: format!("Juego de {}", juegos::nombre(d.motor)), origen: ruta.into(), dir, ficha: ficha::de_juego(d), contenido }))
 }

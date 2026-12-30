@@ -248,3 +248,17 @@ fn plt_sin_relleno() {
         assert!(!v.is_empty() && v.iter().all(|d| !matches!(b.leer::<2>(*d), Some([0x0f, 0x1f] | [0x66, _] | [0x90, _]))), "{op:?}: {v:x?}");
     }
 }
+/// En una biblioteca, las llamadas a sus propias funciones exportadas también pasan por la PLT: se sabe a cuál va cada entrada.
+#[test]
+fn plt_hacia_funciones_propias() {
+    for (n, op) in [("normal", &["-O2", "-shared", "-fPIC", "-fcf-protection=none"][..]), ("cet", &["-O2", "-shared", "-fPIC", "-fcf-protection", "-Wl,-z,ibtplt"]), ("m32", &["-O2", "-shared", "-fPIC", "-m32"])] {
+        let Some(b) = compilar("plt_propia", n, "gcc", op) else { continue };
+        let b = cargar(&b).unwrap();
+        for f in ["area", "caso", "fallar"] {
+            let d = por_nombre(&b, f).dir;
+            let v: Vec<u64> = b.enlaces.iter().filter(|e| e.1 == d).map(|e| e.0).collect();
+            assert!(v.len() == 1 && v[0] != d && b.es_codigo(v[0]), "{n}: {f} en {d:x}: {:x?}", b.enlaces);
+        }
+        assert!(b.importaciones.iter().filter_map(|i| i.trampolin).all(|t| b.enlaces.iter().all(|e| e.0 != t)), "{n}: una importación no es propia");
+    }
+}

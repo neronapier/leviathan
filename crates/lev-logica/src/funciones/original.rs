@@ -366,6 +366,8 @@ impl Mundo<'_> {
         for x in [ent, flot, seg] {
             self.pila.insert(x, if escapa { DUDOSO } else { 0 });
         }
+        // El C nombra la función a la que lleva el trampolín.
+        let destino = match self.g.constante(destino) { Some(d) => { let d = self.e.destino(d); self.k(d, 64) }, None => destino };
         let l = Llamada { destino, regs: e.v.clone(), sp, ent, flot, seg };
         let s = Suceso { ajena: true, marco: escapa, muerto, borra: true, guarda: e.guarda.clone(), mem: e.mem.clone(), llamada: Some(l), copias: vec![] };
         let s = self.suceso(&mut e, s);
